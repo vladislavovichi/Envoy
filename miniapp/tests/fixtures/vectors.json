@@ -110,5 +110,122 @@
       "time_weight": 60,
       "timezone": "Europe/Moscow"
     }
+  },
+  "meeting_deposit": {
+    "mandate": {
+      "deposit": {
+        "amount": 50,
+        "provider": "stars",
+        "required": "always"
+      },
+      "escalation": {
+        "always": [
+          "accept_deal"
+        ]
+      },
+      "hard_constraints": [
+        {
+          "issue": "place",
+          "kind": "cmp",
+          "op": "not_in",
+          "value": [
+            "вокзал"
+          ]
+        }
+      ],
+      "issues": [
+        {
+          "choices": [
+            "2026-12-03T10:00:00+03:00",
+            "2026-12-03T12:00:00+03:00",
+            "2026-12-04T09:30:00+03:00"
+          ],
+          "id": "time",
+          "kind": "datetime"
+        },
+        {
+          "choices": [
+            "кафе «Пушкин»",
+            "офис"
+          ],
+          "id": "place",
+          "kind": "place"
+        }
+      ],
+      "limits": {
+        "max_deposit": 50,
+        "max_rounds": 6
+      },
+      "privacy": {
+        "psi_slots": true
+      },
+      "reservation": {
+        "minimum_utility": 0.4
+      },
+      "strategy": {
+        "kind": "time_dependent",
+        "params": {
+          "beta": 0.5
+        }
+      },
+      "template": "meeting",
+      "utility": {
+        "value_functions": {
+          "place": {
+            "points": [
+              [
+                0,
+                1
+              ],
+              [
+                1,
+                0
+              ]
+            ]
+          },
+          "time": {
+            "points": [
+              [
+                1796281200,
+                0.5
+              ],
+              [
+                1796288400,
+                1
+              ],
+              [
+                1796365800,
+                0
+              ]
+            ]
+          }
+        },
+        "weights": {
+          "place": 0.4,
+          "time": 0.6
+        }
+      }
+    },
+    "state": {
+      "confirm_before_agreeing": true,
+      "deposit_stars": 50,
+      "excluded": [
+        "вокзал"
+      ],
+      "max_rounds": 6,
+      "places": [
+        "кафе «Пушкин»",
+        "офис"
+      ],
+      "private_calendar": true,
+      "reservation": 0.4,
+      "slots": [
+        "2026-12-03T12:00",
+        "2026-12-03T10:00",
+        "2026-12-04T09:30"
+      ],
+      "time_weight": 60,
+      "timezone": "Europe/Moscow"
+    }
   }
 }

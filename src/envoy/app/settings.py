@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     owner_view: Literal["text", "widget"] = "text"
     widget_topic_links: Literal["direct", "request"] = "request"
     summary_hour: int = Field(default=20, ge=0, le=23)
+    payment_provider: Literal["disabled", "fake", "stars"] = "disabled"
+    arbiter_user_id: int | None = Field(default=None, gt=0)
+    arbiter_timeout_days: int = Field(default=7, ge=1, le=60)
+    reputation_half_life_days: int = Field(default=90, ge=1, le=3650)
     agent_protocol: bool = False
     agent_bot_id: int | None = Field(default=None, gt=0)
     agent_owner_id: int | None = Field(default=None, gt=0)

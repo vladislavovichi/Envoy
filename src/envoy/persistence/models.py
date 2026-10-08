@@ -280,3 +280,57 @@ class ManagedBotRow(Base):
     username: Mapped[str | None] = mapped_column(String(64), nullable=True)
     token: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     trusted: Mapped[list[Any]] = mapped_column(JSON)
+
+
+class DepositRow(Base):
+    __tablename__ = "deposits"
+    session_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    payer: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    charge_id: Mapped[str] = mapped_column(String(64), unique=True)
+    unreported: Mapped[bool] = mapped_column(Boolean)
+    next_due: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    version: Mapped[int] = mapped_column(Integer)
+    body_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class PaymentEventRow(Base):
+    __tablename__ = "payment_events"
+    provider_event_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    session_id: Mapped[UUID] = mapped_column(Uuid)
+
+
+class StarsChargeRow(Base):
+    __tablename__ = "stars_charges"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payer: Mapped[int] = mapped_column(BigInteger)
+    amount: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(16))
+    telegram_charge_id: Mapped[str | None] = mapped_column(String(256), nullable=True, unique=True)
+
+
+class StarsGiftRow(Base):
+    __tablename__ = "stars_gifts"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    recipient: Mapped[int] = mapped_column(BigInteger)
+    gift_id: Mapped[str] = mapped_column(String(64))
+    star_count: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(16))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DisputeRow(Base):
+    __tablename__ = "disputes"
+    session_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    claim_hash: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, unique=True)
+    version: Mapped[int] = mapped_column(Integer)
+    body_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class ReputationRow(Base):
+    __tablename__ = "reputation_events"
+    counterpart: Mapped[str] = mapped_column(String(96), primary_key=True)
+    session_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

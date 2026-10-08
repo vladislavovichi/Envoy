@@ -51,7 +51,7 @@ def test_strategy_registry_selects_by_spec_kind() -> None:
         strategy_from_spec(compile_mandate(meeting_mandate()).strategy), TimeDependentStrategy
     )
     with pytest.raises(UnknownImplementation):
-        strategies.create("zeuthen")
+        strategies.create("unknown")
 
 
 def test_first_move_counters_with_max_own_utility() -> None:
@@ -171,3 +171,64 @@ def test_engine_accepts_or_rejects_when_every_offer_was_sent() -> None:
     assert engine().decide(incoming, (incoming,), 1, exclude=every) == Accept(incoming)
     unknown = Offer(values={"time": SLOTS[0], "place": "moon"})
     assert isinstance(engine().decide(None, (), 0, exclude=(unknown,)), Counter)
+
+
+class FixedOpponent:
+    def __init__(self, reservation: float | None) -> None:
+        self._reservation = reservation
+
+    def utilities(self, grid: CandidateGrid, observed: object) -> np.ndarray:
+        return 1 - compile_mandate(meeting_mandate()).utility.table()
+
+    def value(self, grid: CandidateGrid, offer: Offer, observed: object) -> float:
+        return 0.0
+
+    def reservation_estimate(self, grid: CandidateGrid, observed: object) -> float | None:
+        return self._reservation
+
+
+def test_last_round_prefers_the_nash_point_when_it_reaches_the_target() -> None:
+    compiled = compile_mandate(meeting_mandate())
+    strategy = TimeDependentStrategy(1)
+    incoming = offer(2, "cafe")
+    last = compiled.limits.max_rounds - 1
+    plain = NegotiationEngine(compiled, strategy, FixedOpponent(None)).decide(
+        None, (incoming,), last
+    )
+    fair = NegotiationEngine(compiled, strategy, FixedOpponent(0.0))
+    chosen = fair.decide(None, (incoming,), last)
+    assert isinstance(plain, Counter)
+    assert isinstance(chosen, Counter)
+    assert compiled.utility.value(chosen.offer) >= fair.target(last, (incoming,)) - 1e-12
+    assert compiled.utility.value(chosen.offer) >= compiled.utility.value(plain.offer)
+
+
+def test_a_fixed_value_narrows_both_offers_and_acceptance() -> None:
+    subject = engine()
+    fixed = {"time": SLOTS[3]}
+    first = subject.decide(None, (), 0, fixed=fixed)
+    assert isinstance(first, Counter)
+    assert first.offer.values["time"] == SLOTS[3]
+    other = offer(0, "office")
+    answer = subject.decide(other, (other,), 1, fixed=fixed)
+    assert isinstance(answer, Counter)
+    assert answer.offer.values["time"] == SLOTS[3]
+
+
+def test_an_impossible_fixed_value_rejects() -> None:
+    fixed = {"time": SLOTS[3].replace(year=2031)}
+    assert engine().decide(None, (), 0, fixed=fixed) == Reject("no_feasible_offer")
+
+
+def test_values_outside_the_grid_count_as_worthless_to_the_strategy() -> None:
+    subject = engine()
+    foreign = Offer(values={"time": SLOTS[0], "place": "moon"})
+    assert 0 <= subject.target(1, (foreign,), (foreign,)) <= 1
+
+
+@pytest.mark.parametrize("observed", [(), (Offer(values={"other": 1}),)])
+def test_proximity_ignores_missing_history(observed: tuple[Offer, ...]) -> None:
+    compiled = compile_mandate(meeting_mandate())
+    model = LastOfferProximity()
+    assert not model.utilities(compiled.grid, observed).any()
+    assert model.value(compiled.grid, offer(0, "office"), observed) == 0

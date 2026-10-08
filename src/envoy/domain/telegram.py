@@ -143,6 +143,30 @@ class ManagedBotUpdate:
 
 
 @dataclass(frozen=True)
+class PreCheckoutUpdate:
+    kind: ClassVar[str] = "pre_checkout"
+    update_id: int
+    query_id: str
+    user_id: int
+    currency: str
+    amount: int
+    payload: str
+
+
+@dataclass(frozen=True)
+class PaymentUpdate:
+    kind: ClassVar[str] = "payment"
+    update_id: int
+    user_id: int
+    chat_id: int
+    payload: str
+    telegram_charge_id: str
+    amount: int
+    refunded: bool
+    received_at: datetime
+
+
+@dataclass(frozen=True)
 class UnsupportedUpdate:
     kind: ClassVar[str] = "unsupported"
     update_id: int
@@ -158,6 +182,8 @@ type Update = (
     | GuestMessageUpdate
     | InlineQueryUpdate
     | ManagedBotUpdate
+    | PreCheckoutUpdate
+    | PaymentUpdate
     | UnsupportedUpdate
 )
 

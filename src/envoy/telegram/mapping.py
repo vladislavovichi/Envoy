@@ -12,6 +12,8 @@ from envoy.domain.telegram import (
     InlineQueryUpdate,
     ManagedBotUpdate,
     MessageUpdate,
+    PaymentUpdate,
+    PreCheckoutUpdate,
     TextEntity,
     UnsupportedUpdate,
     Update,
@@ -28,6 +30,7 @@ ALLOWED_UPDATES = (
     "guest_message",
     "inline_query",
     "managed_bot",
+    "pre_checkout_query",
 )
 SENSITIVE_ENTITIES = frozenset({"bank_card_number", "ton_address"})
 SERVICE_FIELDS = frozenset(
@@ -93,8 +96,43 @@ def _widget_query(update_id: int, query: dict[str, Any], received_at: datetime) 
     )
 
 
+def _payment(
+    update_id: int, message: dict[str, Any], received_at: datetime
+) -> PaymentUpdate | None:
+    for key, refunded in (("successful_payment", False), ("refunded_payment", True)):
+        payment = message.get(key)
+        if isinstance(payment, dict):
+            chat_id = int(message["chat"]["id"])
+            return PaymentUpdate(
+                update_id=update_id,
+                user_id=chat_id,
+                chat_id=chat_id,
+                payload=str(payment["invoice_payload"]),
+                telegram_charge_id=str(payment["telegram_payment_charge_id"]),
+                amount=int(payment["total_amount"]),
+                refunded=refunded,
+                received_at=received_at,
+            )
+    return None
+
+
 def _map(raw: dict[str, Any], received_at: datetime) -> Update:
     update_id = int(raw["update_id"])
+    checkout = raw.get("pre_checkout_query")
+    if isinstance(checkout, dict):
+        return PreCheckoutUpdate(
+            update_id=update_id,
+            query_id=str(checkout["id"]),
+            user_id=int(checkout["from"]["id"]),
+            currency=str(checkout["currency"]),
+            amount=int(checkout["total_amount"]),
+            payload=str(checkout["invoice_payload"]),
+        )
+    direct = raw.get("message")
+    if isinstance(direct, dict) and (direct.get("chat") or {}).get("type") == "private":
+        payment = _payment(update_id, direct, received_at)
+        if payment is not None:
+            return payment
     managed = raw.get("managed_bot")
     if isinstance(managed, dict):
         return ManagedBotUpdate(

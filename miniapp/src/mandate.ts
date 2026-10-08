@@ -9,7 +9,14 @@ export interface MeetingState {
   reservation: number;
   max_rounds: number;
   confirm_before_agreeing: boolean;
+  private_calendar?: boolean;
+  deposit_stars?: number;
 }
+
+export const DEPOSIT_PROVIDER = "stars";
+export const DEPOSIT_WARNING =
+  "Залог удерживает платформа Envoy, не Telegram. При срыве второй стороной вы получите подарок; " +
+  "это не возврат суммы залога, а если подходящего подарка нет, компенсации не будет.";
 
 export const SENSITIVE_FIELDS = ["time_weight", "reservation"] as const;
 
@@ -37,10 +44,12 @@ export interface Bounds {
   max: number;
 }
 
-export function formBounds(): { reservation: Bounds; maxRounds: Bounds } {
+export function formBounds(): { reservation: Bounds; maxRounds: Bounds; deposit: Bounds } {
   const reservation = definition("Reservation").properties?.minimum_utility ?? {};
   const rounds = definition("Limits").properties?.max_rounds ?? {};
+  const amount = definition("DepositPolicy").properties?.amount ?? {};
   return {
+    deposit: { min: 0, max: amount.maximum ?? 10000 },
     reservation: { min: reservation.minimum ?? 0, max: reservation.maximum ?? 1 },
     maxRounds: {
       min: rounds.exclusiveMinimum !== undefined ? rounds.exclusiveMinimum + 1 : rounds.minimum ?? 1,
@@ -116,6 +125,10 @@ export function validate(state: MeetingState): string[] {
   if (state.max_rounds < bounds.maxRounds.min || state.max_rounds > bounds.maxRounds.max) {
     errors.push("Число раундов вне допустимого диапазона");
   }
+  const deposit = state.deposit_stars ?? 0;
+  if (!Number.isInteger(deposit) || deposit < bounds.deposit.min || deposit > bounds.deposit.max) {
+    errors.push(`Залог — целое число Stars от 0 до ${bounds.deposit.max}`);
+  }
   return errors;
 }
 
@@ -153,6 +166,12 @@ export function buildMandate(state: MeetingState): Record<string, unknown> {
     limits: { max_rounds: state.max_rounds },
     escalation: { always: state.confirm_before_agreeing ? ["accept_deal"] : [] },
   };
+  const deposit = state.deposit_stars ?? 0;
+  if (deposit > 0) {
+    mandate.limits = { max_rounds: state.max_rounds, max_deposit: deposit };
+    mandate.deposit = { required: "always", amount: deposit, provider: DEPOSIT_PROVIDER };
+  }
+  if (state.private_calendar) mandate.privacy = { psi_slots: true };
   return mandate;
 }
 

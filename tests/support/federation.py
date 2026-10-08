@@ -266,7 +266,7 @@ def restart(router: Router, operator: Operator, **flow_options) -> Operator:
         default_authorizer(),
         default_engine,
         router.clock,
-        SeededRng(operator.bot_id),
+        SeededRng(operator.bot_id + 1_000 * len(router.log)),
         operator.agent,
         operator.bot_id,
         operator.owner_user,

@@ -12,6 +12,17 @@ from aiohttp import web
 from tg_fake_api.errors import ApiFailure
 from tg_fake_api.state import RecordedCall
 
+STARS_METHODS = frozenset(
+    {
+        "sendInvoice",
+        "answerPreCheckoutQuery",
+        "refundStarPayment",
+        "getStarTransactions",
+        "getAvailableGifts",
+        "sendGift",
+    }
+)
+
 
 class FakeBotApiServer:
     def __init__(self) -> None:
@@ -30,6 +41,14 @@ class FakeBotApiServer:
         self._last_incoming: dict[tuple[str, int], float] = {}
         self._next_update_id = 1_000_000
         self.widgets: dict[int, dict[str, Any]] = {}
+        self.invoices: list[dict[str, Any]] = []
+        self.transactions: list[dict[str, Any]] = []
+        self.refunds: list[str] = []
+        self.gifts: list[dict[str, Any]] = []
+        self.sent_gifts: list[dict[str, Any]] = []
+        self.pre_checkout_answers: list[dict[str, Any]] = []
+        self._lost: dict[str, int] = defaultdict(int)
+        self._payments = 0
         self.description = ""
         self.managed: dict[int, str] = {}
         self.bot_queues: dict[int, dict[int, dict[str, Any]]] = {}
@@ -276,6 +295,163 @@ class FakeBotApiServer:
         last = self._last_incoming.get((connection_id, chat_id))
         return last is not None and self.now() - last <= 24 * 3600
 
+    def lose_next(self, method: str) -> None:
+        self._lost[method] += 1
+
+    def invoice(self, payload: str) -> dict[str, Any]:
+        return next(item for item in self.invoices if item["payload"] == payload)
+
+    def pay_invoice(self, payload: str) -> str:
+        invoice = self.invoice(payload)
+        self._payments += 1
+        charge_id = f"tg-charge-{self._payments}"
+        self.transactions.append(
+            {
+                "id": charge_id,
+                "amount": invoice["amount"],
+                "date": int(self.now()),
+                "source": {
+                    "type": "user",
+                    "transaction_type": "invoice_payment",
+                    "user": {"id": invoice["chat_id"]},
+                    "invoice_payload": payload,
+                },
+            }
+        )
+        return charge_id
+
+    def payload_of(self, charge_id: str) -> str:
+        return next(
+            str(item["source"]["invoice_payload"])
+            for item in self.transactions
+            if item["id"] == charge_id and "source" in item
+        )
+
+    def refundable(self, payload: str) -> str:
+        return next(
+            str(item["id"])
+            for item in self.transactions
+            if item.get("source", {}).get("invoice_payload") == payload
+        )
+
+    def inject_pre_checkout(self, payload: str) -> str:
+        invoice = self.invoice(payload)
+        identity = self._update_id()
+        self.inject_update(
+            {
+                "update_id": identity,
+                "pre_checkout_query": {
+                    "id": f"pcq{identity}",
+                    "from": {"id": invoice["chat_id"], "is_bot": False, "first_name": "User"},
+                    "currency": "XTR",
+                    "total_amount": invoice["amount"],
+                    "invoice_payload": payload,
+                },
+            }
+        )
+        return f"pcq{identity}"
+
+    def _payment_message(self, key: str, payload: str, charge_id: str) -> str:
+        invoice = self.invoice(payload)
+        identity = self._update_id()
+        chat = {"id": invoice["chat_id"], "type": "private"}
+        self.inject_update(
+            {
+                "update_id": identity,
+                "message": {
+                    "message_id": identity,
+                    "date": int(self.now()),
+                    "chat": chat,
+                    "from": {"id": invoice["chat_id"], "is_bot": False, "first_name": "User"},
+                    key: {
+                        "currency": "XTR",
+                        "total_amount": invoice["amount"],
+                        "invoice_payload": payload,
+                        "telegram_payment_charge_id": charge_id,
+                        "provider_payment_charge_id": "",
+                    },
+                },
+            }
+        )
+        return charge_id
+
+    def inject_successful_payment(self, payload: str) -> str:
+        return self._payment_message("successful_payment", payload, self.pay_invoice(payload))
+
+    def inject_refunded_payment(self, payload: str, charge_id: str) -> str:
+        return self._payment_message("refunded_payment", payload, charge_id)
+
+    def _stars(self, method: str, params: dict[str, Any]) -> Any:
+        if method == "sendInvoice":
+            prices = _json_param(params.get("prices")) or []
+            if params.get("currency") != "XTR" or len(prices) != 1:
+                return _bad_request("Bad Request: invalid invoice")
+            if not 1 <= len(str(params.get("payload", "")).encode()) <= 128:
+                return _bad_request("Bad Request: PAYLOAD_INVALID")
+            if not 1 <= len(str(params.get("title", ""))) <= 32:
+                return _bad_request("Bad Request: TITLE_INVALID")
+            if not 1 <= len(str(params.get("description", ""))) <= 255:
+                return _bad_request("Bad Request: DESCRIPTION_INVALID")
+            self.invoices.append(
+                {
+                    "chat_id": int(params["chat_id"]),
+                    "payload": str(params["payload"]),
+                    "amount": int(prices[0]["amount"]),
+                }
+            )
+            self._next_message_id += 1
+            return {"message_id": self._next_message_id}
+        if method == "answerPreCheckoutQuery":
+            if not _flag(params.get("ok")) and not params.get("error_message"):
+                return _bad_request("Bad Request: error_message required")
+            self.pre_checkout_answers.append(dict(params))
+            return True
+        if method == "refundStarPayment":
+            charge_id = str(params.get("telegram_payment_charge_id"))
+            paid = [item for item in self.transactions if item["id"] == charge_id]
+            if not paid:
+                return _bad_request("Bad Request: CHARGE_NOT_FOUND")
+            if charge_id in self.refunds:
+                return _bad_request("Bad Request: CHARGE_ALREADY_REFUNDED")
+            self.refunds.append(charge_id)
+            self.transactions.append(
+                {
+                    "id": charge_id,
+                    "amount": paid[0]["amount"],
+                    "date": int(self.now()),
+                    "receiver": {
+                        "type": "user",
+                        "transaction_type": "invoice_payment",
+                        "user": {"id": int(params["user_id"])},
+                    },
+                }
+            )
+            return True
+        if method == "getStarTransactions":
+            offset = int(params.get("offset", 0))
+            limit = int(params.get("limit", 100))
+            return {"transactions": self.transactions[offset : offset + limit]}
+        if method == "getAvailableGifts":
+            return {"gifts": self.gifts}
+        gift = next((item for item in self.gifts if item["id"] == str(params.get("gift_id"))), None)
+        if gift is None:
+            return _bad_request("Bad Request: STARGIFT_INVALID")
+        self.sent_gifts.append(dict(params))
+        self.transactions.append(
+            {
+                "id": f"gift-{len(self.sent_gifts)}",
+                "amount": gift["star_count"],
+                "date": int(self.now()),
+                "receiver": {
+                    "type": "user",
+                    "transaction_type": "gift_purchase",
+                    "user": {"id": int(params["user_id"])},
+                    "gift": {"id": gift["id"]},
+                },
+            }
+        )
+        return True
+
     def fail_next(self, method: str, error_code: int, retry_after: float | None = None) -> None:
         self._failures[method].append(ApiFailure(error_code, retry_after))
 
@@ -303,6 +479,16 @@ class FakeBotApiServer:
             if failure.retry_after is not None:
                 body["parameters"] = {"retry_after": failure.retry_after}
             return web.json_response(body, status=failure.error_code)
+        if method in STARS_METHODS:
+            outcome = self._stars(method, params)
+            if isinstance(outcome, web.Response):
+                return outcome
+            if self._lost[method]:
+                self._lost[method] -= 1
+                return web.json_response(
+                    {"ok": False, "error_code": 502, "description": "Bad Gateway"}, status=502
+                )
+            return web.json_response({"ok": True, "result": outcome})
         if method == "getMe":
             result: Any = {
                 "id": 123,

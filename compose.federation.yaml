@@ -57,3 +57,8 @@ services:
       - tests/integration/test_federation_meeting.py
       - tests/integration/test_agent_flow.py
       - tests/property/test_protocol_faults.py
+      - tests/integration/test_psi_flow.py
+      - tests/integration/test_deposit_flow.py
+      - tests/integration/test_dispute_flow.py
+      - tests/integration/test_phase3_acceptance.py
+      - tests/property/test_deposit_saga.py

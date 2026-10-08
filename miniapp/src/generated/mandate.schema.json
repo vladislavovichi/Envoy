@@ -24,6 +24,52 @@
       "title": "And",
       "type": "object"
     },
+    "BlindPrice": {
+      "additionalProperties": false,
+      "properties": {
+        "bins": {
+          "maximum": 4095,
+          "minimum": 1,
+          "title": "Bins",
+          "type": "integer"
+        },
+        "issue": {
+          "title": "Issue",
+          "type": "string"
+        },
+        "minimum": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Minimum"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Step"
+        }
+      },
+      "required": [
+        "issue",
+        "minimum",
+        "step",
+        "bins"
+      ],
+      "title": "BlindPrice",
+      "type": "object"
+    },
     "Cmp": {
       "additionalProperties": false,
       "properties": {
@@ -90,6 +136,65 @@
         "choices"
       ],
       "title": "DatetimeIssue",
+      "type": "object"
+    },
+    "DepositPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Amount",
+          "type": "integer"
+        },
+        "fallback": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_]{0,31}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fallback"
+        },
+        "hold_until": {
+          "default": "fulfilled",
+          "enum": [
+            "fulfilled",
+            "deadline"
+          ],
+          "title": "Hold Until",
+          "type": "string"
+        },
+        "payment_window": {
+          "default": "PT15M",
+          "format": "duration",
+          "title": "Payment Window",
+          "type": "string"
+        },
+        "provider": {
+          "pattern": "^[a-z][a-z0-9_]{0,31}$",
+          "title": "Provider",
+          "type": "string"
+        },
+        "required": {
+          "default": "never",
+          "enum": [
+            "never",
+            "always"
+          ],
+          "title": "Required",
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "provider"
+      ],
+      "title": "DepositPolicy",
       "type": "object"
     },
     "DurationIssue": {
@@ -397,6 +502,23 @@
       "title": "Not",
       "type": "object"
     },
+    "OpponentSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "default": "proximity",
+          "enum": [
+            "proximity",
+            "frequency",
+            "bayesian"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "title": "OpponentSpec",
+      "type": "object"
+    },
     "Or": {
       "additionalProperties": false,
       "properties": {
@@ -509,6 +631,38 @@
         }
       ]
     },
+    "PrivacySpec": {
+      "additionalProperties": false,
+      "properties": {
+        "blind_price": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BlindPrice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "on_no_slot": {
+          "default": "fallback",
+          "enum": [
+            "fallback",
+            "reject"
+          ],
+          "title": "On No Slot",
+          "type": "string"
+        },
+        "psi_slots": {
+          "default": false,
+          "title": "Psi Slots",
+          "type": "boolean"
+        }
+      },
+      "title": "PrivacySpec",
+      "type": "object"
+    },
     "Requires": {
       "additionalProperties": false,
       "properties": {
@@ -560,8 +714,12 @@
       "additionalProperties": false,
       "properties": {
         "kind": {
-          "const": "time_dependent",
           "default": "time_dependent",
+          "enum": [
+            "time_dependent",
+            "tit_for_tat",
+            "zeuthen"
+          ],
           "title": "Kind",
           "type": "string"
         },
@@ -604,6 +762,17 @@
   },
   "additionalProperties": false,
   "properties": {
+    "deposit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DepositPolicy"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "escalation": {
       "$ref": "#/$defs/Escalation"
     },
@@ -625,6 +794,28 @@
     },
     "limits": {
       "$ref": "#/$defs/Limits"
+    },
+    "opponent": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OpponentSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "privacy": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PrivacySpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "reservation": {
       "$ref": "#/$defs/Reservation"

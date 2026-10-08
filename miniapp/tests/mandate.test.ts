@@ -5,7 +5,14 @@ import { MiniApp } from "../src/app";
 import { fromBase64Url, toBase64Url } from "../src/base64";
 import { OwnerKey, SEED_KEY, publicKeyOf, signBytes } from "../src/crypto";
 import { DRAFT_KEY, DraftStore } from "../src/draft";
-import { buildMandate, formBounds, requiredFields, zonedIso, type MeetingState } from "../src/mandate";
+import {
+  DEPOSIT_WARNING,
+  buildMandate,
+  formBounds,
+  requiredFields,
+  zonedIso,
+  type MeetingState,
+} from "../src/mandate";
 import { MemoryStore } from "../src/storage";
 import schema from "../src/generated/mandate.schema.json";
 import vectors from "./fixtures/vectors.json";
@@ -78,6 +85,21 @@ describe("shared vectors", () => {
     expect(toBase64Url(await publicKeyOf(seed))).toBe(vectors.ed25519.public_key);
     const signature = await signBytes(seed, fromBase64Url(vectors.ed25519.message));
     expect(toBase64Url(signature)).toBe(vectors.ed25519.signature);
+  });
+
+  it("adds the deposit and private calendar sections the server validates", () => {
+    const state = vectors.meeting_deposit.state as MeetingState;
+    expect(buildMandate(state)).toEqual(vectors.meeting_deposit.mandate);
+  });
+
+  it("refuses a deposit that is not a whole number of Stars in range", () => {
+    expect(() => buildMandate({ ...STATE, deposit_stars: 1.5 })).toThrow("Залог");
+    expect(() => buildMandate({ ...STATE, deposit_stars: 10001 })).toThrow("Залог");
+  });
+
+  it("warns that compensation is a gift, not a refund", () => {
+    expect(DEPOSIT_WARNING).toContain("подарок");
+    expect(DEPOSIT_WARNING).toContain("не возврат суммы залога");
   });
 
   it("builds the meeting mandate the server validates", () => {

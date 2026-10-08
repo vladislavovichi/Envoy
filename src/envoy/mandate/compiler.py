@@ -10,11 +10,14 @@ from pydantic import ValidationError
 from envoy.domain.offer import Offer
 from envoy.mandate.grid import CandidateGrid
 from envoy.mandate.schema import (
+    DepositPolicy,
     Escalation,
     Issue,
     Limits,
     Mandate,
+    OpponentSpec,
     Predicate,
+    PrivacySpec,
     StrategySpec,
     UtilitySpec,
 )
@@ -162,6 +165,9 @@ class CompiledMandate:
     escalation: Escalation
     strategy: StrategySpec
     template: str
+    opponent: OpponentSpec | None = None
+    privacy: PrivacySpec | None = None
+    deposit: DepositPolicy | None = None
 
 
 def compile_mandate(mandate: Mandate) -> CompiledMandate:
@@ -175,4 +181,7 @@ def compile_mandate(mandate: Mandate) -> CompiledMandate:
         escalation=mandate.escalation,
         strategy=mandate.strategy,
         template=mandate.template,
+        opponent=mandate.opponent,
+        privacy=mandate.privacy,
+        deposit=mandate.deposit,
     )
