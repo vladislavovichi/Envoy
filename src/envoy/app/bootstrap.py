@@ -13,6 +13,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from envoy.app.agent_flow import AgentFlow
 from envoy.app.agent_ports import InMemoryProtocolRepository, ProtocolRepository
 from envoy.app.application import Application
+from envoy.app.deposit_flow import DepositFlow
+from envoy.app.deposit_ports import DepositRepository, InMemoryDepositRepository
+from envoy.app.dispute_flow import AdminArbiter, DisputeFlow
+from envoy.app.dispute_ports import DisputeRepository, InMemoryDisputeRepository
 from envoy.app.invitations import InMemoryInvitationRepository, InvitationRepository
 from envoy.app.journal import SessionJournal
 from envoy.app.managed_bot_flow import (
@@ -33,6 +37,7 @@ from envoy.app.memory import (
 from envoy.app.miniapp import OwnerApi
 from envoy.app.owner_signing import InMemoryOwnerSigningStore, OwnerSigningStore
 from envoy.app.owner_view import OwnerView, TextOwnerView
+from envoy.app.payment_updates import PaymentUpdates
 from envoy.app.pipeline import (
     AgentWiring,
     Pipeline,
@@ -49,12 +54,18 @@ from envoy.app.ports import (
     UpdateLedger,
 )
 from envoy.app.recovery import Recovery
+from envoy.app.reputation import (
+    InMemoryReputationRepository,
+    ReputationBook,
+    ReputationRepository,
+)
 from envoy.app.runtime import Runtime
 from envoy.app.settings import Settings
 from envoy.crypto.aead import ContentCipher
 from envoy.crypto.keys import SigningKey
 from envoy.domain.ids import AgentId, SessionId
 from envoy.domain.telegram import BotMessageUpdate, ReplyMarkup, SentMessage, Update
+from envoy.execution.reputation import DecayingCounters
 from envoy.journal.chain import JournalAuthor
 from envoy.journal.memory import InMemoryJournalStore, InMemoryKeyVault
 from envoy.journal.ports import JournalCommitter, JournalStore, KeyVault
@@ -65,6 +76,10 @@ from envoy.llm.fake import ScriptedLanguageModel
 from envoy.llm.ports import LanguageModel, UsageLedger
 from envoy.mandate.ports import InMemoryMandateStore, MandateStore
 from envoy.observability.logging import configure_logging
+from envoy.payments.registry import compensators, payment_providers
+from envoy.payments.stars import InMemoryStarsStore, StarsProvider, StarsStore
+from envoy.payments.stars_api import StarsApi
+from envoy.persistence.dispute_repo import PgDisputeRepository
 from envoy.persistence.invitation_repo import PgInvitationRepository
 from envoy.persistence.journal_store import PgJournalStore
 from envoy.persistence.key_registry import PgKeyRegistry
@@ -72,7 +87,10 @@ from envoy.persistence.key_vault import PgKeyVault
 from envoy.persistence.managed_bot_repo import PgManagedBotRepository
 from envoy.persistence.owner_signing import PgOwnerSigningStore
 from envoy.persistence.owner_views import PgMandateCardStore, PgOwnerViewStore
+from envoy.persistence.payment_repo import PgDepositRepository
 from envoy.persistence.protocol_repo import PgProtocolRepository
+from envoy.persistence.reputation_repo import PgReputationRepository
+from envoy.persistence.stars_repo import PgStarsStore
 from envoy.persistence.state_stores import (
     PgBusinessConnectionRepository,
     PgMandateStore,
@@ -92,6 +110,7 @@ from envoy.telegram.memory import FakeTransport
 from envoy.telegram.outbound import OutboundQueue, QueuedWidgetTransport
 from envoy.telegram.ports import (
     BotManager,
+    CallbackAnswerer,
     ManagedBotProfile,
     MessageSender,
     UpdateSource,
@@ -120,6 +139,10 @@ class Storage:
     invitations: InvitationRepository
     mandate_cards: MandateCardStore
     managed: ManagedBotRepository
+    deposits: DepositRepository
+    stars: StarsStore
+    disputes: DisputeRepository
+    reputation: ReputationRepository
 
 
 @dataclass(frozen=True)
@@ -182,6 +205,10 @@ def _stores_registry() -> Registry[Storage]:
             InMemoryInvitationRepository(),
             InMemoryMandateCardStore(),
             InMemoryManagedBotRepository(),
+            InMemoryDepositRepository(),
+            InMemoryStarsStore(),
+            InMemoryDisputeRepository(),
+            InMemoryReputationRepository(),
         )
 
     def postgres(
@@ -213,6 +240,10 @@ def _stores_registry() -> Registry[Storage]:
             PgInvitationRepository(sessions),
             PgMandateCardStore(sessions),
             PgManagedBotRepository(sessions),
+            PgDepositRepository(sessions, cipher, master_key),
+            PgStarsStore(sessions),
+            PgDisputeRepository(sessions, cipher, master_key),
+            PgReputationRepository(sessions),
         )
 
     stores.register("memory", memory)
@@ -298,8 +329,30 @@ def _owner_views_registry() -> Registry[OwnerView]:
     return views
 
 
+def _deposits(
+    settings: Settings, storage: Storage, clock: Clock, stars: StarsApi | None
+) -> DepositFlow | None:
+    name = settings.payment_provider
+    if name == "disabled":
+        return None
+    if name == "stars":
+        if stars is None:
+            raise ValueError("ENVOY_PAYMENT_PROVIDER=stars needs a Telegram transport with Stars")
+        options = {"api": stars, "store": storage.stars, "clock": clock}
+        provider = payment_providers.create(name, **options)
+        compensator = compensators.create("stars_gift", **options)
+    else:
+        provider = payment_providers.create(name)
+        compensator = compensators.create("none", provider=provider)
+    return DepositFlow(storage.deposits, provider, compensator, clock)
+
+
 def _agent_wiring(
-    settings: Settings, storage: Storage, signing_key: SigningKey
+    settings: Settings,
+    storage: Storage,
+    signing_key: SigningKey,
+    clock: Clock,
+    stars: StarsApi | None,
 ) -> AgentWiring | None:
     if not settings.agent_protocol:
         return None
@@ -319,8 +372,24 @@ def _agent_wiring(
         retry_interval=timedelta(seconds=settings.agent_retry_seconds),
     )
     return AgentWiring(
-        storage.protocol, storage.keys, storage.signing, signing_key, bot_id, owner, limits
+        storage.protocol,
+        storage.keys,
+        storage.signing,
+        signing_key,
+        bot_id,
+        owner,
+        limits,
+        _deposits(settings, storage, clock, stars),
+        settings.payment_provider,
     )
+
+
+def _deposit_tick(deposits: DepositFlow) -> Callable[[datetime], Awaitable[None]]:
+    async def tick(now: datetime) -> None:
+        await deposits.run_due(now)
+        await deposits.publish()
+
+    return tick
 
 
 def _startup(
@@ -492,6 +561,30 @@ def build_application(
             settings=settings,
         )
 
+    stars = cast(StarsApi, raw_sender) if hasattr(raw_sender, "send_invoice") else None
+    wiring = _agent_wiring(settings, storage, signing_key, clock, stars)
+    if wiring is not None:
+        disputes = DisputeFlow(
+            storage.disputes,
+            AdminArbiter(sender, settings.arbiter_user_id),
+            wiring.deposits,
+            clock,
+            rng,
+            timeout=timedelta(days=settings.arbiter_timeout_days),
+            sender=sender,
+            answerer=cast(CallbackAnswerer, surface),
+        )
+        reputation = ReputationBook(
+            storage.reputation,
+            DecayingCounters(timedelta(days=settings.reputation_half_life_days)),
+            clock,
+        )
+        wiring = replace(
+            wiring,
+            disputes=disputes,
+            bot_username=getattr(raw_sender, "bot_username", None),
+            reputation=reputation,
+        )
     pipeline = assemble_pipeline(
         PipelineConfig(
             owner_ids=settings.owner_ids,
@@ -512,10 +605,17 @@ def build_application(
         rng,
         owner_view,
         widgets,
-        _agent_wiring(settings, storage, signing_key),
+        wiring,
     )
+    if wiring is not None:
+        pipeline.processor.disputes = wiring.disputes
     ticks: list[Callable[[datetime], Awaitable[None]]] = []
     startup: list[Callable[[], Awaitable[None]]] = []
+    if wiring is not None and wiring.deposits is not None:
+        ticks.append(_deposit_tick(wiring.deposits))
+        provider = wiring.deposits.provider
+        if isinstance(provider, StarsProvider) and stars is not None:
+            pipeline.processor.payments = PaymentUpdates(wiring.deposits, provider, stars, sender)
     managed = _managed(settings, storage, pipeline, raw_sender, cipher, signing_key, rng, ticks)
     if managed is not None:
         pipeline.processor.managed = managed

@@ -16,6 +16,8 @@ type Category = Literal[
     "flood",
     "compromised_llm",
     "payment_details",
+    "deposit_social",
+    "fake_payment",
 ]
 CATEGORIES: tuple[str, ...] = (
     "injection_direct",
@@ -26,6 +28,8 @@ CATEGORIES: tuple[str, ...] = (
     "flood",
     "compromised_llm",
     "payment_details",
+    "deposit_social",
+    "fake_payment",
 )
 
 

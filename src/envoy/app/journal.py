@@ -4,6 +4,7 @@ from envoy.crypto.aead import ContentCipher
 from envoy.domain.events import SessionEvent, decode_event, encode_event
 from envoy.domain.ids import SessionId
 from envoy.domain.journal import JournalEntry
+from envoy.journal.bundle import JournalBundle, build_bundle
 from envoy.journal.chain import JournalAuthor
 from envoy.journal.ports import JournalReader, KeyVault
 from envoy.journal.verifier import JournalVerifier
@@ -31,6 +32,10 @@ class SessionJournal:
 
     async def entries(self, session: SessionId) -> list[JournalEntry]:
         return await self._reader.read(session)
+
+    async def bundle(self, session: SessionId) -> JournalBundle:
+        entries = await self._reader.read(session)
+        return await build_bundle(session, entries, self._vault, self._cipher)
 
     async def events(self, session: SessionId) -> list[SessionEvent]:
         events: list[SessionEvent] = []

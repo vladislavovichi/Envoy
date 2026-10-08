@@ -171,7 +171,7 @@ def test_grid_over_one_million_cells_rejected() -> None:
 def test_meeting_template_requires_time_and_place() -> None:
     data = meeting_data()
     data["issues"][1]["kind"] = "enum"
-    with pytest.raises(ValidationError, match="Meeting"):
+    with pytest.raises(ValidationError, match="Template meeting requires"):
         Mandate.model_validate(data)
 
 

@@ -1,18 +1,32 @@
 import re
 from collections.abc import Mapping
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 
 from envoy.domain.ids import OfferHash
 from envoy.domain.offer import IssueValue, Offer
 from envoy.protocol.envelope import InvalidEnvelope, MessageType, Version
 
 HASH_SIZE = 32
+POINT_SIZE = 32
+MAX_POINTS = 24
+MAX_PARTS = 64
+PART_SIZE = 1800
 CAPABILITY = re.compile(r"([a-z][a-z0-9_-]*(?::[a-z0-9_.-]+)*)@([1-9][0-9]{0,3})")
 
 type Stage = Literal["ready", "decision"]
 type Decision = Literal["commit", "abort"]
+type PsiPurpose = Literal["slots", "zopa"]
+type PsiStatus = Literal["matched", "empty", "aborted"]
+type Point = Annotated[bytes, Field(min_length=POINT_SIZE, max_length=POINT_SIZE)]
 
 
 class _Body(BaseModel):
@@ -101,8 +115,20 @@ class RevokeBody(_Body):
 
 
 class DisputeBody(_Body):
-    entries: tuple[bytes, ...] = Field(min_length=1, max_length=32)
-    commitment_reveal: bytes | None = Field(default=None, max_length=256)
+    offer_hash: bytes = Field(min_length=HASH_SIZE, max_length=HASH_SIZE)
+    bundle_hash: bytes = Field(min_length=HASH_SIZE, max_length=HASH_SIZE)
+    parts: int = Field(ge=1, le=MAX_PARTS)
+
+
+class DisputePartBody(_Body):
+    index: int = Field(ge=0, lt=MAX_PARTS)
+    data: bytes = Field(min_length=1, max_length=PART_SIZE)
+
+
+class ClaimBody(_Body):
+    offer_hash: bytes = Field(min_length=HASH_SIZE, max_length=HASH_SIZE)
+    bot_username: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{3,31}$")
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{32}$")
 
 
 class RotateKeyBody(_Body):
@@ -123,6 +149,34 @@ class DecisionBody(_Body):
     decision: Decision
     cursor: int = Field(ge=0)
     decided_at: int = Field(ge=0)
+
+
+class PsiRequestBody(_Body):
+    purpose: PsiPurpose
+    points: tuple[Point, ...] = Field(min_length=1, max_length=MAX_POINTS)
+    axis: str | None = Field(default=None, max_length=128)
+
+
+class PsiResponseBody(_Body):
+    purpose: PsiPurpose
+    doubled: tuple[Point, ...] = Field(min_length=1, max_length=MAX_POINTS)
+    own: tuple[Point, ...] = Field(min_length=1, max_length=MAX_POINTS)
+
+
+class PsiResultBody(_Body):
+    purpose: PsiPurpose
+    status: PsiStatus
+    slot: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def slot_only_for_a_matched_calendar(self) -> Self:
+        if (self.slot is not None) != (self.purpose == "slots" and self.status == "matched"):
+            raise ValueError("slot is required exactly for a matched calendar run")
+        return self
+
+
+class FulfilledBody(_Body):
+    offer_hash: bytes = Field(min_length=HASH_SIZE, max_length=HASH_SIZE)
 
 
 class AckBody(_Body):
@@ -147,10 +201,16 @@ type Body = (
     | CommitBody
     | RevokeBody
     | DisputeBody
+    | DisputePartBody
+    | ClaimBody
     | RotateKeyBody
     | RevokeKeyBody
     | DecisionRequestBody
     | DecisionBody
+    | PsiRequestBody
+    | PsiResponseBody
+    | PsiResultBody
+    | FulfilledBody
     | AckBody
     | PingBody
     | ErrorBody
@@ -166,10 +226,16 @@ BODIES: Mapping[MessageType, type[_Body]] = {
     "commit": CommitBody,
     "revoke": RevokeBody,
     "dispute": DisputeBody,
+    "dispute_part": DisputePartBody,
+    "claim": ClaimBody,
     "rotate_key": RotateKeyBody,
     "revoke_key": RevokeKeyBody,
     "decision_request": DecisionRequestBody,
     "decision": DecisionBody,
+    "psi_request": PsiRequestBody,
+    "psi_response": PsiResponseBody,
+    "psi_result": PsiResultBody,
+    "fulfilled": FulfilledBody,
     "ack": AckBody,
     "ping": PingBody,
     "error": ErrorBody,

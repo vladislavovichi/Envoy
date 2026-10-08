@@ -1,10 +1,12 @@
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol, cast
 
 from envoy.app.agent_flow import AgentFlow
 from envoy.app.agent_ports import DelegationSource, ProtocolRepository
 from envoy.app.daily_summary import SUMMARY_HOUR, DailySummary
+from envoy.app.deposit_flow import DepositFlow
+from envoy.app.dispute_flow import DisputeFlow
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.invitations import (
     InMemoryInvitationRepository,
@@ -29,14 +31,16 @@ from envoy.app.ports import (
     UpdateLedger,
 )
 from envoy.app.processor import ConfiguredOwnerDirectory, UpdateProcessor
+from envoy.app.psi_flow import PrivacyNegotiation
 from envoy.app.renderer import TemplateRenderer
+from envoy.app.reputation import ReputationBook
 from envoy.app.session_flow import SessionFlow
 from envoy.app.steps import SessionSteps
 from envoy.app.widget_queries import WidgetQueryFlow
 from envoy.app.window import ReplyWindow
 from envoy.crypto.keys import SigningKey
 from envoy.engine.engine import NegotiationEngine
-from envoy.engine.opponent import LastOfferProximity
+from envoy.engine.opponent import opponent_from_spec
 from envoy.engine.strategy import strategy_from_spec
 from envoy.llm.budget import BudgetedLanguageModel
 from envoy.llm.ports import LanguageModel, UsageLedger
@@ -45,14 +49,19 @@ from envoy.mandate.compiler import CompiledMandate
 from envoy.mandate.ports import MandateStore
 from envoy.ports.clock import Clock
 from envoy.ports.rng import Rng
+from envoy.privacy.dh_psi import set_intersections
 from envoy.protocol.delegation import KeyRegistry
 from envoy.protocol.limits import ProtocolLimits
 from envoy.security.authorizer import Authorizer
 from envoy.security.inbound import InboundFilter
 from envoy.security.rules import (
     ConstraintsRule,
+    DepositRequiredRule,
+    DepositRequiresOwner,
+    DepositWithinLimit,
     EscalationRule,
     LimitsRule,
+    ProviderMatchesGoods,
     ReplyWindowRule,
     SessionStateRule,
 )
@@ -109,6 +118,11 @@ class AgentWiring:
     bot_id: int
     owner_user_id: int
     limits: ProtocolLimits = field(default_factory=ProtocolLimits)
+    deposits: DepositFlow | None = None
+    payment_provider: str = "disabled"
+    disputes: DisputeFlow | None = None
+    bot_username: Callable[[], Awaitable[str | None]] | None = None
+    reputation: ReputationBook | None = None
 
 
 @dataclass(frozen=True)
@@ -134,12 +148,26 @@ class Pipeline:
 
 def default_authorizer() -> Authorizer:
     return Authorizer(
-        [SessionStateRule(), ConstraintsRule(), LimitsRule(), EscalationRule(), ReplyWindowRule()]
+        [
+            SessionStateRule(),
+            ConstraintsRule(),
+            LimitsRule(),
+            EscalationRule(),
+            DepositRequiredRule(),
+            DepositWithinLimit(),
+            ProviderMatchesGoods(),
+            DepositRequiresOwner(),
+            ReplyWindowRule(),
+        ]
     )
 
 
 def default_engine(compiled: CompiledMandate) -> NegotiationEngine:
-    return NegotiationEngine(compiled, strategy_from_spec(compiled.strategy), LastOfferProximity())
+    return NegotiationEngine(
+        compiled,
+        strategy_from_spec(compiled.strategy),
+        opponent_from_spec(compiled.opponent, compiled.limits.max_rounds),
+    )
 
 
 def assemble_pipeline(
@@ -250,7 +278,7 @@ def assemble_pipeline(
 
     def agent_factory(bot_id: int, owner_user: int, channel: MessageSender) -> AgentFlow:
         assert agent is not None
-        return AgentFlow(
+        flow = AgentFlow(
             agent.repo,
             agent.registry,
             agent.delegations,
@@ -268,7 +296,18 @@ def assemble_pipeline(
             answerer=surface,
             invitations=invitations,
             limits=agent.limits,
+            privacy=PrivacyNegotiation(set_intersections.create("dh_ristretto255"), rng),
+            deposits=agent.deposits,
+            payment_provider=agent.payment_provider,
+            disputes=agent.disputes,
+            bot_username=getattr(channel, "bot_username", agent.bot_username),
+            reputation=agent.reputation,
         )
+        if agent.disputes is not None:
+            agent.disputes.subscribe(bot_id, flow.on_verdict)
+        if agent.deposits is not None:
+            agent.deposits.subscribe(bot_id, flow.on_deposit)
+        return flow
 
     agent_flow = None if agent is None else agent_factory(agent.bot_id, agent.owner_user_id, sender)
     processor = UpdateProcessor(

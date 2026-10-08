@@ -12,6 +12,8 @@ from envoy.domain.telegram import (
     InlineQueryUpdate,
     ManagedBotUpdate,
     MessageUpdate,
+    PaymentUpdate,
+    PreCheckoutUpdate,
     UnsupportedUpdate,
     Update,
     WidgetQueryUpdate,
@@ -96,7 +98,7 @@ class InboundFilter:
                         return await self._text(update, "counterpart")
                     return Dropped("unknown_sender")
                 return await self._text(update, "owner")
-            case BotMessageUpdate():
+            case BotMessageUpdate() | PreCheckoutUpdate() | PaymentUpdate():
                 return Passed(update, "counterpart")
             case BusinessMessageUpdate():
                 owner = await self._owners.connection_owner(update.connection_id)

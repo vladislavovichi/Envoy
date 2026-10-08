@@ -60,11 +60,23 @@ def meeting_mandate() -> dict:
     }
 
 
+DEPOSIT_STATE = {**MEETING_STATE, "private_calendar": True, "deposit_stars": 50}
+
+
+def deposit_mandate() -> dict:
+    mandate = meeting_mandate()
+    mandate["limits"] = {"max_rounds": 6, "max_deposit": 50}
+    mandate["deposit"] = {"required": "always", "amount": 50, "provider": "stars"}
+    mandate["privacy"] = {"psi_slots": True}
+    return mandate
+
+
 def vectors() -> dict:
     key = SigningKey.from_bytes(bytes(range(32)))
     message = "envoy/mandate/v1 · проверочный вектор".encode()
     mandate = meeting_mandate()
     Mandate.model_validate(mandate)
+    Mandate.model_validate(deposit_mandate())
     return {
         "ed25519": {
             "seed": b64(bytes(range(32))),
@@ -73,6 +85,7 @@ def vectors() -> dict:
             "signature": b64(key.sign(message)),
         },
         "meeting": {"state": MEETING_STATE, "mandate": mandate},
+        "meeting_deposit": {"state": DEPOSIT_STATE, "mandate": deposit_mandate()},
     }
 
 

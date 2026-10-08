@@ -66,6 +66,15 @@ class AgentSession:
     version: int = 0
     human_connection: str | None = None
     human_chat: int | None = None
+    psi_runs: tuple[str, ...] = ()
+    pinned_slot: datetime | None = None
+    deposit_opened: bool = False
+    confirmed_peer: bool = False
+    bundle_sent: bool = False
+    disputed_by_me: bool = False
+    verdict_applied: bool = False
+    claim_shown: bool = False
+    pending_parts: tuple[tuple[int, bytes], ...] = ()
 
     @property
     def phase(self) -> Phase:
@@ -216,6 +225,15 @@ def encode_session(session: AgentSession) -> bytes:
             "version": session.version,
             "human_connection": session.human_connection,
             "human_chat": session.human_chat,
+            "psi_runs": list(session.psi_runs),
+            "pinned_slot": session.pinned_slot,
+            "deposit_opened": session.deposit_opened,
+            "confirmed_peer": session.confirmed_peer,
+            "bundle_sent": session.bundle_sent,
+            "disputed_by_me": session.disputed_by_me,
+            "verdict_applied": session.verdict_applied,
+            "claim_shown": session.claim_shown,
+            "pending_parts": [[index, data] for index, data in session.pending_parts],
         }
     )
 
@@ -258,6 +276,15 @@ def decode_session(data: bytes) -> AgentSession:
         version=raw["version"],
         human_connection=raw.get("human_connection"),
         human_chat=raw.get("human_chat"),
+        psi_runs=tuple(raw.get("psi_runs", ())),
+        pinned_slot=raw.get("pinned_slot"),
+        deposit_opened=raw.get("deposit_opened", False),
+        confirmed_peer=raw.get("confirmed_peer", False),
+        bundle_sent=raw.get("bundle_sent", False),
+        disputed_by_me=raw.get("disputed_by_me", False),
+        verdict_applied=raw.get("verdict_applied", False),
+        claim_shown=raw.get("claim_shown", False),
+        pending_parts=tuple((index, data) for index, data in raw.get("pending_parts", ())),
     )
 
 

@@ -55,3 +55,39 @@ def test_decide_is_deterministic(mandate: Mandate, round: int, data) -> None:
     first = build(mandate).decide(incoming, (incoming,), round)
     second = build(mandate).decide(incoming, (incoming,), round)
     assert first == second
+
+
+@st.composite
+def strategic_mandates(draw: st.DrawFn) -> Mandate:
+    mandate = draw(mandates()).model_dump(mode="python")
+    kind = draw(st.sampled_from(["time_dependent", "tit_for_tat", "zeuthen"]))
+    params = {
+        "time_dependent": {"beta": draw(st.floats(0.1, 5))},
+        "tit_for_tat": {"delta": draw(st.floats(0, 3))},
+        "zeuthen": {"step": draw(st.floats(0.01, 0.5))},
+    }[kind]
+    return Mandate.model_validate({**mandate, "strategy": {"kind": kind, "params": params}})
+
+
+@settings(max_examples=80, deadline=None)
+@given(strategic_mandates(), st.data())
+def test_every_strategy_is_safe_and_never_raises_its_target(mandate: Mandate, data) -> None:
+    compiled = compile_mandate(mandate)
+    engine = build(mandate)
+    received: list = []
+    sent: list = []
+    previous = float("inf")
+    for round in range(min(compiled.limits.max_rounds, 8)):
+        index = tuple(data.draw(st.integers(0, size - 1)) for size in compiled.grid.shape)
+        incoming = compiled.grid.offer_at(index)
+        received.append(incoming)
+        target = engine.target(round, received, sent)
+        if mandate.strategy.kind != "time_dependent":
+            assert target <= previous + 1e-12
+        previous = target
+        decision = engine.decide(incoming, received, round, exclude=sent, own_history=sent)
+        if isinstance(decision, (Counter, Accept)):
+            assert compiled.constraints.is_feasible(decision.offer)
+            assert compiled.utility.value(decision.offer) >= compiled.reservation - 1e-9
+        if isinstance(decision, Counter):
+            sent.append(decision.offer)
