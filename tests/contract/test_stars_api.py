@@ -1,0 +1,272 @@
+import asyncio
+from hashlib import sha256
+
+import pytest
+
+from envoy.domain.telegram import PaymentUpdate, PreCheckoutUpdate
+from envoy.payments.ports import (
+    GIFT_WARNING,
+    ChargeStatus,
+    InvalidCharge,
+    Purpose,
+    UnsupportedOperation,
+)
+from envoy.payments.stars import GIFT_TEXT, PreCheckout, StarsGiftCompensator
+from envoy.payments.stars_api import StarsUnavailable
+from tests.support.stars import STARS_NOW, stars_harness
+
+PURPOSE = Purpose("Залог за бронирование", GIFT_WARNING, "digital_service")
+
+
+def key(name: str) -> bytes:
+    return sha256(name.encode()).digest()
+
+
+@pytest.fixture
+async def stars(fake_bot_api):
+    async with stars_harness(fake_bot_api) as harness:
+        yield harness
+
+
+async def charge(stars, amount: int = 50) -> str:
+    return (await stars.provider.create_charge(key("a"), 42, amount, PURPOSE)).id
+
+
+def checkout(charge_id: str, **changes) -> PreCheckout:
+    values = {"user_id": 42, "currency": "XTR", "amount": 50, "payload": charge_id, **changes}
+    return PreCheckout(**values)
+
+
+async def test_the_invoice_is_in_stars_and_carries_the_gift_warning(stars) -> None:
+    charge_id = await charge(stars)
+    sent = [call.params for call in stars.server.calls if call.method == "sendInvoice"]
+    assert len(sent) == 1
+    assert sent[0]["currency"] == "XTR"
+    assert sent[0].get("provider_token", "") == ""
+    assert sent[0]["payload"] == charge_id
+    assert "подарок" in sent[0]["description"]
+    assert "не возврат суммы залога" in sent[0]["description"]
+
+
+async def test_an_invoice_without_the_warning_is_never_sent(stars) -> None:
+    silent = Purpose("Залог", "Просто залог.", "digital_service")
+    with pytest.raises(InvalidCharge):
+        await stars.provider.create_charge(key("a"), 42, 50, silent)
+    assert not [call for call in stars.server.calls if call.method == "sendInvoice"]
+
+
+async def test_stars_refuses_physical_goods(stars) -> None:
+    physical = Purpose("Залог", GIFT_WARNING, "physical_goods")
+    with pytest.raises(UnsupportedOperation):
+        await stars.provider.create_charge(key("a"), 42, 50, physical)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"user_id": 43}, {"amount": 49}, {"currency": "RUB"}, {"payload": "f" * 64}],
+)
+async def test_checkout_is_refused_when_it_does_not_match(stars, changes) -> None:
+    charge_id = await charge(stars)
+    assert await stars.provider.matches(checkout(charge_id))
+    assert not await stars.provider.matches(checkout(charge_id, **changes))
+
+
+async def test_checkout_is_refused_once_the_charge_is_paid(stars) -> None:
+    charge_id = await charge(stars)
+    await stars.pay(charge_id)
+    assert not await stars.provider.matches(checkout(charge_id))
+
+
+async def test_status_finds_a_payment_whose_update_was_lost(stars) -> None:
+    charge_id = await charge(stars)
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.pending
+    stars.server.pay_invoice(charge_id)
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.paid
+    assert await stars.provider.refund(key("r"), charge_id) is ChargeStatus.refunded
+
+
+async def test_status_finds_a_refund_made_outside_envoy(stars) -> None:
+    charge_id = await charge(stars)
+    await stars.pay(charge_id)
+    await stars.adapter.refund_star_payment(42, stars.server.refundable(charge_id))
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.refunded
+
+
+async def test_a_second_payment_of_the_same_invoice_is_returned_at_once(stars) -> None:
+    charge_id = await charge(stars)
+    first = await stars.pay(charge_id)
+    second_id = stars.server.pay_invoice(charge_id)
+    duplicate = await stars.provider.record_payment(charge_id, 42, second_id, 50, STARS_NOW)
+    assert duplicate is None
+    assert stars.server.refunds == [second_id]
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.paid
+    assert first is not None
+
+
+async def test_a_payment_for_an_unknown_payload_is_returned(stars) -> None:
+    assert await stars.provider.record_payment("f" * 64, 42, "stray", 50, STARS_NOW) is None
+
+
+async def test_updates_arrive_through_the_adapter(stars) -> None:
+    charge_id = await charge(stars)
+    query = stars.server.inject_pre_checkout(charge_id)
+    paid = stars.server.inject_successful_payment(charge_id)
+    refunded = stars.server.inject_refunded_payment(charge_id, paid)
+    updates = stars.adapter.updates()
+    first = await asyncio.wait_for(anext(updates), 2)
+    second = await asyncio.wait_for(anext(updates), 2)
+    third = await asyncio.wait_for(anext(updates), 2)
+    await updates.aclose()
+    assert isinstance(first, PreCheckoutUpdate)
+    assert (first.query_id, first.user_id, first.payload) == (query, 42, charge_id)
+    assert isinstance(second, PaymentUpdate)
+    assert (second.telegram_charge_id, second.refunded, second.amount) == (paid, False, 50)
+    assert isinstance(third, PaymentUpdate)
+    assert (third.telegram_charge_id, third.refunded) == (refunded, True)
+
+
+def gift(identity: str, stars_count: int, **extra) -> dict:
+    return {"id": identity, "star_count": stars_count, **extra}
+
+
+def compensator(stars) -> StarsGiftCompensator:
+    return StarsGiftCompensator(stars.adapter, stars.store, stars.clock)
+
+
+def sent_gifts(stars) -> list[dict]:
+    return [call.params for call in stars.server.calls if call.method == "sendGift"]
+
+
+async def test_the_most_valuable_gift_within_the_deposit_is_chosen(stars) -> None:
+    stars.server.gifts = [
+        gift("15", 15),
+        gift("b50", 50),
+        gift("a50", 50),
+        gift("100", 100),
+        gift("premium", 50, is_premium=True),
+        gift("0sold", 50, total_count=10, remaining_count=0),
+        gift("0mine", 50, total_count=10, remaining_count=5, personal_remaining_count=0),
+    ]
+    result = await compensator(stars).compensate(key("c"), 77, 60)
+    assert (result.status, result.spent) == ("sent", 50)
+    [sent] = sent_gifts(stars)
+    assert sent["gift_id"] == "a50"
+    assert int(sent["user_id"]) == 77
+    assert str(sent["pay_for_upgrade"]).lower() == "false"
+    assert sent["text"] == GIFT_TEXT
+    assert len(GIFT_TEXT) <= 128
+
+
+async def test_no_affordable_gift_means_no_compensation(stars) -> None:
+    stars.server.gifts = [gift("100", 100)]
+    result = await compensator(stars).compensate(key("c"), 77, 60)
+    assert (result.status, result.spent, result.detail) == ("skipped", 0, "no_suitable_gift")
+    assert sent_gifts(stars) == []
+
+
+async def test_repeating_a_compensation_sends_one_gift(stars) -> None:
+    stars.server.gifts = [gift("50", 50)]
+    for _ in range(3):
+        assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "sent"
+    assert len(stars.server.sent_gifts) == 1
+
+
+async def test_a_lost_response_is_resolved_from_the_transactions(stars) -> None:
+    stars.server.gifts = [gift("50", 50)]
+    stars.server.lose_next("sendGift")
+    assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "unknown"
+    assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "sent"
+    assert len(stars.server.sent_gifts) == 1
+
+
+async def test_an_unsent_gift_is_sent_on_the_retry(stars) -> None:
+    stars.server.gifts = [gift("50", 50)]
+    stars.server.fail_next("sendGift", 500)
+    assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "unknown"
+    assert stars.server.sent_gifts == []
+    assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "sent"
+    assert len(stars.server.sent_gifts) == 1
+
+
+async def test_a_rejected_gift_is_reported_as_failed_and_not_retried(stars) -> None:
+    stars.server.gifts = [gift("50", 50)]
+    stars.server.fail_next("sendGift", 400)
+    for _ in range(2):
+        assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "failed"
+    assert len(sent_gifts(stars)) == 1
+
+
+async def test_a_refused_invoice_makes_the_charge_invalid(stars) -> None:
+    stars.server.fail_next("sendInvoice", 403)
+    with pytest.raises(InvalidCharge):
+        await charge(stars)
+
+
+async def test_status_is_unknown_while_transactions_cannot_be_read(stars) -> None:
+    charge_id = await charge(stars)
+    stars.server.fail_next("getStarTransactions", 500)
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.unknown
+
+
+async def test_status_searches_every_page_of_transactions(stars) -> None:
+    charge_id = await charge(stars)
+    noise = {"type": "user", "transaction_type": "invoice_payment", "user": {"id": 1}}
+    stars.server.transactions.extend(
+        {"id": f"other-{index}", "amount": 1, "date": 0, "source": noise} for index in range(150)
+    )
+    stars.server.pay_invoice(charge_id)
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.paid
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"), [(400, ChargeStatus.unknown), (500, ChargeStatus.unknown)]
+)
+async def test_a_failed_refund_stays_unresolved(stars, code: int, expected: ChargeStatus) -> None:
+    charge_id = await charge(stars)
+    await stars.pay(charge_id)
+    stars.server.fail_next("refundStarPayment", code)
+    assert await stars.provider.refund(key("r"), charge_id) is expected
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.paid
+
+
+async def test_an_already_refunded_payment_counts_as_refunded(stars) -> None:
+    charge_id = await charge(stars)
+    await stars.pay(charge_id)
+    await stars.adapter.refund_star_payment(42, stars.server.refundable(charge_id))
+    assert await stars.provider.refund(key("r"), charge_id) is ChargeStatus.refunded
+    assert len(stars.server.refunds) == 1
+
+
+async def test_a_refund_notice_must_match_the_payment(stars) -> None:
+    charge_id = await charge(stars)
+    await stars.pay(charge_id)
+    assert await stars.provider.record_refund(charge_id, "other", 50, STARS_NOW) is None
+    assert await stars.provider.record_refund("f" * 64, "other", 50, STARS_NOW) is None
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.paid
+
+
+async def test_a_stray_payment_that_cannot_be_returned_is_raised_for_retry(stars) -> None:
+    stars.server.fail_next("refundStarPayment", 500)
+    with pytest.raises(StarsUnavailable):
+        await stars.provider.record_payment("f" * 64, 42, "stray", 50, STARS_NOW)
+
+
+@pytest.mark.parametrize("operation", ["payout", "cancel_subscription"])
+async def test_stars_has_no_payouts_or_subscriptions_yet(stars, operation: str) -> None:
+    assert not stars.provider.capabilities().peer_payout
+    assert not stars.provider.capabilities().subscriptions
+    call = (
+        stars.provider.payout(key("p"), 8, 10)
+        if operation == "payout"
+        else stars.provider.cancel_subscription(key("s"), "sub")
+    )
+    with pytest.raises(UnsupportedOperation):
+        await call
+
+
+@pytest.mark.parametrize("code", [400, 500])
+async def test_an_unreadable_gift_catalogue_is_retried(stars, code: int) -> None:
+    stars.server.gifts = [gift("50", 50)]
+    stars.server.fail_next("getAvailableGifts", code)
+    assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "unknown"
+    assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "sent"
