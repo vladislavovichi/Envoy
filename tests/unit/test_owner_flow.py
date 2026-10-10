@@ -1,3 +1,4 @@
+import json
 from uuid import UUID
 
 import pytest
@@ -8,7 +9,14 @@ from envoy.domain.events import MandateAttested
 from envoy.domain.ids import OwnerId, owner_stream
 from envoy.domain.telegram import CallbackUpdate
 from envoy.journal.verifier import JournalVerifier
-from envoy.llm.translator import TranslationFailed, Translator, UnsupportedTemplate
+from envoy.llm.fake import ScriptedLanguageModel
+from envoy.llm.translator import (
+    LlmTranslator,
+    MandateDraftWire,
+    TranslationFailed,
+    Translator,
+    UnsupportedTemplate,
+)
 from envoy.mandate.commitment import attestation_bytes, commitment_digest
 from envoy.mandate.ports import InMemoryMandateStore
 from envoy.ports.clock import FixedClock
@@ -129,6 +137,126 @@ async def test_translation_failure_reports_without_saving(parts) -> None:
     assert transport.messages[-1].text == NOT_PARSED
     assert transport.sent[-1].reply_markup is None
     assert await mandates.active(OWNER) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "time_slots", "places", "expected"),
+    [
+        (
+            "Могу встретиться завтра в 18:00 или 19:00",
+            ["2026-12-03T18:00:00+03:00", "2026-12-03T19:00:00+03:00"],
+            [],
+            "Время понял. Где вам удобно встретиться?",
+        ),
+        (
+            "Давайте встретимся в кафе Север",
+            [],
+            ["кафе Север"],
+            "Место понял. В какой день и во сколько вам удобно встретиться?",
+        ),
+        (
+            "Давайте встретимся",
+            [],
+            [],
+            "Укажите, когда и где вам удобно встретиться.",
+        ),
+    ],
+)
+async def test_incomplete_meeting_asks_only_for_missing_details(
+    parts, text, time_slots, places, expected
+) -> None:
+    flow, translator, transport, mandates, *_ = parts
+    wire = MandateDraftWire(template="meeting", time_slots=time_slots, places=places)
+    model = ScriptedLanguageModel([(lambda data: True, wire)])
+    translator.draft_mandate.side_effect = LlmTranslator(model).draft_mandate
+
+    await flow.on_text(OWNER, 1, text)
+
+    assert transport.messages[-1].text.startswith(expected)
+    assert transport.sent[-1].reply_markup is None
+    assert await mandates.active(OWNER) is None
+
+
+async def test_time_then_zoom_produces_one_draft(parts) -> None:
+    flow, translator, transport, mandates, *_ = parts
+    model = ScriptedLanguageModel(
+        [
+            (
+                lambda data: "19:00" in json.loads(data)["text"],
+                MandateDraftWire(template="meeting", places=["завтра в 19:00"]),
+            ),
+            (
+                lambda data: json.loads(data)["text"] == "в зуме",
+                MandateDraftWire(template="meeting", places=["Zoom"]),
+            ),
+        ]
+    )
+    translator.draft_mandate.side_effect = LlmTranslator(model).draft_mandate
+
+    await flow.on_text(OWNER, 1, "завтра в 19:00")
+    assert transport.messages[-1].text.startswith("Время понял. Где")
+    await flow.on_text(OWNER, 1, "в зуме")
+
+    record = transport.sent[-1]
+    assert "19:00" in record.message.text
+    assert "Zoom" in record.message.text
+    assert record.reply_markup is not None
+    assert await mandates.active(OWNER) is None
+    [request] = model.requests
+    [slot] = json.loads(request.data)["previous_draft"]["time_slots"]
+    assert slot.endswith("T19:00:00+03:00")
+
+
+async def test_place_then_date_preserves_place(parts) -> None:
+    flow, translator, transport, *_ = parts
+    model = ScriptedLanguageModel(
+        [
+            (
+                lambda data: json.loads(data)["text"] == "кафе Север",
+                MandateDraftWire(template="meeting", places=["кафе Север"]),
+            ),
+            (
+                lambda data: json.loads(data)["text"] == "завтра в 19:00",
+                MandateDraftWire(template="meeting", time_slots=["2026-12-03T19:00:00+03:00"]),
+            ),
+        ]
+    )
+    translator.draft_mandate.side_effect = LlmTranslator(model).draft_mandate
+
+    await flow.on_text(OWNER, 1, "кафе Север")
+    assert transport.messages[-1].text.startswith("Место понял.")
+    await flow.on_text(OWNER, 1, "завтра в 19:00")
+
+    assert "кафе Север" in transport.messages[-1].text
+    assert "19:00" in transport.messages[-1].text
+    assert transport.sent[-1].reply_markup is not None
+
+
+async def test_failed_follow_up_still_asks_for_the_missing_detail(parts) -> None:
+    flow, translator, transport, *_ = parts
+    translator.draft_mandate.side_effect = LlmTranslator(ScriptedLanguageModel()).draft_mandate
+
+    await flow.on_text(OWNER, 1, "завтра в 19:00")
+    await flow.on_text(OWNER, 1, "???")
+
+    assert transport.messages[-1].text.startswith("Время понял. Где")
+
+
+async def test_cancel_clears_only_the_current_owners_context(parts) -> None:
+    flow, translator, transport, *_ = parts
+    model = ScriptedLanguageModel(
+        [(lambda data: True, MandateDraftWire(template="meeting", places=["Zoom"]))]
+    )
+    translator.draft_mandate.side_effect = LlmTranslator(model).draft_mandate
+
+    await flow.on_text(OWNER, 1, "завтра в 19:00")
+    await flow.on_text(STRANGER, 1, "в Zoom")
+    assert transport.messages[-1].text.startswith("Место понял.")
+
+    await flow.on_text(OWNER, 1, "/cancel")
+    await flow.on_text(OWNER, 1, "в Zoom")
+    assert transport.messages[-1].text.startswith("Место понял.")
+    assert transport.sent[-1].reply_markup is None
 
 
 async def test_new_version_supersedes_old_for_new_sessions_only(parts) -> None:
