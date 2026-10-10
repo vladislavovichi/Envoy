@@ -168,9 +168,10 @@ class UpdateProcessor:
                 elif command == ["/mybot"] and self.managed is not None:
                     await self.managed.request(owner_for_user(update.user_id))
                 else:
-                    await self._owner_flow.on_text(
-                        owner_for_user(update.user_id), update.chat_id, text
-                    )
+                    async with self._locks.for_key(("owner-draft", update.chat_id)):
+                        await self._owner_flow.on_text(
+                            owner_for_user(update.user_id), update.chat_id, text
+                        )
             case CallbackUpdate():
                 if update.data.startswith(CALLBACK_PREFIX) and self._agents is not None:
                     await self._agents.on_callback(update)
