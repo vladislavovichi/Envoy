@@ -103,13 +103,13 @@ INIT ─► HANDSHAKE ─► NEGOTIATING ─► AGREED ─► COMMITTING ─► 
 ```
 src/envoy/
   domain/ mandate/ engine/ protocol/ crypto/ privacy/
-  multilateral/ execution/ payments/ security/ journal/
+  execution/ payments/ security/ journal/
   llm/ telegram/ persistence/ app/ ...
 src/tg_fake_api/ независимый HTTP fake Bot API
 miniapp/        редактор мандата
 formal/         TLA+ спецификация протокола
 tests/          unit, property, contract, integration, redteam
-docker/         Dockerfile
+docker/         образ и конфигурации Compose
 docs/           спецификация и планы реализации
 ```
 
@@ -120,9 +120,8 @@ docs/           спецификация и планы реализации
 Нужны Docker Engine с Compose v2, Python 3.15 и Poetry 2.2.1. Для изолированного локального окружения создайте `.env` с новыми случайными ключами и паролем PostgreSQL:
 
 ```bash
-python scripts/create_test_env.py
+python3 scripts/create_test_env.py
 make up
-make migrate
 make test
 make down
 ```
@@ -131,29 +130,15 @@ make down
 
 Генератор предназначен для локальных тестов, не перезаписывает существующий `.env` и выбирает `fake`-транспорт. Для своей конфигурации заполните все необходимые поля из `.env.example`; `ENVOY_AGENT_KEY` и `ENVOY_MASTER_KEY` — 32 байта в hex. Для `postgres` нужен `ENVOY_DATABASE_URL`, для `aiogram` — `ENVOY_BOT_TOKEN`. В Compose имя хоста БД — `postgres`, локальный порт задаёт `ENVOY_POSTGRES_PORT`. PostgreSQL хранит данные в отдельном volume; `make down` его сохраняет.
 
-Без Make команды эквивалентны:
-
-```bash
-docker compose -f compose.yaml -f compose.dev.yaml up -d --wait postgres
-docker compose -f compose.yaml -f compose.dev.yaml run --rm migrate
-docker compose -f compose.yaml -f compose.test.yaml --profile test run --rm tests
-docker compose -f compose.yaml -f compose.dev.yaml -f compose.test.yaml --profile test down
-```
-
-Сервис постоянного приложения появится в фазе 1. В фазе 0 Compose запускает PostgreSQL, миграции и проверки. Образ `runtime` содержит только рабочие зависимости и запускается без root.
+`make up` запускает PostgreSQL, применяет миграции и запускает приложение. `make migrate` применяет миграции отдельно. Образ `runtime` содержит рабочие зависимости и запускается без root.
 
 Локальные проверки:
 
 ```bash
 poetry install
-poetry run black --check .
-poetry run ruff check
-poetry run mypy
-poetry run lint-imports
+make check
 poetry run pytest
-poetry run coverage report --include='*/envoy/journal/*,*/envoy/crypto/*,*/envoy/engine/*,*/envoy/protocol/*' --fail-under=90
-poetry run coverage json -o .coverage.json
-poetry run python scripts/check_coverage.py .coverage.json
+make coverage
 ```
 
 Тесты БД используют `ENVOY_TEST_DATABASE_URL` из окружения; если он не задан, поднимают временный PostgreSQL через testcontainers. В Compose тесты работают с отдельным экземпляром `postgres-test` в tmpfs, а рабочий `postgres` хранит данные в named volume. Фикстуры отказываются очищать БД с тем же адресом и именем, что у приложения. Схема создаётся только миграциями Alembic. Фикстура методов Telegram обновляется отдельно: `poetry run python -m envoy.telegram.dependencies --refresh`, источник — [официальный Bot API](https://core.telegram.org/bots/api); CI читает сохранённую фикстуру без сети.
