@@ -15,7 +15,7 @@ def test_test_environment_is_valid_and_does_not_overwrite_secrets(tmp_path) -> N
     assert settings.journal_store == "postgres"
     assert len(bytes.fromhex(settings.master_key.get_secret_value())) == 32
     assert values["ENVOY_POSTGRES_PASSWORD"]
-    assert values["ENVOY_DATABASE_URL"] != values["ENVOY_TEST_DATABASE_URL"]
+    assert "ENVOY_TEST_DATABASE_URL" not in values
     previous = destination.read_bytes()
     assert subprocess.run(command, capture_output=True, check=False).returncode != 0
     assert destination.read_bytes() == previous

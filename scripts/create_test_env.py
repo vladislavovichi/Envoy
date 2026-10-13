@@ -20,7 +20,6 @@ values = {
     "ENVOY_POSTGRES_PASSWORD": password,
     "ENVOY_POSTGRES_DB": "envoy_phase0",
     "ENVOY_POSTGRES_PORT": "55432",
-    "ENVOY_TEST_DATABASE_URL": database_url.replace("@postgres:", "@postgres-test:"),
 }
 with destination.open("x", encoding="utf-8") as output:
     output.write("".join(f"{key}={value}\n" for key, value in values.items()))

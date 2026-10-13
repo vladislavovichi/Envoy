@@ -1,9 +1,11 @@
 import asyncio
 import base64
 import json
-import os
 from collections.abc import Awaitable, Callable
 from uuid import UUID
+
+import pytest
+from sqlalchemy.engine import make_url
 
 from envoy.app.bootstrap import build_application
 from envoy.app.miniapp import OwnerApi
@@ -11,6 +13,7 @@ from envoy.app.settings import Settings
 from envoy.crypto.keys import SigningKey
 from envoy.domain.events import ChecklistOpened, PeerMessage
 from envoy.domain.ids import AgentId, owner_for_user
+from envoy.persistence.migrations import migration_config
 from envoy.ports.clock import SystemClock
 from envoy.ports.rng import SystemRng
 from envoy.protocol.envelope import decode_message
@@ -21,49 +24,26 @@ A_BOT, B_BOT = 501, 502
 A_OWNER, B_OWNER = 1, 2
 
 
-async def database_urls(request) -> tuple[str, str]:
-    configured = os.environ.get("ENVOY_FEDERATION_DATABASE_A"), os.environ.get(
-        "ENVOY_FEDERATION_DATABASE_B"
-    )
-    if all(configured):
-        urls = (str(configured[0]), str(configured[1]))
-    else:
-        pg_url = request.getfixturevalue("pg_url")
-        from sqlalchemy import text
-        from sqlalchemy.ext.asyncio import create_async_engine
-
-        engine = create_async_engine(pg_url, isolation_level="AUTOCOMMIT")
-        async with engine.connect() as connection:
-            for name in ("federation_a", "federation_b"):
-                await connection.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
-                await connection.execute(text(f"CREATE DATABASE {name}"))
-        await engine.dispose()
-        base = pg_url.rsplit("/", 1)[0]
-        urls = (f"{base}/federation_a", f"{base}/federation_b")
-    for url in urls:
-        await migrate(url)
-    return urls
+@pytest.fixture
+async def federation_urls(postgres_container):
+    with postgres_container("federation_a") as first, postgres_container("federation_b") as second:
+        urls = first.get_connection_url(), second.get_connection_url()
+        for url in urls:
+            await migrate(url)
+        yield urls
 
 
 async def migrate(url: str) -> None:
     from alembic import command
-    from alembic.config import Config
-    from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
 
     engine = create_async_engine(url, poolclass=NullPool)
-    async with engine.begin() as connection:
-        await connection.execute(text("DROP SCHEMA public CASCADE"))
-        await connection.execute(text("CREATE SCHEMA public"))
-
-        def upgrade(conn) -> None:
-            config = Config("alembic.ini")
-            config.attributes["connection"] = conn
-            command.upgrade(config, "head")
-
-        await connection.run_sync(upgrade)
-    await engine.dispose()
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(lambda conn: command.upgrade(migration_config(conn), "head"))
+    finally:
+        await engine.dispose()
 
 
 def settings(url: str, bot: int, owner: int, seed: int, api: str) -> Settings:
@@ -145,8 +125,12 @@ async def eventually(check: Callable[[], Awaitable[bool]], seconds: float = 30) 
     raise AssertionError("condition not reached in time")
 
 
-async def test_two_operators_agree_commit_and_survive_restart(request, fake_bot_api) -> None:
-    url_a, url_b = await database_urls(request)
+async def test_two_operators_agree_commit_and_survive_restart(
+    federation_urls, fake_bot_api
+) -> None:
+    url_a, url_b = federation_urls
+    endpoint_a, endpoint_b = make_url(url_a), make_url(url_b)
+    assert (endpoint_a.host, endpoint_a.port) != (endpoint_b.host, endpoint_b.port)
     for bot in (A_BOT, B_BOT):
         fake_bot_api.register_bot(f"{bot}:token-{bot}")
     fake_bot_api.drop_bot_messages.append(
