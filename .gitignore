@@ -229,3 +229,4 @@ formal/tla2tools.jar
 formal/states/
 formal/*_TTrace_*.tla
 miniapp/node_modules/
+/src/envoy/_miniapp/

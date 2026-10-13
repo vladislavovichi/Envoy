@@ -1,7 +1,7 @@
 [project]
 name = "envoy"
 version = "0.1.0"
-description = ""
+description = "Telegram agent for negotiating meetings"
 authors = [
     {name = "Вадим Герасименко",email = "vadimik824@gmail.com"}
 ]
@@ -26,8 +26,12 @@ dependencies = [
     "pyyaml (>=6.0.4,<7.0.0)",
     "rbcl (>=1.1.2,<2.0.0)",
     "scipy (>=1.18.1,<2.0.0)",
+    "typer (>=0.29.3,<0.30.0)",
 ]
 
+
+[project.scripts]
+envoy = "envoy.cli:app"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
@@ -35,6 +39,7 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.poetry]
 packages = [{include = "envoy", from = "src"}, {include = "tg_fake_api", from = "src"}]
+include = [{path = "src/envoy/_miniapp", format = ["sdist", "wheel"]}]
 
 [tool.black]
 line-length = 100

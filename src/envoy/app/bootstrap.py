@@ -491,10 +491,14 @@ def _miniapp(
         escalations=flow,
     )
     host, port = settings.miniapp_host, settings.miniapp_port
-    static = settings.miniapp_static
+    bundled_static = Path(__file__).resolve().parents[1] / "_miniapp"
+    if settings.miniapp_static is not None:
+        static = Path(settings.miniapp_static)
+    else:
+        static = bundled_static if bundled_static.is_dir() else Path("miniapp/dist")
 
     async def serve() -> None:
-        runner = web.AppRunner(api.app(Path(static)))
+        runner = web.AppRunner(api.app(static))
         await runner.setup()
         await web.TCPSite(runner, host, port).start()
         resources.append(runner.cleanup)

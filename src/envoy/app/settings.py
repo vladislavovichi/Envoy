@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     agent_retry_seconds: float = Field(default=5, gt=0)
     miniapp_host: str = "127.0.0.1"
     miniapp_port: int | None = Field(default=None, ge=1, le=65535)
-    miniapp_static: str = "miniapp/dist"
+    miniapp_static: str | None = None
     miniapp_url: str | None = None
 
     @field_validator("owner_ids", mode="before")
