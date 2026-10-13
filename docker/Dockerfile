@@ -20,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git make \
     && rm -rf /var/lib/apt/lists/*
 RUN poetry install --no-root --no-interaction
 COPY . .
-ENV PYTHONPATH=/app/src
+RUN poetry install --only-root --no-interaction
 
 FROM node:24.14.1-slim AS miniapp
 WORKDIR /miniapp
@@ -29,15 +29,19 @@ RUN npm ci --no-audit --no-fund
 COPY miniapp/ ./
 RUN npm test && npm run build
 
+FROM deps AS wheel
+COPY README.md LICENSE ./
+COPY src ./src
+COPY --from=miniapp /miniapp/dist ./src/envoy/_miniapp
+RUN poetry build --format wheel \
+    && python -m pip install --no-deps dist/*.whl
+
 FROM python:3.15.2-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app/src \
     PATH=/app/.venv/bin:$PATH
 WORKDIR /app
 RUN groupadd --system envoy && useradd --system --gid envoy --home /app envoy
-COPY --from=deps /app/.venv /app/.venv
-COPY src ./src
-COPY alembic.ini ./
-COPY --from=miniapp /miniapp/dist ./miniapp/dist
+COPY --from=wheel /app/.venv /app/.venv
 USER envoy
+CMD ["envoy", "run"]

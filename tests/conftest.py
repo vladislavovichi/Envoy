@@ -8,6 +8,7 @@ from envoy.crypto.keys import SigningKey
 from envoy.domain.ids import AgentId, SessionId
 from envoy.journal.chain import JournalAuthor
 from envoy.journal.memory import InMemoryJournalStore, InMemoryKeyVault
+from envoy.persistence.migrations import migration_config
 from envoy.ports.clock import FixedClock
 from envoy.ports.rng import SeededRng
 
@@ -84,7 +85,6 @@ def pg_url():
 @pytest.fixture
 async def pg_engine(pg_url):
     from alembic import command
-    from alembic.config import Config
     from sqlalchemy import inspect
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
@@ -94,8 +94,7 @@ async def pg_engine(pg_url):
 
         def upgrade(conn):
             if "alembic_version" not in inspect(conn).get_table_names():
-                config = Config("alembic.ini")
-                config.attributes["connection"] = conn
+                config = migration_config(conn)
                 command.upgrade(config, "head")
 
         await connection.run_sync(upgrade)

@@ -11,6 +11,7 @@ from envoy.app.settings import Settings
 from envoy.crypto.keys import SigningKey
 from envoy.domain.events import ChecklistOpened, PeerMessage
 from envoy.domain.ids import AgentId, owner_for_user
+from envoy.persistence.migrations import migration_config
 from envoy.ports.clock import SystemClock
 from envoy.ports.rng import SystemRng
 from envoy.protocol.envelope import decode_message
@@ -47,7 +48,6 @@ async def database_urls(request) -> tuple[str, str]:
 
 async def migrate(url: str) -> None:
     from alembic import command
-    from alembic.config import Config
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
@@ -58,8 +58,7 @@ async def migrate(url: str) -> None:
         await connection.execute(text("CREATE SCHEMA public"))
 
         def upgrade(conn) -> None:
-            config = Config("alembic.ini")
-            config.attributes["connection"] = conn
+            config = migration_config(conn)
             command.upgrade(config, "head")
 
         await connection.run_sync(upgrade)
