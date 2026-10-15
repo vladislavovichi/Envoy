@@ -51,12 +51,12 @@ async function start(): Promise<void> {
   const state = await app.loadDraft(DEFAULTS);
   const bounds = formBounds();
   root.replaceChildren();
-  root.append(element("h2", "Мандат встречи"));
+  root.append(element("h2", "Условия встречи"));
   if (app.mode === "view") {
     root.append(
       element(
         "p",
-        "Этот клиент Telegram не поддерживает защищённое хранилище: доступны просмотр и черновик, подпись — в обновлённом клиенте.",
+        "Здесь можно просматривать условия и сохранять черновики. Для подписи откройте Mini App в актуальной версии Telegram.",
         { class: "notice" },
       ),
     );
@@ -65,8 +65,8 @@ async function start(): Promise<void> {
     element(
       "p",
       status.mandate
-        ? `Активна версия ${status.mandate.version} (${status.mandate.attestation === "owner" ? "подписана вами" : "аттестация платформы"}).`
-        : "Активного мандата нет.",
+        ? `Действует версия ${status.mandate.version} · ${status.mandate.attestation === "owner" ? "ваша подпись" : "подпись Envoy"}`
+        : "Условия ещё не опубликованы.",
       { class: "hint" },
     ),
   );
@@ -98,23 +98,23 @@ async function start(): Promise<void> {
     max: String(bounds.deposit.max),
     value: String(state.deposit_stars ?? 0),
   });
-  field(root, "Время по приоритету (по строке, местное)", slots);
+  field(root, "Удобное время · по одному варианту на строку", slots);
   field(root, "Часовой пояс", timezone);
-  field(root, "Места по приоритету", places);
-  field(root, "Исключить места", excluded);
-  field(root, "Важность времени, % (остальное — место)", weight);
-  field(root, "Порог согласия (0–1)", reservation);
-  field(root, "Раундов не больше", rounds);
-  root.append(element("label", "Спрашивать меня перед согласием"), confirm);
-  root.append(element("label", "Подбирать время, не раскрывая моё расписание"), calendar);
+  field(root, "Места · в порядке предпочтения", places);
+  field(root, "Исключённые места", excluded);
+  field(root, "Приоритет времени, % · остаток для места", weight);
+  field(root, "Минимальная оценка предложения · от 0 до 1", reservation);
+  field(root, "Лимит раундов", rounds);
+  root.append(element("label", "Подтверждать каждую встречу вручную"), confirm);
+  root.append(element("label", "Скрывать расписание от собеседника"), calendar);
   root.append(
     element(
       "p",
-      "Скрыто только от собеседника: оператор платформы технически видит данные обеих сторон.",
+      "Данные обеих сторон доступны оператору Envoy.",
       { class: "hint" },
     ),
   );
-  field(root, "Залог в Stars (0 — без залога)", deposit);
+  field(root, "Залог в Stars · 0, если залог не нужен", deposit);
   root.append(element("p", DEPOSIT_WARNING, { class: "notice" }));
   const messages = element("div", undefined, { class: "hint" });
   const panel = element("section");
@@ -136,18 +136,23 @@ async function start(): Promise<void> {
   const show = (pending: PendingConfirmation): void => {
     panel.replaceChildren(element("h3", pending.title), ...pending.details.map((line) => element("p", line)));
     const sign = element("button", "Подписать на этом устройстве");
-    const cancel = element("button", "Отмена", { class: "secondary" });
+    const cancel = element("button", "Отменить", { class: "secondary" });
     sign.onclick = async () => {
       sign.disabled = true;
       try {
         const outcome = await app.approve(pending);
         messages.textContent =
           outcome.status === "confirmed"
-            ? "Подписано и принято сервером."
-            : "Связь прервалась: показан фактический статус с сервера.";
-        panel.replaceChildren(element("pre", JSON.stringify(outcome.active, null, 2)));
+            ? "Подпись сохранена."
+            : "Связь прервалась. Статус обновлён.";
+        const details = element("details");
+        details.append(
+          element("summary", "Сведения о подписи"),
+          element("pre", JSON.stringify(outcome.active, null, 2)),
+        );
+        panel.replaceChildren(details);
       } catch (error) {
-        messages.textContent = String(error);
+        messages.textContent = error instanceof Error ? error.message : "Попробуйте ещё раз.";
         sign.disabled = false;
       }
     };
@@ -162,7 +167,7 @@ async function start(): Promise<void> {
       try {
         show(await run());
       } catch (error) {
-        messages.textContent = String(error);
+        messages.textContent = error instanceof Error ? error.message : "Попробуйте ещё раз.";
       }
     };
     root.append(button);
@@ -172,13 +177,13 @@ async function start(): Promise<void> {
   save.onclick = async () => {
     const errors = validate(current());
     await app.saveDraft(current());
-    messages.textContent = errors.length ? errors.join("; ") : "Черновик сохранён на устройстве.";
+    messages.textContent = errors.length ? errors.join("\n") : "Черновик сохранён на устройстве.";
   };
   root.append(save);
   if (app.mode === "sign") {
     if (!status.enrolled) action("Создать ключ владельца", () => app.prepareEnroll());
     action("Подписать и опубликовать", () => app.preparePublish(current()));
-    if (status.mandate?.attestation === "platform") action("Перевыпустить с моей подписью", () => app.prepareCopy(), true);
+    if (status.mandate?.attestation === "platform") action("Опубликовать с моей подписью", () => app.prepareCopy(), true);
     action("Делегировать агенту", () => app.prepare("delegate"), true);
     if (status.delegation) action("Отозвать ключ агента", () => app.prepare("revoke_key"), true);
   }

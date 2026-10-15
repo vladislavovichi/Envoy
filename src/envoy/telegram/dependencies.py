@@ -17,6 +17,8 @@ class TelegramDependency:
 
 REGISTRY = (
     TelegramDependency("sendMessage", "1.0", "outbound"),
+    TelegramDependency("editMessageText", "1.0", "personal cabinet"),
+    TelegramDependency("sendRichMessage", "10.3", "rich cards with buttons"),
     TelegramDependency("getUpdates", "1.0", "adapter"),
     TelegramDependency("setWebhook", "1.0", "adapter"),
     TelegramDependency("getMe", "1.0", "adapter bot username for topic links"),

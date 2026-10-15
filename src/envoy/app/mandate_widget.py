@@ -81,13 +81,15 @@ class MandateWidgetFlow:
 
     def _fallback(self) -> str:
         link = self._miniapp or "Mini App Envoy"
-        return f"Черновик мандата редактируется в Mini App: {link}"
+        return f"Условия встречи\n\nОткройте Mini App, чтобы изменить черновик.\n{link}"
 
     async def send(self, user_id: int) -> None:
         owner = owner_for_user(user_id)
         active = await self._mandates.active(owner)
         if active is None:
-            await self._text(user_id, "Нет активного мандата: сначала опишите условия встречи.")
+            await self._text(
+                user_id, "Сначала задайте условия встречи. Напишите, когда и где вам удобно."
+            )
             return
         draft = await self._mandates.save_draft(owner, active.mandate, self._rng.token_bytes(32))
         view = project(draft.mandate, draft.version, self._label)

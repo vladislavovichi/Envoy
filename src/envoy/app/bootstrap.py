@@ -45,7 +45,7 @@ from envoy.app.storage import Resources, Storage, stores_registry
 from envoy.crypto.aead import ContentCipher
 from envoy.crypto.keys import SigningKey
 from envoy.domain.ids import AgentId, SessionId
-from envoy.domain.telegram import BotMessageUpdate, ReplyMarkup, SentMessage, Update
+from envoy.domain.telegram import BotMessageUpdate, ReplyMarkup, SentMessage, TextEntity, Update
 from envoy.execution.reputation import DecayingCounters
 from envoy.journal.chain import JournalAuthor
 from envoy.journal.verifier import JournalVerifier
@@ -70,7 +70,9 @@ from envoy.telegram.ports import (
     BotManager,
     CallbackAnswerer,
     ManagedBotProfile,
+    MessageEditor,
     MessageSender,
+    SendRejected,
     UpdateSource,
     WidgetTransport,
 )
@@ -92,8 +94,9 @@ class ApplicationRegistries:
 
 
 class QueuedSender:
-    def __init__(self, queue: OutboundQueue) -> None:
+    def __init__(self, queue: OutboundQueue, sender: MessageSender) -> None:
         self._queue = queue
+        self._sender = sender
 
     async def send_message(
         self,
@@ -103,6 +106,7 @@ class QueuedSender:
         reply_markup: ReplyMarkup | None = None,
         business_connection_id: str | None = None,
         thread_id: int | None = None,
+        entities: tuple[TextEntity, ...] = (),
     ) -> SentMessage:
         return await self._queue.submit(
             chat_id,
@@ -110,6 +114,26 @@ class QueuedSender:
             reply_markup=reply_markup,
             business_connection_id=business_connection_id,
             thread_id=thread_id,
+            entities=entities,
+        )
+
+    async def edit_message(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        *,
+        reply_markup: ReplyMarkup | None,
+        entities: tuple[TextEntity, ...] = (),
+    ) -> None:
+        editor = self._sender
+        if not isinstance(editor, MessageEditor):
+            raise SendRejected("Message editing unavailable")
+        await self._queue.call(
+            chat_id,
+            lambda: editor.edit_message(
+                chat_id, message_id, text, reply_markup=reply_markup, entities=entities
+            ),
         )
 
 
@@ -391,7 +415,7 @@ def build_application(
     queue = OutboundQueue(
         raw_sender, settings.global_rate, settings.per_chat_rate, settings.max_retry_after, clock
     )
-    sender = QueuedSender(queue)
+    sender = QueuedSender(queue, raw_sender)
     widgets = (
         QueuedWidgetTransport(
             factories.widgets.create(settings.telegram_transport, sender=raw_sender), queue

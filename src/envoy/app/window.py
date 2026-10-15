@@ -15,5 +15,8 @@ class ReplyWindow:
         await self._connections.touch_chat(connection_id, chat_id, self._clock.now())
 
     async def is_open(self, connection_id: str, chat_id: int) -> bool:
+        connection = await self._connections.get(connection_id)
+        if connection is not None and not connection.can_reply:
+            return False
         last = await self._connections.last_incoming_at(connection_id, chat_id)
         return last is not None and self._clock.now() - last <= REPLY_WINDOW

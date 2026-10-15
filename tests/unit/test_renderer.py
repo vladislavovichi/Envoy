@@ -28,12 +28,15 @@ def test_disclosure_names_agent_and_owner() -> None:
 
 
 def test_clarification_and_rejection_have_no_reasons() -> None:
-    assert RENDERER.clarification(["time", "place"]) == "Уточните, пожалуйста: время, место."
+    assert (
+        RENDERER.clarification(["time", "place"])
+        == "Уточните, пожалуйста, когда и где вам удобно встретиться."
+    )
     assert "round_limit" not in RENDERER.rejection("round_limit")
 
 
 def test_owner_notice_with_and_without_link() -> None:
-    assert "24 часов" in RENDERER.owner_notice("reply_window_closed")
+    assert "больше суток" in RENDERER.owner_notice("reply_window_closed")
     linked = RENDERER.owner_notice("translator_failed", "https://t.me/envoy_bot/5")
     assert linked.endswith("https://t.me/envoy_bot/5")
     assert RENDERER.owner_notice("custom") == "Envoy: custom."

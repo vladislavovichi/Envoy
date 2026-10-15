@@ -8,7 +8,7 @@ from envoy.app.escalation import Choice, EscalationResolver, parse_cause
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.owner_view import OwnerPresenter
 from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
-from envoy.app.renderer import MessageRenderer
+from envoy.app.renderer import REPLY_PERMISSION, MessageRenderer
 from envoy.app.steps import SessionContext, SessionSteps
 from envoy.domain.events import (
     Decided,
@@ -33,6 +33,7 @@ from envoy.llm.validation import validate_intent
 from envoy.mandate.compiler import CompiledMandate
 from envoy.security.authorizer import Action, Allow, Deny, Escalate
 from envoy.security.projection import ClarificationProjection, OfferProjection
+from envoy.telegram.formatting import heading_entities
 from envoy.telegram.links import topic_link
 from envoy.telegram.ports import (
     BotIdentity,
@@ -89,23 +90,51 @@ class SessionFlow:
         self._agent_name = agent_name
 
     async def open(
-        self, connection: BusinessConnection, chat_id: int, cause: int
+        self,
+        connection: BusinessConnection,
+        chat_id: int,
+        cause: int,
+        *,
+        active_limit: int | None = None,
     ) -> SessionId | None:
         steps = self._steps
+        if active_limit is not None and not connection.can_reply:
+            text = f"Нужно разрешение на ответы\n\n{REPLY_PERMISSION}"
+            await steps.sender.send_message(
+                connection.user_chat_id, text, entities=heading_entities(text)
+            )
+            return None
         owner = owner_for_user(connection.owner_user_id)
         identity = session_id_for(connection.id, chat_id, cause)
         record = await steps.sessions.get(identity)
         if record is None:
             active = await steps.sessions.find_active(connection.id, chat_id)
             if active is not None:
-                await steps.notify_owner(active, "В этом чате уже идёт сессия Envoy.")
+                await steps.notify_owner(active, "В этом чате уже идут переговоры.")
                 return active.id
             stored = await steps.mandates.active(owner)
             if stored is None:
                 await steps.sender.send_message(
                     connection.user_chat_id,
-                    "Нет активного мандата. Опишите здесь, когда и где вам удобно встретиться, "
-                    "и подтвердите черновик — затем снова напишите /envoy в чате.",
+                    "Сначала задайте условия встречи. Напишите здесь, когда и где вам удобно, "
+                    "и сохраните карточку. Затем отправьте /envoy в чате с собеседником.",
+                )
+                return None
+            if (
+                active_limit is not None
+                and await steps.sessions.count_active(owner) >= active_limit
+            ):
+                if active_limit == 0:
+                    text = "Новые переговоры пока недоступны на вашем тарифе."
+                else:
+                    title = (
+                        "Одна активная встреча уже в работе"
+                        if active_limit == 1
+                        else f"Достигнут лимит активных встреч ({active_limit})"
+                    )
+                    text = f"{title}\n\nЗавершите текущую встречу или отправьте /stop в её чате."
+                await steps.sender.send_message(
+                    connection.user_chat_id, text, entities=heading_entities(text, ("/stop",))
                 )
                 return None
             try:
@@ -159,6 +188,11 @@ class SessionFlow:
     async def present(self, record: SessionRecord) -> None:
         await self._presenter.refresh(await self._steps.load(record))
 
+    async def close_disconnected(self, record: SessionRecord) -> None:
+        ctx = await self._steps.load(record)
+        await self._steps.close(ctx, Outcome.expired, "business_disconnected")
+        await self._presenter.refresh(ctx)
+
     @staticmethod
     def _deadline_job(record: SessionRecord) -> Job:
         return Job(
@@ -194,11 +228,16 @@ class SessionFlow:
             await self._execution.schedule(ctx)
 
     async def _announce(self, record: SessionRecord) -> None:
-        text = f"Начал переговоры в чате {record.counterpart_chat_id}."
+        text = (
+            "Переговоры начались\n\n"
+            "Envoy предложит варианты собеседнику. Если понадобится ваше решение, я напишу сюда."
+        )
         if record.topic_id is not None:
             link = topic_link(await self._identity.bot_username(), record.topic_id)
-            text = f"{text} Ход сессии: {link}"
-        await self._steps.sender.send_message(record.owner_chat_id, text)
+            text = f"{text}\n\nХод переговоров\n{link}"
+        await self._steps.sender.send_message(
+            record.owner_chat_id, text, entities=heading_entities(text)
+        )
 
     async def _disclose(self, ctx: SessionContext, cause: int) -> bool:
         if ctx.view.disclosed:
@@ -300,11 +339,14 @@ class SessionFlow:
         if not await self._steps.window_open(record):
             await self._park(ctx, decided.cause)
             return
+        text = self._text(decided)
+        entities = heading_entities(text) if decided.kind in ("send_offer", "accept_offer") else ()
         try:
             message = await self._steps.sender.send_message(
                 record.counterpart_chat_id,
-                self._text(decided),
+                text,
                 business_connection_id=record.connection_id,
+                entities=entities,
             )
         except SendRejected:
             await self._park(ctx, decided.cause)
@@ -325,7 +367,9 @@ class SessionFlow:
         elif decided.kind == "reject_session" and ctx.view.state is not SessionState.CLOSED:
             outcome = Outcome.expired if decided.reason in CLOSING_REASONS else Outcome.rejected
             await self._steps.close(ctx, outcome, decided.reason or "rejected")
-            await self._steps.notify_owner(ctx.record, "Сессия закрыта без сделки.")
+            await self._steps.notify_owner(
+                ctx.record, "Встречу согласовать не удалось. Переговоры завершены."
+            )
 
     async def flush_undelivered(self, record: SessionRecord) -> None:
         ctx = await self._steps.load(record)
@@ -418,7 +462,9 @@ class SessionFlow:
                     return None
                 return Action("ask_clarification", missing=missing or ctx.compiled.grid.ids)
 
-    async def on_owner_command(self, update: BusinessMessageUpdate) -> None:
+    async def on_owner_command(
+        self, update: BusinessMessageUpdate, *, active_limit: int | None = None
+    ) -> None:
         command = (update.text or "").strip().split(maxsplit=1)
         name = command[0].lower() if command else ""
         if name == "/envoy":
@@ -427,17 +473,17 @@ class SessionFlow:
                 connection = BusinessConnection(
                     update.connection_id, update.user_id, update.user_id
                 )
-            await self.open(connection, update.chat_id, update.update_id)
+            await self.open(connection, update.chat_id, update.update_id, active_limit=active_limit)
         elif name == "/stop":
             record = await self._steps.sessions.find_active(update.connection_id, update.chat_id)
             if record is not None:
                 ctx = await self._steps.load(record)
                 await self._steps.close(ctx, Outcome.rejected, "owner_stopped")
-                await self._steps.notify_owner(record, "Сессия остановлена по вашей команде.")
+                await self._steps.notify_owner(record, "Переговоры остановлены.")
                 await self._presenter.refresh(ctx)
 
-    async def _find_pending(self, cause: int) -> SessionContext | None:
-        for record in await self._steps.sessions.list_active():
+    async def _find_pending(self, user_id: int, cause: int) -> SessionContext | None:
+        for record in await self._steps.sessions.list_active(owner_for_user(user_id)):
             ctx = await self._steps.load(record)
             if ctx.view.pending is not None and ctx.view.pending.cause == cause:
                 return ctx
@@ -486,7 +532,7 @@ class SessionFlow:
         command = self.callback_command(update.data)
         if command is None:
             return None
-        ctx = await self._find_pending(command[1])
+        ctx = await self._find_pending(update.user_id, command[1])
         return None if ctx is None else ctx.record
 
     async def on_callback(self, update: CallbackUpdate) -> None:
@@ -495,7 +541,7 @@ class SessionFlow:
             await self._answerer.answer_callback(update.callback_id, "Неизвестная команда")
             return
         choice, cause = command
-        ctx = await self._find_pending(cause)
+        ctx = await self._find_pending(update.user_id, cause)
         if ctx is None:
             await self._answerer.answer_callback(update.callback_id, "Решение уже не требуется")
             return
@@ -524,14 +570,16 @@ class SessionFlow:
                 if isinstance(cause, int) and pending is not None and pending.cause == cause:
                     await self.resolve(ctx, "timeout", -cause)
                     await self._steps.notify_owner(
-                        record, "Время на решение истекло — сделка отклонена."
+                        record, "Срок подтверждения истёк. Встреча не подтверждена."
                     )
             case "session_deadline":
                 if job.payload.get("phase") == "execution":
                     await self._execution.on_deadline(ctx)
                 elif ctx.view.state in (SessionState.NEGOTIATING, SessionState.PENDING_OWNER):
                     await self._steps.close(ctx, Outcome.expired, "session_deadline")
-                    await self._steps.notify_owner(record, "Срок сессии истёк без договорённости.")
+                    await self._steps.notify_owner(
+                        record, "Переговоры завершились по сроку. Встречу не согласовали."
+                    )
             case "commitment_reminder":
                 await self._execution.on_reminder(ctx)
         await self._steps.scheduler.complete(job.key)

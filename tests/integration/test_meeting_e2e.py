@@ -283,7 +283,7 @@ async def test_widget_state_and_caption_exclude_mandate_canaries() -> None:
             logs,
         ]
         dumped = json.dumps(observed, ensure_ascii=False, default=str)
-        assert "Нужно ваше решение" in dumped
+        assert "Подтверждение встречи" in dumped
         for canary in (str(RESERVATION), str(WEIGHT_TIME), str(WEIGHT_PLACE), "minimum_utility"):
             assert canary not in dumped
     finally:

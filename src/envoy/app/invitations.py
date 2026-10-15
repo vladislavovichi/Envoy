@@ -3,6 +3,7 @@ import base64
 from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
+from html import escape
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -19,7 +20,7 @@ logger = structlog.get_logger()
 HUMAN = "human"
 AGENT_PREFIX = "agent:"
 CARD_TEXT = (
-    "Это Envoy — ИИ-агент, который договаривается от имени владельца аккаунта. "
+    "Envoy — ИИ-агент для согласования встреч от имени владельца аккаунта. "
     "Итог подтверждает человек."
 )
 
@@ -186,8 +187,8 @@ class InvitationFlow:
         token = await self.issue(record.id, record.counterpart_chat_id, record.deadline)
         link = await self.link(token)
         text = (
-            f"{CARD_TEXT} Если у вас есть свой агент, передайте ему эту ссылку, "
-            f"а в личке бота отправьте /authorize <ID вашего бота>: {link}"
+            f"{CARD_TEXT} Если у вас есть свой агент, передайте ему ссылку. "
+            f"В личном чате с Envoy отправьте /authorize <ID бота>.\n\n{link}"
         )
         try:
             await self._sender.send_message(
@@ -197,28 +198,50 @@ class InvitationFlow:
             logger.warning("invitation_card_failed", sid=str(record.id))
         return token
 
-    async def _article(self, query_id: str) -> dict[str, Any]:
-        link = await self.link()
-        return {
+    @staticmethod
+    def _article(query_id: str, link: str, *, rich: bool) -> dict[str, Any]:
+        card: dict[str, Any] = {
             "type": "article",
             "id": query_id[:64] or "envoy",
             "title": "Envoy — ИИ-агент",
-            "description": "Переговоры от имени владельца; итог подтверждает человек",
-            "input_message_content": {"message_text": f"{CARD_TEXT} {link}"},
-            "reply_markup": {"inline_keyboard": [[{"text": "Открыть Envoy", "url": link}]]},
+            "description": "Согласование встреч от имени владельца",
         }
+        if rich:
+            card["input_message_content"] = {
+                "rich_message": {
+                    "html": (
+                        f"<h3>Envoy</h3><p>{escape(CARD_TEXT)}</p>"
+                        '<tg-button-row><tg-button type="url" style="primary" '
+                        f'url="{escape(link)}">Открыть Envoy</tg-button></tg-button-row>'
+                    )
+                }
+            }
+        else:
+            card["input_message_content"] = {"message_text": f"{CARD_TEXT}\n\n{link}"}
+            card["reply_markup"] = {
+                "inline_keyboard": [[{"text": "Открыть Envoy", "url": link, "style": "primary"}]]
+            }
+        return card
 
     async def on_guest(self, update: GuestMessageUpdate) -> None:
-        if self._surface is not None:
-            await self._surface.answer_guest(
-                update.guest_query_id, await self._article(update.guest_query_id)
-            )
+        if self._surface is None:
+            return
+        query = update.guest_query_id
+        link = await self.link()
+        try:
+            await self._surface.answer_guest(query, self._article(query, link, rich=True))
+        except SendRejected:
+            await self._surface.answer_guest(query, self._article(query, link, rich=False))
 
     async def on_inline(self, update: InlineQueryUpdate) -> None:
-        if self._surface is not None:
-            await self._surface.answer_inline(
-                update.query_id, [await self._article(update.query_id)]
-            )
+        if self._surface is None:
+            return
+        query = update.query_id
+        link = await self.link()
+        try:
+            await self._surface.answer_inline(query, [self._article(query, link, rich=True)])
+        except SendRejected:
+            await self._surface.answer_inline(query, [self._article(query, link, rich=False)])
 
     async def on_private(self, update: MessageUpdate) -> None:
         parts = (update.text or "").split()
@@ -230,9 +253,16 @@ class InvitationFlow:
             try:
                 await self.claim_human(parts[1], update.user_id)
             except InvitationRejected as error:
-                reply = f"Приглашение недействительно ({error.reason})."
+                reply = {
+                    "wrong_user": "Это приглашение предназначено другому участнику.",
+                    "token_used": "Это приглашение уже использовано.",
+                    "token_expired": "Срок приглашения истёк. Попросите новое.",
+                }.get(
+                    error.reason,
+                    "Приглашение недействительно. Попросите новое.",
+                )
             else:
-                reply = "Вы продолжаете переговоры с Envoy в исходном чате."
+                reply = "Вернитесь в исходный чат, чтобы продолжить переговоры."
         else:
             reply = f"{CARD_TEXT} {await self.link()}"
         try:

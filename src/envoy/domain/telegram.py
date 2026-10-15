@@ -18,6 +18,7 @@ class InlineButton:
 @dataclass(frozen=True)
 class ReplyMarkup:
     buttons: tuple[tuple[tuple[str, str] | InlineButton, ...], ...]
+    rich: bool = False
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,10 @@ class BusinessConnection:
     user_chat_id: int
     rights: Mapping[str, bool] = field(default_factory=lambda: MappingProxyType({}))
     enabled: bool = True
+
+    @property
+    def can_reply(self) -> bool:
+        return self.enabled and self.rights.get("can_reply", True)
 
 
 @dataclass(frozen=True)

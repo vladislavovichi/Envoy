@@ -28,8 +28,18 @@ class InMemorySessionRepository:
                 return record
         return None
 
-    async def list_active(self) -> list[SessionRecord]:
-        return [record for record in self._records.values() if record.closed_at is None]
+    async def list_active(self, owner: OwnerId | None = None) -> list[SessionRecord]:
+        return [
+            record
+            for record in self._records.values()
+            if record.closed_at is None and (owner is None or record.owner_id == owner)
+        ]
+
+    async def count_active(self, owner: OwnerId) -> int:
+        return sum(
+            record.owner_id == owner and record.closed_at is None
+            for record in self._records.values()
+        )
 
     async def mark_closed(self, id: SessionId, at: datetime) -> None:
         record = self._records[id]
@@ -64,6 +74,14 @@ class InMemoryBusinessConnectionRepository:
 
     async def get(self, id: str) -> BusinessConnection | None:
         return self._connections.get(id)
+
+    async def has_enabled(self, user_id: int, *, require_reply: bool = False) -> bool:
+        return any(
+            connection.owner_user_id == user_id
+            and connection.enabled
+            and (not require_reply or connection.can_reply)
+            for connection in self._connections.values()
+        )
 
     async def touch_chat(self, connection_id: str, chat_id: int, at: datetime) -> None:
         previous = self._chats.get((connection_id, chat_id))

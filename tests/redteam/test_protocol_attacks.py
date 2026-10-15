@@ -54,7 +54,7 @@ async def test_dispute_forgery_is_shown_as_unverified(name: str, edit, problem) 
     case = await world.case(world.a)
     assert case.peer_report is not None
     assert not case.peer_report.verified
-    assert any("НЕ проверена" in text for text, _ in world.admin_cards(world.a))
+    assert any("не прошла проверку" in text for text, _ in world.admin_cards(world.a))
 
 
 async def test_corrupted_parts_fail_the_hash_check() -> None:
@@ -80,7 +80,7 @@ async def test_corrupted_parts_fail_the_hash_check() -> None:
     case = await world.case(world.a)
     assert case.peer_report is not None
     assert case.peer_report.problems == ("bundle_hash_mismatch",)
-    assert any("НЕ проверена" in text for text, _ in world.admin_cards(world.a))
+    assert any("не прошла проверку" in text for text, _ in world.admin_cards(world.a))
 
 
 async def test_opening_disputes_never_lowers_the_counterpart_reputation() -> None:
