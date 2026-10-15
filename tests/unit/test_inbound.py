@@ -24,6 +24,7 @@ CARD = "4111 1111 1111 1111"
 def owners(mocker):
     directory = mocker.create_autospec(OwnerDirectory, instance=True)
     directory.is_owner.side_effect = lambda user_id: user_id == OWNER
+    directory.is_connected.return_value = False
     directory.connection_owner.side_effect = lambda connection_id: (
         OWNER if connection_id == "conn" else None
     )
@@ -100,11 +101,11 @@ async def test_private_message_from_stranger_dropped(inbound) -> None:
     assert await inbound.check(owner) == Passed(owner, "owner")
 
 
-async def test_business_connection_from_owner_only(inbound) -> None:
+async def test_business_connection_preserves_account_role(inbound) -> None:
     own = BusinessConnectionUpdate(1, BusinessConnection("conn", OWNER, OWNER))
     assert await inbound.check(own) == Passed(own, "owner")
     foreign = BusinessConnectionUpdate(2, BusinessConnection("x", COUNTERPART, COUNTERPART))
-    assert await inbound.check(foreign) == Dropped("unknown_sender")
+    assert await inbound.check(foreign) == Passed(foreign, "personal")
 
 
 async def test_callback_from_non_owner_dropped(inbound) -> None:

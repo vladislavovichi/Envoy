@@ -14,7 +14,7 @@ from envoy.telegram.ports import BotManager, ManagedBotProfile
 
 logger = structlog.get_logger()
 MAX_TRUSTED = 10
-DISCLOSURE = "ИИ-агент Envoy: договаривается от имени владельца, итог подтверждает человек."
+DISCLOSURE = "Envoy — ИИ-агент для переговоров от имени владельца. Итог подтверждает человек."
 
 type ManagedStatus = Literal["requested", "token", "configured", "detached"]
 type UpdateHandler = Callable[[Update], Awaitable[None]]

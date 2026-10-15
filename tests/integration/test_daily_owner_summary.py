@@ -86,7 +86,7 @@ async def test_two_runs_with_restart_deliver_one_summary_per_owner_and_day() -> 
     assert len(summaries(harness)) == 1
     widget = summaries(harness)[0]
     assert widget.allow_queries is True
-    assert widget.caption.startswith("Сводка Envoy за 01.12.2026, активных сделок: 2")
+    assert widget.caption.startswith("Встречи за 01.12.2026\n\nАктивных встреч — 2")
     topic = await harness.pipeline.stores.owner_views.summary_topic(
         (await harness.session()).owner_id
     )

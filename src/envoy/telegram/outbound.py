@@ -14,7 +14,7 @@ from tenacity import (
     wait_exponential,
 )
 
-from envoy.domain.telegram import ReplyMarkup, SentMessage
+from envoy.domain.telegram import ReplyMarkup, SentMessage, TextEntity
 from envoy.ports.clock import Clock
 from envoy.telegram.ports import MessageSender, WidgetTransport
 
@@ -78,16 +78,19 @@ class OutboundQueue:
         reply_markup: ReplyMarkup | None = None,
         business_connection_id: str | None = None,
         thread_id: int | None = None,
+        entities: tuple[TextEntity, ...] = (),
     ) -> SentMessage:
         sender = self._sender
 
         async def send() -> SentMessage:
+            formatting = {"entities": entities} if entities else {}
             return await sender.send_message(
                 chat_id,
                 text,
                 reply_markup=reply_markup,
                 business_connection_id=business_connection_id,
                 thread_id=thread_id,
+                **formatting,
             )
 
         return await self.call(chat_id, send)

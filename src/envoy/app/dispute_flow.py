@@ -38,11 +38,11 @@ CHOICES: dict[str, Outcome] = {
 }
 UNKNOWN_CLAIM = "Эта ссылка на компенсацию недействительна."
 CLAIM_REPLIES = {
-    "sent": "Подарок отправлен. Это компенсация, а не возврат суммы залога.",
-    "skipped": "Подходящего подарка нет, поэтому компенсации не будет.",
-    "failed": "Отправить подарок не удалось. Напишите оператору бота: /paysupport.",
+    "sent": "Подарок отправлен в качестве компенсации. Залог не возвращается.",
+    "skipped": "Подходящего подарка нет. Компенсация недоступна.",
+    "failed": "Не удалось отправить подарок. Откройте /paysupport, чтобы связаться с поддержкой.",
 }
-CLAIM_PENDING = "Заявка принята. Подарок отправляется; откройте ссылку позже, чтобы проверить."
+CLAIM_PENDING = "Заявка принята. Откройте эту ссылку позже, чтобы проверить отправку подарка."
 
 type VerdictListener = Callable[[DisputeCase], Awaitable[None]]
 
@@ -61,7 +61,7 @@ def _summary(report: BundleReport) -> str:
         problems.append("broken_chain")
     if not report.signatures_ok:
         problems.append("bad_signature")
-    return "НЕ проверена: " + ", ".join(problems)
+    return "не прошла проверку · " + ", ".join(problems)
 
 
 class AdminArbiter:
@@ -81,21 +81,22 @@ class AdminArbiter:
         peer = "ещё не получена" if case.peer_report is None else _summary(case.peer_report)
         text = "\n".join(
             [
-                f"Спор по сделке {case.sid.hex}. Открыл {who}.",
-                f"Условия: {case.terms}",
+                f"Решение по спору\n\nСделка {case.sid.hex}\nСпор открыл {who}.",
+                f"Условия — {case.terms}",
                 f"Наша выгрузка журнала {_summary(case.own_report)}",
                 f"Выгрузка собеседника {peer}",
-                f"Решить до {case.deadline:%d.%m.%Y %H:%M} UTC, иначе залог вернётся.",
+                f"Примите решение до {case.deadline:%d.%m.%Y %H:%M} UTC. Затем залог вернётся.",
                 "Решение касается только залога нашего владельца.",
             ]
         )
         data = f"{ARBITER_PREFIX}{{}}:{case.sid.hex}"
         markup = ReplyMarkup(
             (
-                (InlineButton("Прав наш владелец", data.format("o"), "success"),),
-                (InlineButton("Прав собеседник", data.format("c"), "danger"),),
+                (InlineButton("В пользу владельца", data.format("o"), "success"),),
+                (InlineButton("В пользу собеседника", data.format("c"), "danger"),),
                 (InlineButton("Вернуть залог", data.format("b")),),
-            )
+            ),
+            rich=True,
         )
         try:
             await self._sender.send_message(self._admin, text, reply_markup=markup)

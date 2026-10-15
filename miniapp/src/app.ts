@@ -18,11 +18,11 @@ export interface ConfirmationOutcome {
 }
 
 const TITLES: Record<SigningChallenge["purpose"], string> = {
-  enroll: "Регистрация ключа владельца",
-  mandate: "Публикация мандата",
-  delegate: "Делегирование агенту",
-  escalation: "Решение по сделке",
-  revoke_key: "Отзыв ключа агента",
+  enroll: "Ключ владельца",
+  mandate: "Публикация условий",
+  delegate: "Доступ агента",
+  escalation: "Подтверждение сделки",
+  revoke_key: "Отозвать ключ агента",
 };
 
 export class MiniApp {
@@ -52,7 +52,7 @@ export class MiniApp {
 
   private requireSigning(): void {
     if (this.mode !== "sign") {
-      throw new Error("Подпись недоступна: этот клиент Telegram не поддерживает SecureStorage");
+      throw new Error("Для подписи откройте Mini App в актуальной версии Telegram.");
     }
   }
 
@@ -60,7 +60,7 @@ export class MiniApp {
     this.requireSigning();
     const publicKey = await this.key.create();
     const challenge = await this.api.challenge("enroll", { public_key: publicKey });
-    return { challenge, title: TITLES.enroll, details: [`Отпечаток ключа: ${publicKey.slice(0, 16)}…`] };
+    return { challenge, title: TITLES.enroll, details: [`Отпечаток ключа — ${publicKey.slice(0, 16)}…`] };
   }
 
   async preparePublish(state: MeetingState): Promise<PendingConfirmation> {
@@ -72,19 +72,19 @@ export class MiniApp {
     return {
       challenge,
       title: TITLES.mandate,
-      details: [`Новая версия: ${version}`, ...describeChanges(current?.body ?? null, body)],
+      details: [`Новая версия — ${version}`, ...describeChanges(current?.body ?? null, body)],
     };
   }
 
   async prepareCopy(): Promise<PendingConfirmation> {
     this.requireSigning();
     const current = this.status?.mandate;
-    if (!current) throw new Error("Нет активного мандата для перевыпуска");
+    if (!current) throw new Error("Сначала опубликуйте условия встречи.");
     const challenge = await this.api.challenge("mandate", { copy_active: true });
     return {
       challenge,
       title: TITLES.mandate,
-      details: [`Перевыпуск версии ${current.version} с вашей подписью как ${current.version + 1}`],
+      details: [`Вы подпишете условия версии ${current.version}. Они будут опубликованы как версия ${current.version + 1}.`],
     };
   }
 

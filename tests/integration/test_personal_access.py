@@ -1,0 +1,191 @@
+import asyncio
+import json
+
+import pytest
+
+from envoy.domain.ids import owner_for_user
+from envoy.domain.telegram import (
+    BusinessConnection,
+    BusinessConnectionUpdate,
+    CallbackUpdate,
+    MessageUpdate,
+)
+from envoy.llm.translator import IntentWire
+from tests.support.harness import MandateDraftWire, build_harness
+from tests.support.mandates import SLOTS, meeting_mandate
+from tests.support.widgets import ESCALATION
+
+USER = 42
+
+
+async def private(harness, text, user=USER, chat=None):
+    await harness.feed(MessageUpdate(harness.update_id(), chat or user, user, text=text))
+
+
+async def callback(harness, data, user=USER, chat=None, *, message_id=1):
+    await harness.feed(
+        CallbackUpdate(harness.update_id(), "cb", user, chat or user, message_id, data)
+    )
+
+
+async def connect(harness, user=USER, enabled=True, *, connection_id=None, rights=None):
+    await harness.feed(
+        BusinessConnectionUpdate(
+            harness.update_id(),
+            BusinessConnection(
+                connection_id or f"personal-{user}", user, user, rights or {}, enabled
+            ),
+        )
+    )
+
+
+async def test_personal_start_guides_connection_and_preferences() -> None:
+    harness = build_harness()
+    await private(harness, "/start", chat=-100)
+    assert harness.transport.sent == []
+    await private(harness, "/start")
+    welcome = harness.transport.sent[-1]
+    assert welcome.message.chat_id == USER
+    assert welcome.reply_markup.buttons[0][0].text == "Подключить Envoy"
+    await callback(harness, welcome.reply_markup.buttons[0][0].data)
+    assert "Чат-боты" in harness.transport.messages[-1].text
+
+    text = "Завтра в 12:00 в кафе"
+    harness.llm.add(
+        lambda data: json.loads(data).get("text") == text,
+        MandateDraftWire(template="meeting", time_slots=[SLOTS[0].isoformat()], places=["cafe"]),
+    )
+    await private(harness, text)
+    assert not harness.llm.requests
+    await connect(harness)
+    await private(harness, "/start")
+    await callback(
+        harness, "personal:meetings", message_id=harness.transport.sent[-1].message.message_id
+    )
+    assert harness.transport.sent[-1].reply_markup.buttons[0][0].text == "Задать время и место"
+    await private(harness, text)
+    draft = harness.transport.sent[-1].reply_markup.buttons[0][0].data
+    await callback(harness, draft)
+    assert await harness.pipeline.stores.mandates.active(owner_for_user(USER)) is not None
+    await private(harness, "/start")
+    await callback(
+        harness, "personal:meetings", message_id=harness.transport.sent[-1].message.message_id
+    )
+    assert harness.transport.sent[-1].reply_markup.buttons[0][0].text == "Изменить время и место"
+
+
+async def test_personal_cabinet_navigates_without_new_messages() -> None:
+    harness = build_harness()
+    await connect(harness)
+    await private(harness, "/menu")
+    home = harness.transport.sent[-1]
+    assert [button.data for row in home.reply_markup.buttons for button in row] == [
+        "personal:meetings",
+        "personal:settings",
+    ]
+
+    for action, title in (
+        ("meetings", "Встречи"),
+        ("preferences", "Условия встречи"),
+        ("meetings", "Встречи"),
+        ("home", "Личный кабинет"),
+        ("settings", "Настройки"),
+        ("setup", "Подключение"),
+        ("home", "Личный кабинет"),
+    ):
+        await callback(harness, f"personal:{action}")
+        assert len(harness.transport.messages) == 1
+        assert harness.transport.messages[0].message_id == home.message.message_id
+        assert harness.transport.messages[0].text.startswith(title)
+
+
+async def test_personal_access_keeps_operator_routes_and_foreign_drafts_private(mocker) -> None:
+    harness = build_harness()
+    managed = mocker.AsyncMock()
+    harness.pipeline.processor.managed = managed
+    await connect(harness)
+    await connect(harness, USER + 1)
+    await private(harness, "/mybot")
+    managed.request.assert_not_awaited()
+    assert not harness.llm.requests
+
+    mandates = harness.pipeline.stores.mandates
+    draft = await mandates.save_draft(owner_for_user(USER), meeting_mandate(), b"s")
+    action = f"mandate_confirm:{draft.id}"
+    await callback(harness, action, USER + 1)
+    await callback(harness, action, chat=-100)
+    assert (await mandates.get(draft.id)).status == "draft"
+    await connect(harness, enabled=False)
+    await callback(harness, action)
+    assert (await mandates.get(draft.id)).status == "draft"
+
+
+async def test_personal_limit_holds_across_chats_and_stop_frees_a_place() -> None:
+    harness = build_harness()
+    await connect(harness)
+    mandates = harness.pipeline.stores.mandates
+    draft = await mandates.save_draft(owner_for_user(USER), meeting_mandate(), b"s")
+    await callback(harness, f"mandate_confirm:{draft.id}")
+
+    def command(chat, text="/envoy"):
+        return harness.business(USER, text, chat_id=chat, connection_id=f"personal-{USER}")
+
+    await asyncio.gather(harness.feed(command(10)), harness.feed(command(11)))
+    sessions = harness.pipeline.stores.sessions
+    active = await sessions.list_active()
+    assert len(active) == 1
+    assert any("Одна активная встреча" in text for text in harness.to_owner())
+    await harness.feed(command(active[0].counterpart_chat_id, "/stop"))
+    await harness.feed(command(12))
+    assert [record.counterpart_chat_id for record in await sessions.list_active()] == [12]
+
+
+@pytest.mark.parametrize("view", ["text", "widget"])
+async def test_personal_user_can_confirm_a_meeting_and_get_a_checklist(view) -> None:
+    harness = build_harness(owner_view=view)
+    await connect(harness)
+    mandate = meeting_mandate(escalation={"always": ["accept_deal"]})
+    draft = await harness.pipeline.stores.mandates.save_draft(owner_for_user(USER), mandate, b"s")
+    await callback(harness, f"mandate_confirm:{draft.id}")
+
+    connection = {"connection_id": f"personal-{USER}", "chat_id": 10}
+    await harness.counterpart("Привет", **connection)
+    await harness.feed(harness.business(USER, "/envoy", **connection))
+    await harness.counterpart("Подходит", IntentWire(kind="accept"), **connection)
+    if view == "text":
+        card = harness.transport.sent[-1]
+        assert card.message.chat_id == USER
+        assert card.reply_markup.buttons[0][0].text == "Подтвердить встречу"
+        assert harness.transport.message_entities[card.message.message_id][0].type == "bold"
+        await callback(harness, card.reply_markup.buttons[0][0].data)
+    else:
+        card = harness.widgets_of(ESCALATION)[0]
+        cause = json.loads(card.state)["cause"]
+        await harness.widget_query(f"a:{cause}", card.message.message_id, user_id=USER)
+        assert harness.widget_answers()[-1] == "ok"
+    assert [record.message.chat_id for record in harness.transport.checklists] == [10]
+
+
+async def test_read_only_connection_cannot_start_a_meeting_and_disconnect_frees_slot() -> None:
+    harness = build_harness()
+    await connect(harness, rights={"can_reply": False})
+    await private(harness, "/start")
+    assert "разрешение отвечать" in harness.transport.messages[-1].text
+    mandates = harness.pipeline.stores.mandates
+    draft = await mandates.save_draft(owner_for_user(USER), meeting_mandate(), b"s")
+    await callback(harness, f"mandate_confirm:{draft.id}")
+
+    def command(chat, connection_id):
+        return harness.business(USER, "/envoy", chat_id=chat, connection_id=connection_id)
+
+    sessions = harness.pipeline.stores.sessions
+    old_connection = f"personal-{USER}"
+    await harness.feed(command(10, old_connection))
+    assert await sessions.count_active(owner_for_user(USER)) == 0
+    await connect(harness)
+    await harness.feed(command(10, old_connection))
+    assert await sessions.count_active(owner_for_user(USER)) == 1
+    await connect(harness, enabled=False)
+    await connect(harness, connection_id="replacement")
+    await harness.feed(command(11, "replacement"))
+    assert [record.connection_id for record in await sessions.list_active()] == ["replacement"]
