@@ -1,24 +1,37 @@
 name: envoy-phase0
+x-postgres-connection: &postgres-connection
+  POSTGRES_USER: envoy
+  POSTGRES_DB: envoy_phase0
 x-runtime: &runtime
   build:
     context: .
     dockerfile: docker/Dockerfile
     target: runtime
   env_file: .env
+  environment: *postgres-connection
+  entrypoint: [python, /app/connect_postgres.py]
+  volumes:
+    - postgres-password:/run/envoy-postgres:ro
   configs:
     - source: envoy-settings
       target: /app/envoy.toml
+    - source: connect-postgres
+      target: /app/connect_postgres.py
 services:
   postgres:
     image: postgres:18.7
+    entrypoint: [sh, /run/start-postgres.sh]
     environment:
-      POSTGRES_USER: envoy
-      POSTGRES_PASSWORD: ${ENVOY_POSTGRES_PASSWORD:?Set ENVOY_POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: envoy_phase0
+      <<: *postgres-connection
+      ENVOY_POSTGRES_PASSWORD: ${ENVOY_POSTGRES_PASSWORD:-}
     volumes:
       - postgres-data:/var/lib/postgresql
+      - postgres-password:/run/envoy-postgres
+    configs:
+      - source: start-postgres
+        target: /run/start-postgres.sh
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 2s
       timeout: 5s
       retries: 30
@@ -31,12 +44,18 @@ services:
     restart: 'no'
   app:
     <<: *runtime
+    command: [envoy, run]
     depends_on:
       migrate:
         condition: service_completed_successfully
     restart: unless-stopped
 volumes:
   postgres-data:
+  postgres-password:
 configs:
   envoy-settings:
     file: docker/envoy.toml
+  start-postgres:
+    file: docker/start-postgres.sh
+  connect-postgres:
+    file: docker/connect_postgres.py
