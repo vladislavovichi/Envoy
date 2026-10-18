@@ -62,36 +62,46 @@ export function requiredFields(): string[] {
   return [...(root.required ?? [])];
 }
 
-function offsetMinutes(instant: number, timezone: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(new Date(instant));
-  const value = (type: string): number => Number(parts.find((part) => part.type === type)?.value);
-  const local = Date.UTC(
-    value("year"),
-    value("month") - 1,
-    value("day"),
-    value("hour"),
-    value("minute"),
-    value("second"),
+function zoneFormatter(timezone: string): Intl.DateTimeFormat {
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  } catch {
+    throw new Error("Укажите часовой пояс, например Europe/Moscow.");
+  }
+}
+
+function offsetMinutes(instant: number, formatter: Intl.DateTimeFormat): number {
+  const parts = formatter.formatToParts(new Date(instant));
+  const value = (type: string): string => parts.find((part) => part.type === type)?.value ?? "";
+  const wall = Date.parse(
+    `${value("year").padStart(4, "0")}-${value("month")}-${value("day")}T${value("hour")}:${value("minute")}:${value("second")}Z`,
   );
-  return Math.round((local - instant) / 60000);
+  return Math.round((wall - instant) / 60000);
 }
 
 export function zonedIso(local: string, timezone: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local);
-  if (match === null) throw new Error(`Неверный формат времени: ${local}`);
-  const [, year, month, day, hour, minute] = match.map(Number) as number[];
-  const wall = Date.UTC(year!, month! - 1, day!, hour!, minute!);
-  let offset = offsetMinutes(wall, timezone);
-  offset = offsetMinutes(wall - offset * 60000, timezone);
+  return formatSlot(local, zoneFormatter(timezone));
+}
+
+function formatSlot(local: string, formatter: Intl.DateTimeFormat): string {
+  const wall = Date.parse(`${local}Z`);
+  if (!Number.isFinite(wall) || new Date(wall).toISOString().slice(0, 16) !== local) {
+    throw new Error(`Проверьте дату и время: ${local}.`);
+  }
+  let offset = offsetMinutes(wall, formatter);
+  offset = offsetMinutes(wall - offset * 60000, formatter);
+  if (offsetMinutes(wall - offset * 60000, formatter) !== offset) {
+    throw new Error(`Время ${local.replace("T", " ")} не существует в этом часовом поясе. Выберите другое время.`);
+  }
   const sign = offset >= 0 ? "+" : "-";
   const absolute = Math.abs(offset);
   const hh = String(Math.floor(absolute / 60)).padStart(2, "0");
@@ -119,10 +129,10 @@ export function validate(state: MeetingState): string[] {
   if (!Number.isInteger(state.time_weight) || state.time_weight < 0 || state.time_weight > 100) {
     errors.push("Укажите приоритет времени целым числом от 0 до 100.");
   }
-  if (state.reservation < bounds.reservation.min || state.reservation > bounds.reservation.max) {
+  if (!Number.isFinite(state.reservation) || state.reservation < bounds.reservation.min || state.reservation > bounds.reservation.max) {
     errors.push("Укажите минимальную оценку предложения от 0 до 1.");
   }
-  if (state.max_rounds < bounds.maxRounds.min || state.max_rounds > bounds.maxRounds.max) {
+  if (!Number.isInteger(state.max_rounds) || state.max_rounds < bounds.maxRounds.min || state.max_rounds > bounds.maxRounds.max) {
     errors.push("Укажите лимит раундов в доступном диапазоне.");
   }
   const deposit = state.deposit_stars ?? 0;
@@ -135,7 +145,8 @@ export function validate(state: MeetingState): string[] {
 export function buildMandate(state: MeetingState): Record<string, unknown> {
   const errors = validate(state);
   if (errors.length > 0) throw new Error(errors.join("\n"));
-  const isoSlots = state.slots.map((slot) => zonedIso(slot, state.timezone));
+  const formatter = zoneFormatter(state.timezone);
+  const isoSlots = state.slots.map((slot) => formatSlot(slot, formatter));
   const chronological = [...isoSlots].sort((left, right) => Date.parse(left) - Date.parse(right));
   const timeWeight = state.time_weight / 100;
   const mandate: Record<string, unknown> = {
