@@ -5,16 +5,16 @@ x-runtime: &runtime
     dockerfile: docker/Dockerfile
     target: runtime
   env_file: .env
+  configs:
+    - source: envoy-settings
+      target: /app/envoy.toml
 services:
   postgres:
     image: postgres:18.7
-    env_file:
-      - path: .env
-        required: true
     environment:
-      POSTGRES_USER: ${ENVOY_POSTGRES_USER}
-      POSTGRES_PASSWORD: ${ENVOY_POSTGRES_PASSWORD}
-      POSTGRES_DB: ${ENVOY_POSTGRES_DB}
+      POSTGRES_USER: envoy
+      POSTGRES_PASSWORD: ${ENVOY_POSTGRES_PASSWORD:?Set ENVOY_POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: envoy_phase0
     volumes:
       - postgres-data:/var/lib/postgresql
     healthcheck:
@@ -37,3 +37,6 @@ services:
     restart: unless-stopped
 volumes:
   postgres-data:
+configs:
+  envoy-settings:
+    file: docker/envoy.toml

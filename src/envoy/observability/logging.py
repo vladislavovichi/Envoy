@@ -24,7 +24,7 @@ PRIVATE_FIELDS = frozenset(
         "postgres_user",
         "password",
         "secret_token",
-        "anthropic_api_key",
+        "caila_api_key",
         "api_key",
     }
 )
