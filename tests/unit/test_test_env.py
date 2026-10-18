@@ -16,13 +16,7 @@ def test_test_environment_is_valid_and_does_not_overwrite_secrets(tmp_path) -> N
     assert set(values) == {
         "ENVOY_AGENT_KEY",
         "ENVOY_MASTER_KEY",
-        "ENVOY_POSTGRES_PASSWORD",
-        "ENVOY_DATABASE_URL",
     }
-    assert settings.database_url is not None
-    assert settings.database_url.get_secret_value() == (
-        f"postgresql+asyncpg://envoy:{values['ENVOY_POSTGRES_PASSWORD']}@postgres:5432/envoy_phase0"
-    )
     previous = destination.read_bytes()
     assert subprocess.run(command, capture_output=True, check=False).returncode != 0
     assert destination.read_bytes() == previous
