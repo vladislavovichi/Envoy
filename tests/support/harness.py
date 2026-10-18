@@ -25,7 +25,6 @@ from envoy.domain.telegram import (
 )
 from envoy.journal.memory import InMemoryJournalStore
 from envoy.llm.budget import InMemoryUsageLedger
-from envoy.llm.fake import ScriptedLanguageModel
 from envoy.llm.translator import IntentWire, MandateDraftWire, WireValue
 from envoy.mandate.ports import InMemoryMandateStore
 from envoy.mandate.schema import Mandate
@@ -36,6 +35,7 @@ from envoy.telegram.memory import FakeTransport
 from envoy.widgets.owner_view import WidgetOwnerView
 from tests.support.journal import build_journal
 from tests.support.mandates import meeting_mandate
+from tests.support.scripted_llm import ScriptedLanguageModel
 from tests.support.sessions import T0
 
 OWNER_USER = 1

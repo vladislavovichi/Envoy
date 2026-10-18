@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/
 
 ## Быстрый старт
 
-Подготовьте `.env` по [примеру конфигурации](.env.example). При использовании PostgreSQL сначала выполните `envoy migrate`.
+Укажите ключи в [`.env`](.env.example). Для настройки приложения используйте [`envoy.toml`](envoy.example.toml). По умолчанию CLI использует журнал в памяти и тестовый Telegram-транспорт. При использовании PostgreSQL сначала выполните `envoy migrate`.
 
 ```bash
 envoy run
@@ -45,7 +45,7 @@ envoy run
 
 | Раздел | Содержание |
 | --- | --- |
-| [Установка и обновление](docs/installation.md) | CLI, Docker-образ, переменные окружения и миграции |
+| [Установка и обновление](docs/installation.md) | CLI, Docker-образ, настройки, секреты и миграции |
 | [Сценарии Telegram](docs/telegram.md) | Business-чаты, Mini App, переговоры агентов, приватность и залог |
 | [Архитектура](docs/architecture.md) | Мандат, движок, протокол, журнал и структура репозитория |
 | [Разработка](docs/development.md) | Локальный запуск, тесты, покрытие и выпуск релиза |

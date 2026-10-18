@@ -5,8 +5,8 @@ from pydantic import BaseModel, ValidationError
 
 from envoy.llm.ports import LanguageModelError, StructuredRequest
 
-_ENDPOINT = "https://caila.io/api/openai/v1/chat/completions"
-_MODEL = "gigachat-4-37b"
+_ENDPOINT = "https://caila.io/api/adapters/openai/chat/completions"
+_MODEL = "deepseek-v4.1-flash"
 _FUNCTION = "parse"
 
 
@@ -35,7 +35,7 @@ class _Completion(BaseModel):
 
 class CailaLanguageModel:
     def __init__(self, api_key: str, timeout: float) -> None:
-        self._headers = {"Authorization": f"Bearer {api_key}", "X-Mlp-Provider": "sber"}
+        self._headers = {"Authorization": api_key}
         self._timeout = aiohttp.ClientTimeout(total=timeout)
         self._session: aiohttp.ClientSession | None = None
 
@@ -46,18 +46,13 @@ class CailaLanguageModel:
     async def complete[T: BaseModel](self, request: StructuredRequest[T]) -> T:
         if self._session is None:
             self._session = aiohttp.ClientSession(timeout=self._timeout)
-        parameters = request.schema.model_json_schema()
-        parameters["required"] = list(parameters["properties"])
         system = (
             f"{request.system}\n"
-            "Return the result using the parse function. "
-            "Do not omit a field that has a value in the input. "
-            "Use empty lists for absent lists and the schema defaults for unspecified settings. "
-            "Never make up missing information."
+            "Call parse once with the result. Omit optional fields without a known value."
         )
         body = {
             "model": _MODEL,
-            "max_tokens": request.max_tokens,
+            "max_completion_tokens": request.max_tokens,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": request.data},
@@ -67,8 +62,7 @@ class CailaLanguageModel:
                     "type": "function",
                     "function": {
                         "name": _FUNCTION,
-                        "description": "Return the structured result for the requested task.",
-                        "parameters": parameters,
+                        "parameters": request.schema.model_json_schema(),
                     },
                 }
             ],

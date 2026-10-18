@@ -6,7 +6,6 @@ import pytest
 
 from envoy.domain.intent import AcceptIntent, Propose, RejectIntent, Unclear
 from envoy.domain.offer import Offer
-from envoy.llm.fake import ScriptedLanguageModel
 from envoy.llm.ports import LanguageModel, LanguageModelError
 from envoy.llm.translator import (
     INTENT_SYSTEM,
@@ -21,6 +20,7 @@ from envoy.llm.translator import (
 from envoy.llm.validation import validate_intent
 from envoy.mandate.compiler import compile_mandate
 from tests.support.mandates import RESERVATION, SLOTS, WEIGHT_PLACE, WEIGHT_TIME, meeting_mandate
+from tests.support.scripted_llm import ScriptedLanguageModel
 
 NOW = datetime(2026, 11, 30, 9, tzinfo=UTC)
 ISSUES = (IssueDescriptor("time", "datetime"), IssueDescriptor("place", "place"))
