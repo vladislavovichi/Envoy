@@ -27,7 +27,7 @@
 
 ## Установка
 
-Установите последний стабильный релиз CLI. Нужны `uv`, `curl` и `jq`.
+Установите последний стабильный релиз CLI. Нужны `uv`, `curl` и `jq`. Установщик подготовит каталог `~/envoy` с настройками и ключами.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/install.sh | bash
@@ -35,9 +35,12 @@ curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/
 
 ## Быстрый старт
 
-Укажите ключи в [`.env`](.env.example). Для настройки приложения используйте [`envoy.toml`](envoy.example.toml). По умолчанию CLI использует журнал в памяти и тестовый Telegram-транспорт. При использовании PostgreSQL сначала выполните `envoy migrate`.
+Запустите Docker с плагином Compose. Для настройки бота понадобятся его токен, ваш Telegram ID и API-ключ Caila.
 
 ```bash
+cd ~/envoy
+envoy init db
+envoy init bot
 envoy run
 ```
 

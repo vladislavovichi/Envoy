@@ -12,17 +12,30 @@ from pydantic_settings import (
 )
 
 
-class Settings(BaseSettings):
+class DatabaseSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
-        toml_file="envoy.toml",
         env_prefix="ENVOY_",
         env_ignore_empty=True,
+        extra="ignore",
         hide_input_in_errors=True,
     )
+    database_url: SecretStr | None = None
+
+    @field_validator("database_url")
+    @classmethod
+    def async_postgres_url(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            driver, separator, address = value.get_secret_value().partition("://")
+            if separator and driver in {"postgres", "postgresql"}:
+                return SecretStr(f"postgresql+asyncpg://{address}")
+        return value
+
+
+class Settings(DatabaseSettings):
+    model_config = SettingsConfigDict(toml_file="envoy.toml", extra="forbid")
     journal_store: str = "memory"
     telegram_transport: str = "fake"
-    database_url: SecretStr | None = None
     bot_token: SecretStr | None = None
     agent_key: SecretStr
     master_key: SecretStr
@@ -65,23 +78,17 @@ class Settings(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        secret_fields = {
-            name: field
-            for name, field in settings_cls.model_fields.items()
-            if field.annotation in (SecretStr, SecretStr | None)
-        }
         config = TomlConfigSettingsSource(settings_cls)
-        misplaced = secret_fields.keys() & config.toml_data.keys()
+        misplaced = {
+            name
+            for name, field in settings_cls.model_fields.items()
+            if field.annotation in (SecretStr, SecretStr | None) and name in config.toml_data
+        }
         if misplaced:
             names = ", ".join(sorted(misplaced))
             raise ValueError(f"Set {names} through the environment or .env instead of envoy.toml")
 
-        secrets = {
-            name: value
-            for source in (dotenv_settings, env_settings)
-            for name, field in secret_fields.items()
-            if (value := source.get_field_value(field, name)[0]) is not None
-        }
+        secrets = configured_secrets(settings_cls, dotenv_settings, env_settings)
         return init_settings, InitSettingsSource(settings_cls, secrets), config
 
     @field_validator("default_timezone")
@@ -118,3 +125,15 @@ class Settings(BaseSettings):
         if self.telegram_transport == "aiogram" and self.bot_token is None:
             raise ValueError("ENVOY_BOT_TOKEN is required for aiogram")
         return self
+
+
+def configured_secrets(
+    settings_cls: type[BaseSettings], *sources: PydanticBaseSettingsSource
+) -> dict[str, str]:
+    return {
+        name: value
+        for source in sources
+        for name, field in settings_cls.model_fields.items()
+        if field.annotation in (SecretStr, SecretStr | None)
+        if isinstance(value := source.get_field_value(field, name)[0], str)
+    }
