@@ -1,4 +1,4 @@
-# Deployment settings. envoy init fills in the settings needed to get started.
+# Deployment settings. envoy init bot fills in the settings needed to get started.
 
 # Storage and Telegram
 journal_store = "postgres"

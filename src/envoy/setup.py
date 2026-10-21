@@ -1,4 +1,6 @@
+import asyncio
 import json
+import os
 import tomllib
 from pathlib import Path
 from secrets import token_hex
@@ -6,11 +8,11 @@ from stat import S_IMODE
 from tempfile import NamedTemporaryFile
 
 import typer
-from dotenv import set_key
+from dotenv import dotenv_values, set_key
 from pydantic import SecretStr
 from pydantic_settings import DotEnvSettingsSource, EnvSettingsSource
 
-from envoy.app.settings import Settings, configured_secrets
+from envoy.app.settings import DatabaseSettings, Settings, configured_secrets
 
 DEPLOYMENT_DEFAULTS = {
     "journal_store": "postgres",
@@ -41,7 +43,41 @@ def write_file(path: Path, content: str, mode: int, updates: dict[str, str] | No
         temporary.unlink(missing_ok=True)
 
 
-def initialize(
+def initialize_database() -> None:
+    from fcntl import LOCK_EX, flock
+
+    from envoy.persistence.local_postgres import start_postgres
+    from envoy.persistence.provision import prepare_database
+
+    directory = Path.cwd()
+    env_path = (directory / ".env").resolve()
+    directory_fd = os.open(directory, os.O_RDONLY)
+    try:
+        flock(directory_fd, LOCK_EX)
+        dotenv = dotenv_values(env_path, interpolate=False)
+        password = dotenv.get("ENVOY_LOCAL_POSTGRES_PASSWORD")
+        external_url = DatabaseSettings(_env_file=None).database_url
+        if external_url is None and password is None:
+            external_url = DatabaseSettings().database_url
+        if external_url is not None:
+            asyncio.run(prepare_database(external_url.get_secret_value()))
+            return
+
+        if password is None:
+            password = token_hex(32)
+            write_file(
+                env_path, existing_text(env_path), 0o600, {"local_postgres_password": password}
+            )
+        typer.echo("Starting local PostgreSQL with Docker Compose...")
+        url = start_postgres(directory, password)
+        asyncio.run(prepare_database(url))
+        if dotenv.get("ENVOY_DATABASE_URL") != url:
+            write_file(env_path, existing_text(env_path), 0o600, {"database_url": url})
+    finally:
+        os.close(directory_fd)
+
+
+def initialize_bot(
     owner_id: int | None, miniapp_url: str | None, no_input: bool, replace_invalid_keys: bool
 ) -> None:
     config_path = Path("envoy.toml").resolve()
@@ -80,14 +116,12 @@ def initialize(
                 updates[name] = token_hex(32)
                 continue
             else:
-                message = f"Fix {variable} in .env or run envoy init --replace-invalid-keys."
+                message = f"Fix {variable} in .env or run envoy init bot --replace-invalid-keys."
             if not no_input:
                 raise ValueError(message) from None
             pending.append(message)
 
     required = {"caila_api_key": "Caila API key"}
-    if settings["journal_store"] == "postgres":
-        required["database_url"] = "PostgreSQL URL"
     if settings["telegram_transport"] == "aiogram":
         required["bot_token"] = "Telegram bot token"
     for name, label in required.items():
@@ -97,7 +131,10 @@ def initialize(
                 pending.append(f"Set ENVOY_{name.upper()} in .env.")
 
     if not pending:
-        Settings.model_validate(settings | secrets | updates)
+        validation_settings = settings | secrets | updates
+        if "database_url" not in secrets and settings["journal_store"] == "postgres":
+            validation_settings["journal_store"] = "memory"
+        Settings.model_validate(validation_settings)
 
     env_content = existing_text(env_path)
     if updates or not env_path.exists():
