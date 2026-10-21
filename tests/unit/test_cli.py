@@ -1,7 +1,26 @@
 import os
 import subprocess
 import sys
+import tomllib
 from importlib.metadata import version
+from stat import S_IMODE
+
+from dotenv import dotenv_values
+from typer.testing import CliRunner
+
+from envoy.cli import app
+
+
+def cli(tmp_path, *args, **environ):
+    env = {name: value for name, value in os.environ.items() if not name.startswith("ENVOY_")}
+    return subprocess.run(
+        [sys.executable, "-m", "envoy", *args],
+        cwd=tmp_path,
+        env=env | environ,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
 
 
 def test_cli_reports_installed_version_without_configuration(tmp_path):
@@ -18,21 +37,84 @@ def test_cli_reports_installed_version_without_configuration(tmp_path):
 
 
 def test_cli_finds_migrations_outside_checkout(tmp_path):
-    env = {name: value for name, value in os.environ.items() if not name.startswith("ENVOY_")}
-    env.update(
-        ENVOY_DATABASE_URL="postgresql+asyncpg://envoy@localhost/envoy",
-        ENVOY_AGENT_KEY="11" * 32,
-        ENVOY_MASTER_KEY="22" * 32,
+    (tmp_path / ".env").write_text(
+        "ENVOY_DATABASE_URL=postgresql://envoy@localhost/envoy\n"
+        "ENVOY_AGENT_KEY=placeholder\n"
+        "ENVOY_MASTER_KEY=placeholder\n"
     )
-    result = subprocess.run(
-        [sys.executable, "-m", "envoy", "migrate", "--sql"],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
-    )
+    (tmp_path / "envoy.toml").write_text('telegram_transport = "aiogram"\n')
+    result = cli(tmp_path, "migrate", "--sql")
 
+    assert result.returncode == 0, result.stderr
     assert "CREATE TABLE journal_entries" in result.stdout
     assert "CREATE TABLE reputation_events" in result.stdout
+
+
+def test_init_sets_up_deployment_and_preserves_existing_values(tmp_path):
+    config = tmp_path / "envoy.toml"
+    config.write_text("# Local settings\nminiapp_port = 8081\n")
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f"ENVOY_AGENT_KEY={'a1' * 32}\n"
+        "ENVOY_DATABASE_URL=postgresql://envoy@localhost/envoy\n"
+        "ENVOY_BOT_TOKEN=123456:example-token\n"
+        "ENVOY_CAILA_API_KEY=example-api-key\n"
+    )
+    env_file.chmod(0o644)
+
+    result = cli(tmp_path, "init", "--owner-id", "123", "--miniapp-url", "https://example.org/app/")
+
+    assert result.returncode == 0, result.stderr
+    settings = tomllib.loads(config.read_text())
+    assert settings["journal_store"] == "postgres"
+    assert settings["telegram_transport"] == "aiogram"
+    assert settings["owner_ids"] == [123]
+    assert settings["miniapp_port"] == 8081
+    assert settings["miniapp_url"] == "https://example.org/app/"
+    assert "# Local settings" in config.read_text()
+    secrets = dotenv_values(env_file)
+    assert secrets["ENVOY_AGENT_KEY"] == "a1" * 32
+    assert len(bytes.fromhex(secrets["ENVOY_MASTER_KEY"])) == 32
+    assert secrets["ENVOY_CAILA_API_KEY"] == "example-api-key"
+    assert S_IMODE(env_file.stat().st_mode) == 0o600
+
+    previous = config.read_bytes(), env_file.read_bytes()
+    assert cli(tmp_path, "init").returncode == 0
+    assert (config.read_bytes(), env_file.read_bytes()) == previous
+
+
+def test_init_prompts_for_missing_values_after_unattended_setup(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    result = cli(tmp_path, "init", "--no-input")
+    assert result.returncode == 0, result.stderr
+    initial = dotenv_values(env_file)
+    assert not initial["ENVOY_DATABASE_URL"]
+
+    monkeypatch.chdir(tmp_path)
+    for name in os.environ.keys() & initial.keys():
+        monkeypatch.delenv(name)
+    result = CliRunner().invoke(
+        app,
+        ["init"],
+        input="0\n123\nexample-api-key\npostgresql://envoy@localhost/envoy\n123456:example-token\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "example-api-key" not in result.output
+    assert tomllib.loads((tmp_path / "envoy.toml").read_text())["owner_ids"] == [123]
+    saved = dotenv_values(env_file)
+    assert saved["ENVOY_AGENT_KEY"] == initial["ENVOY_AGENT_KEY"]
+    assert saved["ENVOY_DATABASE_URL"] == "postgresql://envoy@localhost/envoy"
+
+
+def test_init_only_replaces_invalid_keys_when_requested(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"ENVOY_AGENT_KEY=placeholder\nENVOY_MASTER_KEY={'ab' * 32}\n")
+    assert cli(tmp_path, "init", "--no-input").returncode == 0
+    assert dotenv_values(env_file)["ENVOY_AGENT_KEY"] == "placeholder"
+
+    result = cli(tmp_path, "init", "--no-input", "--replace-invalid-keys")
+    assert result.returncode == 0, result.stderr
+    saved = dotenv_values(env_file)
+    assert len(bytes.fromhex(saved["ENVOY_AGENT_KEY"])) == 32
+    assert saved["ENVOY_MASTER_KEY"] == "ab" * 32
