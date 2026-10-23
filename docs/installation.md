@@ -83,7 +83,9 @@ envoy down miniapp
 
 Подключите [`Caddyfile`](../Caddyfile) к Caddy на том же хосте. Для запуска Caddy из корня репозитория используйте `caddy run --config Caddyfile`. Направьте входящие TCP-порты 80 и 443 на Caddy для HTTPS. Caddy передаёт Envoy запросы к `/app/` и `/miniapp/`. [Документация Caddy](https://caddyserver.com/docs/quick-starts/https)
 
-В @BotFather задайте `https://envoy.77-83-87-131.sslip.io/app/` через `/setmenubutton`. [Документация Telegram](https://core.telegram.org/bots/webapps#launching-mini-apps-from-the-menu-button)
+При запуске Envoy публикует в Telegram описание бота и подсказки команд для личных чатов. Если задан `miniapp_url`, Envoy также обновляет адрес стандартной кнопки меню. После изменения URL выполните `envoy restart miniapp`, затем проверьте адрес через `envoy status miniapp url --telegram`. Ошибки обновления можно посмотреть через `envoy logs bot`.
+
+Редактируйте `envoy.telegram.toml` рядом с `envoy.toml`. Из него Envoy берёт описание бота (`description`), подпись кнопки (`menu_text`) и весь список подсказок (`[commands]`). Если файла в каталоге запуска нет, Envoy использует версию из установленного пакета. Изменения вступают в силу после перезапуска бота. [Файл метаданных](../envoy.telegram.toml)
 
 ## Образ Docker
 
