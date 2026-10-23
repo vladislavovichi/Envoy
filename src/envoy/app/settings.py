@@ -2,7 +2,7 @@ from math import isfinite
 from typing import Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     InitSettingsSource,
@@ -32,7 +32,13 @@ class DatabaseSettings(BaseSettings):
         return value
 
 
-class Settings(DatabaseSettings):
+class MiniAppConfig(BaseModel):
+    miniapp_host: str = "127.0.0.1"
+    miniapp_port: int | None = Field(default=None, ge=1, le=65535)
+    miniapp_url: str | None = None
+
+
+class Settings(DatabaseSettings, MiniAppConfig):
     model_config = SettingsConfigDict(toml_file="envoy.toml", extra="forbid")
     journal_store: str = "memory"
     telegram_transport: str = "fake"
@@ -64,10 +70,7 @@ class Settings(DatabaseSettings):
     agent_pair_rate: int = Field(default=30, gt=0)
     agent_sender_rate: int = Field(default=60, gt=0)
     agent_retry_seconds: float = Field(default=5, gt=0)
-    miniapp_host: str = "127.0.0.1"
-    miniapp_port: int | None = Field(default=None, ge=1, le=65535)
     miniapp_static: str | None = None
-    miniapp_url: str | None = None
 
     @classmethod
     def settings_customise_sources(

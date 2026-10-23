@@ -44,7 +44,7 @@ services:
     restart: 'no'
   app:
     <<: *runtime
-    command: [envoy, run]
+    command: [envoy, run, --foreground]
     depends_on:
       migrate:
         condition: service_completed_successfully
