@@ -399,6 +399,22 @@ class AiogramAdapter:
     async def set_description(self, text: str) -> None:
         await self.call_raw("setMyDescription", description=text[:512])
 
+    async def set_private_commands(self, commands: Mapping[str, str]) -> None:
+        await self.call_raw(
+            "setMyCommands",
+            commands=[
+                {"command": name, "description": description}
+                for name, description in commands.items()
+            ],
+            scope={"type": "all_private_chats"},
+        )
+
+    async def set_menu_url(self, url: str, *, text: str) -> None:
+        await self.call_raw(
+            "setChatMenuButton",
+            menu_button={"type": "web_app", "text": text, "web_app": {"url": url}},
+        )
+
     async def _own(self, update: Update) -> Update:
         if isinstance(update, BotMessageUpdate):
             return replace(update, bot_id=await self.bot_id())
