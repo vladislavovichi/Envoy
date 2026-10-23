@@ -179,3 +179,167 @@ def test_init_db_persists_local_credentials_and_keeps_them_on_retry(tmp_path, mo
     assert docker_passwords == [url.password, url.password]
     assert migrated_urls == [saved["ENVOY_DATABASE_URL"]] * 2
     assert dotenv_values(env_file) == saved
+
+
+def test_cli_manages_background_bot_and_local_db(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ENVOY_DATABASE_URL", raising=False)
+    (tmp_path / "envoy.toml").write_text('journal_store = "postgres"\n')
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f"ENVOY_AGENT_KEY={'a1' * 32}\n"
+        f"ENVOY_MASTER_KEY={'b1' * 32}\n"
+        "ENVOY_CAILA_API_KEY=example-api-key\n"
+        "ENVOY_LOCAL_POSTGRES_PASSWORD=local-password\n"
+        "ENVOY_DATABASE_URL=postgresql://envoy:local-password@127.0.0.1:49153/envoy\n"
+    )
+    commands = []
+
+    def docker(command, **kwargs):
+        action = command[8]
+        commands.append(action)
+        if action == "stop":
+            assert command[9:] == ["postgres"]
+            assert children[-1].wait(timeout=5) == -15
+        output = {
+            "up": "",
+            "port": "127.0.0.1:49154\n",
+            "ps": "Up (healthy)\n",
+            "logs": "postgres | ready to accept connections\n",
+            "stop": "",
+        }
+        return subprocess.CompletedProcess(command, 0, stdout=output[action])
+
+    popen = subprocess.Popen
+    children = []
+
+    def migrate():
+        assert make_url(dotenv_values(env_file)["ENVOY_DATABASE_URL"]).port == 49154
+        commands.append("migrate")
+
+    def run_bot(command, **kwargs):
+        assert command == [sys.executable, "-u", "-m", "envoy", "run", "--foreground"]
+        assert kwargs["start_new_session"] is True
+        assert kwargs["stdin"] == subprocess.DEVNULL
+        os.write(kwargs["stdout"].fileno(), b"bot started\n")
+        child = popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            **kwargs,
+        )
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setattr(subprocess, "Popen", run_bot)
+    monkeypatch.setattr("envoy.cli.migrate", migrate)
+    runner = CliRunner()
+    try:
+        result = runner.invoke(app, ["run", "--migrate"])
+        assert result.exit_code == 0, result.output
+        result = runner.invoke(app, ["run", "--migrate"])
+        assert result.exit_code == 0, result.output
+        assert len(children) == 1
+
+        result = runner.invoke(app, ["status"])
+        assert result.exit_code == 0, result.output
+        assert f"Bot: running (PID {children[0].pid})" in result.output
+        assert "Up (healthy)" in result.output
+
+        result = runner.invoke(app, ["logs", "db"])
+        assert result.exit_code == 0, result.output
+        assert "ready to accept connections" in result.output
+
+        result = runner.invoke(app, ["restart", "--migrate"])
+        assert result.exit_code == 0, result.output
+        assert len(children) == 2
+        assert children[0].wait(timeout=5) == -15
+        assert children[1].poll() is None
+
+        result = runner.invoke(app, ["down"])
+        assert result.exit_code == 0, result.output
+        assert children[1].wait(timeout=5) == -15
+    finally:
+        for child in children:
+            child.terminate()
+            child.wait(timeout=5)
+
+    assert commands == ["up", "port", "migrate", "ps", "logs", "up", "port", "migrate", "stop"]
+    result = runner.invoke(app, ["status"])
+    assert result.exit_code == 0, result.output
+    assert "Bot: stopped" in result.output
+    result = runner.invoke(app, ["logs", "bot"])
+    assert result.exit_code == 0, result.output
+    assert "bot started" in result.output
+
+
+def test_status_with_external_database_does_not_use_docker(tmp_path):
+    (tmp_path / ".env").write_text("ENVOY_LOCAL_POSTGRES_PASSWORD=local-password\n")
+    result = cli(tmp_path, "status", ENVOY_DATABASE_URL="postgresql://envoy@db.example/envoy")
+
+    assert result.returncode == 0, result.stderr
+    assert "Bot: stopped" in result.stdout
+    assert "DB: external PostgreSQL" in result.stdout
+
+
+def test_down_ignores_stale_pid_and_external_database(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ENVOY_DATABASE_URL", "postgresql://envoy@db.example/envoy")
+    (tmp_path / ".env").write_text("ENVOY_LOCAL_POSTGRES_PASSWORD=local-password\n")
+    state = tmp_path / ".envoy"
+    state.mkdir()
+
+    def unexpected_docker(*args, **kwargs):
+        raise AssertionError("Docker should not be used for external PostgreSQL")
+
+    monkeypatch.setattr(subprocess, "run", unexpected_docker)
+    with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) as unrelated:
+        try:
+            (state / "bot.pid").write_text(f"{unrelated.pid}\n")
+            for _ in range(2):
+                result = CliRunner().invoke(app, ["down"])
+                assert result.exit_code == 0, result.output
+                assert unrelated.poll() is None
+        finally:
+            unrelated.terminate()
+
+
+def test_status_checks_telegram_menu_url(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ENVOY_AGENT_KEY", "a1" * 32)
+    monkeypatch.setenv("ENVOY_MASTER_KEY", "b1" * 32)
+    monkeypatch.setenv("ENVOY_BOT_TOKEN", "123456:example-token")
+    (tmp_path / "envoy.toml").write_text('miniapp_url = "https://example.org/app/"\n')
+
+    async def get_menu(adapter, method):
+        assert method == "getChatMenuButton"
+        return {"type": "web_app", "web_app": {"url": "https://old.example.org/app/"}}
+
+    monkeypatch.setattr("envoy.telegram.adapter.AiogramAdapter.call_raw", get_menu)
+
+    result = CliRunner().invoke(app, ["status", "miniapp", "url", "--telegram"])
+
+    assert result.exit_code == 0, result.output
+    assert "Telegram menu URL: https://old.example.org/app/" in result.output
+    assert "Telegram menu URL differs from the bot link." in result.output
+
+
+def test_database_commands_use_the_local_database_only(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ENVOY_DATABASE_URL", raising=False)
+    (tmp_path / ".env").write_text("ENVOY_LOCAL_POSTGRES_PASSWORD=local-password\n")
+    actions = []
+
+    def docker(command, **kwargs):
+        action = command[8]
+        actions.append(action)
+        output = {"port": "127.0.0.1:49153\n", "ps": "Up (healthy)\n"}
+        return subprocess.CompletedProcess(command, 0, stdout=output.get(action, ""))
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    runner = CliRunner()
+    for action in ("up", "status", "restart", "down"):
+        result = runner.invoke(app, [action, "db"])
+        assert result.exit_code == 0, result.output
+        assert "Bot:" not in result.output
+
+    assert actions == ["up", "port", "ps", "stop", "up", "port", "stop"]

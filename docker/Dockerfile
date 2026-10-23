@@ -37,4 +37,4 @@ WORKDIR /app
 RUN groupadd --system envoy && useradd --system --gid envoy --home /app envoy
 COPY --from=wheel /app/.venv /app/.venv
 USER envoy
-CMD ["envoy", "run"]
+CMD ["envoy", "run", "--foreground"]
