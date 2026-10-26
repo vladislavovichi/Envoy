@@ -23,7 +23,8 @@ from envoy.app.mandate_widget import (
 from envoy.app.memory import InMemoryOwnerViewStore
 from envoy.app.owner_flow import OwnerFlow
 from envoy.app.owner_view import OwnerPresenter, OwnerView, TextOwnerView
-from envoy.app.personal_plan import FreePersonalPlans, PersonalPlans
+from envoy.app.personal_calendar import CalendarLinks
+from envoy.app.personal_plan import FreePersonalPlans, PersonalAccess, PersonalPlans, Subscriptions
 from envoy.app.ports import (
     BusinessConnectionRepository,
     OwnerViewStore,
@@ -92,6 +93,9 @@ class PipelineConfig:
     summary_hour: int = SUMMARY_HOUR
     miniapp_url: str | None = None
     personal_plans: PersonalPlans = field(default_factory=FreePersonalPlans)
+    subscriptions: Subscriptions | None = None
+    calendar_links: CalendarLinks | None = None
+    calendar_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -218,6 +222,7 @@ def assemble_pipeline(
         presenter,
         config.timezone,
         config.agent_name,
+        calendar_links=config.calendar_links,
     )
     owner_flow = OwnerFlow(
         translator,
@@ -236,6 +241,11 @@ def assemble_pipeline(
         config.inbound_max_text_length,
         config.inbound_rate_per_minute,
     )
+    access = (
+        None
+        if config.subscriptions is None
+        else PersonalAccess(config.subscriptions, config.owner_ids, clock)
+    )
     daily_summary = DailySummary(
         steps,
         owner_view,
@@ -244,6 +254,8 @@ def assemble_pipeline(
         surface,
         config.timezone,
         config.summary_hour,
+        access=access,
+        connections=stores.connections,
     )
     locks = SessionLocks()
     mandate_widget = MandateWidgetFlow(
@@ -304,6 +316,7 @@ def assemble_pipeline(
             disputes=agent.disputes,
             bot_username=getattr(channel, "bot_username", agent.bot_username),
             reputation=agent.reputation,
+            calendar_links=config.calendar_links,
         )
         if agent.disputes is not None:
             agent.disputes.subscribe(bot_id, flow.on_verdict)
@@ -327,6 +340,8 @@ def assemble_pipeline(
         invitations,
         mandate_widget,
         personal_plans=config.personal_plans,
+        calendar_url=config.calendar_url,
+        access=access,
     )
     return Pipeline(
         processor,

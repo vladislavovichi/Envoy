@@ -24,6 +24,8 @@ from envoy.app.owner_signing import (
     StoredChallenge,
     StoreDelegation,
 )
+from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, YandexCalendar
+from envoy.app.personal_plan import PersonalAccess
 from envoy.crypto.keys import PublicKey
 from envoy.domain.ids import AgentId, MandateId, OfferHash, OwnerId, SessionId, owner_for_user
 from envoy.mandate.commitment import commitment_digest
@@ -154,6 +156,8 @@ class OwnerApi:
         escalations: EscalationGateway | None = None,
         init_max_age: timedelta = INIT_DATA_MAX_AGE,
         delegation_ttl: timedelta = DELEGATION_TTL,
+        access: PersonalAccess | None = None,
+        calendar_links: CalendarLinks | None = None,
     ) -> None:
         self._store = store
         self._mandates = mandates
@@ -167,6 +171,8 @@ class OwnerApi:
         self._escalations = escalations
         self._init_max_age = init_max_age
         self._delegation_ttl = delegation_ttl
+        self._access = access
+        self._calendar_links = calendar_links
 
     def authenticate(self, init_data: str) -> OwnerId:
         user = validate_init_data(init_data, self._token, self._clock.now(), self._init_max_age)
@@ -405,22 +411,71 @@ class OwnerApi:
 
             app.router.add_get("/app/", page)
             app.router.add_static("/app/assets/", static / "assets")
+        if self._access is not None and self._calendar_links is not None:
+            app.router.add_route("GET", "/miniapp/profile/calendar", self._http_calendar)
+            app.router.add_route("PUT", "/miniapp/profile/calendar", self._http_calendar)
+            app.router.add_route("DELETE", "/miniapp/profile/calendar", self._http_calendar)
         app.router.add_get("/miniapp/mandates/schema", self._http_schema)
         app.router.add_get("/miniapp/mandates/active", self._http_active)
         app.router.add_post("/miniapp/challenges", self._http_challenge)
         app.router.add_post("/miniapp/challenges/{id}/signature", self._http_signature)
         return app
 
-    def _owner(self, request: web.Request) -> OwnerId:
-        header = request.headers.get("Authorization", "")
-        scheme, _, data = header.partition(" ")
+    def _user(self, request: web.Request) -> TelegramUser:
+        scheme, _, data = request.headers.get("Authorization", "").partition(" ")
         if scheme != "tma" or not data:
             raise web.HTTPUnauthorized()
         try:
-            return self.authenticate(data)
+            return validate_init_data(data, self._token, self._clock.now(), self._init_max_age)
         except InitDataError as error:
             logger.info("miniapp_auth_rejected", reason=error.reason)
             raise web.HTTPUnauthorized() from None
+
+    def _owner(self, request: web.Request) -> OwnerId:
+        owner = owner_for_user(self._user(request).id)
+        if owner not in self._owners:
+            raise web.HTTPUnauthorized()
+        return owner
+
+    async def _http_calendar(self, request: web.Request) -> web.Response:
+        user = self._user(request)
+        owner = owner_for_user(user.id)
+        access, links = self._access, self._calendar_links
+        assert access is not None
+        assert links is not None
+        if request.method == "DELETE":
+            await links.set(owner, None)
+            return web.json_response({"connected": False})
+        if not await access.allows(user.id):
+            return web.json_response({"error": "subscription_required"}, status=403)
+        if request.method == "GET":
+            try:
+                connected = await links.get(owner) is not None
+            except CalendarUnavailable:
+                return web.json_response({"error": "calendar_unavailable"}, status=502)
+            return web.json_response({"connected": connected})
+
+        body = await self._json(request)
+        url, login, password = body.get("url"), body.get("login"), body.get("password")
+        if not (
+            isinstance(url, str)
+            and 0 < len(url) <= 512
+            and isinstance(login, str)
+            and 0 < len(login) <= 254
+            and isinstance(password, str)
+            and 0 < len(password) <= 128
+        ):
+            return web.json_response({"error": "invalid_calendar"}, status=400)
+        try:
+            calendar = YandexCalendar(url.strip(), login.strip(), password.strip())
+        except ValueError:
+            return web.json_response({"error": "invalid_calendar"}, status=400)
+        try:
+            await calendar.busy((self._clock.now(),))
+        except CalendarUnavailable:
+            return web.json_response({"error": "calendar_unavailable"}, status=502)
+        await links.set(owner, calendar)
+        return web.json_response({"connected": True})
 
     async def _http_schema(self, request: web.Request) -> web.Response:
         self._owner(request)

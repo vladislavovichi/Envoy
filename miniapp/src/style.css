@@ -99,6 +99,12 @@ button:disabled { opacity: .46; cursor: default; }
 .priority-hint { margin-top: 3px; }
 
 .section { min-width: 0; padding-block: 15px; }
+.calendar-settings, .calendar-form:not([hidden]) {
+  display: grid;
+  gap: 12px;
+}
+.calendar-settings button { justify-self: start; }
+.calendar-help { color: var(--ink); text-underline-offset: .18em; }
 .section + .section { border-top: 1px solid var(--line); }
 .section > h2 { margin-bottom: 8px; }
 .ordered-fields ol { list-style: none; padding: 0; }

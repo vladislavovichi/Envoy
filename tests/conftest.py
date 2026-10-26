@@ -19,7 +19,8 @@ ALL_TABLES = (
     "protocol_sessions, protocol_updates, protocol_nonces, protocol_evidence, "
     "owner_keys, signing_challenges, owner_delegations, invitations, session_routes, "
     "agent_authorizations, mandate_widgets, managed_bots, deposits, payment_events, "
-    "stars_charges, stars_gifts, disputes, reputation_events"
+    "stars_charges, stars_gifts, disputes, reputation_events, "
+    "personal_subscriptions, personal_calendars"
 )
 
 

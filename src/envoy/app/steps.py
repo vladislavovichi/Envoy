@@ -30,6 +30,7 @@ class SessionContext:
     commitment: bytes
     events: list[SessionEvent] = field(default_factory=list)
     view: SessionView = field(default_factory=SessionView)
+    calendar_checked: bool = False
 
     def find[E: SessionEvent](self, event_type: type[E], cause: int) -> E | None:
         for event in self.events:
@@ -63,16 +64,19 @@ class SessionSteps:
         self.window = window
         self._compiled: dict[MandateId, CompiledMandate] = {}
 
-    async def load(self, record: SessionRecord) -> SessionContext:
-        stored = await self.mandates.get(record.mandate_id)
+    def compile(self, stored: StoredMandate) -> CompiledMandate:
         compiled = self._compiled.get(stored.id)
         if compiled is None:
             compiled = self._compiled[stored.id] = compile_mandate(stored.mandate)
+        return compiled
+
+    async def load(self, record: SessionRecord) -> SessionContext:
+        stored = await self.mandates.get(record.mandate_id)
         events = await self.journal.events(record.id)
         return SessionContext(
             record,
             stored,
-            compiled,
+            self.compile(stored),
             commitment_digest(stored.mandate, stored.salt),
             events,
             fold(events),

@@ -1,10 +1,12 @@
-from envoy.app.personal_plan import PersonalPlan
+from envoy.app.personal_plan import SUBSCRIPTION_PRICE, PersonalPlan, Subscription
 from envoy.app.renderer import REPLY_PERMISSION, RenderedCard
 from envoy.domain.telegram import InlineButton
 
 _HOME = InlineButton("В кабинет", "personal:home")
 _MEETINGS = InlineButton("Встречи", "personal:meetings", "primary")
 _SETTINGS = InlineButton("Настройки", "personal:settings")
+_SUBSCRIPTION = InlineButton("Подписка", "personal:subscription")
+_PAY = InlineButton(f"Оплатить · {SUBSCRIPTION_PRICE} ₽", "personal:pay", "primary")
 _SETUP = InlineButton("Подключение", "personal:setup", "primary")
 _CHECK = InlineButton("Проверить подключение", "personal:home", "primary")
 
@@ -16,7 +18,32 @@ def personal_card(
     connected: bool,
     can_reply: bool,
     has_preferences: bool,
+    subscription: Subscription | None = None,
+    administrator: bool = False,
+    subscribed: bool = True,
+    paid: bool = False,
+    calendar_url: str | None = None,
 ) -> RenderedCard:
+    if action in ("personal:subscription", "personal:pay") or not subscribed:
+        if administrator:
+            return RenderedCard("Подписка\n\nДоступ администратора", ((_SETTINGS,), (_HOME,)))
+        balance = subscription.balance if subscription is not None else 0
+        expires = subscription.expires_at if subscription is not None else None
+        if subscribed and expires is not None:
+            confirmation = (
+                f"Тестовое пополнение и оплата · {SUBSCRIPTION_PRICE} ₽\n" if paid else ""
+            )
+            return RenderedCard(
+                f"Подписка\n\nПодписка активна до {expires:%d.%m.%Y}\n"
+                f"{confirmation}Баланс — {balance} ₽",
+                ((_HOME,),),
+            )
+        return RenderedCard(
+            f"Подписка Envoy\n\n{SUBSCRIPTION_PRICE} ₽ в месяц за доступ к функциям бота.\n"
+            f"Баланс — {balance} ₽\n\nОплата тестовая. Кнопка начислит {SUBSCRIPTION_PRICE} ₽ "
+            "на баланс и сразу оплатит месяц подписки.",
+            ((_PAY,),),
+        )
     if action == "personal:setup":
         return RenderedCard(
             "Подключение Envoy\n\n"
@@ -35,9 +62,15 @@ def personal_card(
                 REPLY_PERMISSION if connected else "Envoy пока не подключён к Telegram для бизнеса."
             )
         )
+        buttons = [(_SETUP,)]
+        if calendar_url is not None:
+            buttons.append((InlineButton("Яндекс Календарь", web_app_url=calendar_url),))
+        if subscription is not None or administrator:
+            buttons.append((_SUBSCRIPTION,))
+        buttons.append((_HOME,))
         return RenderedCard(
             f"Настройки\n\n{status}\n\nОдновременных встреч — до {plan.active_meetings}",
-            ((_SETUP,), (_HOME,)),
+            tuple(buttons),
         )
 
     if action == "personal:preferences" and can_reply:
