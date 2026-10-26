@@ -336,6 +336,17 @@ class ReputationRow(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class AdminInviteRow(Base):
+    __tablename__ = "admin_invites"
+    digest: Mapped[bytes] = mapped_column(LargeBinary, primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PersonalAdminRow(Base):
+    __tablename__ = "personal_admins"
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+
+
 class SubscriptionRow(Base):
     __tablename__ = "personal_subscriptions"
     user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)

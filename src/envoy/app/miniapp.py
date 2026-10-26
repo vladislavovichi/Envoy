@@ -123,6 +123,9 @@ class SigningChallenge:
 
 
 class EscalationGateway(Protocol):
+    @property
+    def owner_id(self) -> OwnerId: ...
+
     async def pending_escalation(
         self, sid: SessionId
     ) -> tuple[int, OfferHash, datetime] | None: ...
@@ -329,7 +332,7 @@ class OwnerApi:
     async def _escalation(
         self, owner: OwnerId, params: Mapping[str, Any], challenge: str, nonce: bytes
     ) -> tuple[bytes, dict[str, Any]]:
-        if self._escalations is None:
+        if self._escalations is None or self._escalations.owner_id != owner:
             raise SigningRejected("no_escalations")
         try:
             sid = SessionId(UUID(str(params["sid"])))
@@ -393,7 +396,7 @@ class OwnerApi:
                 return StoreDelegation(delegation), {"delegated": delegation.version}
             case "escalation":
                 pending = None
-                if self._escalations is not None:
+                if self._escalations is not None and self._escalations.owner_id == owner:
                     pending = await self._escalations.pending_escalation(SessionId(context["sid"]))
                 if pending is None or pending[:2] != (context["cause"], context["offer_hash"]):
                     raise SigningRejected("stale_escalation")
@@ -431,9 +434,15 @@ class OwnerApi:
             logger.info("miniapp_auth_rejected", reason=error.reason)
             raise web.HTTPUnauthorized() from None
 
-    def _owner(self, request: web.Request) -> OwnerId:
-        owner = owner_for_user(self._user(request).id)
-        if owner not in self._owners:
+    async def _owner(self, request: web.Request) -> OwnerId:
+        user = self._user(request)
+        owner = owner_for_user(user.id)
+        if self._access is not None:
+            if not await self._access.allows(user.id):
+                raise web.HTTPForbidden(
+                    text='{"error":"subscription_required"}', content_type="application/json"
+                )
+        elif owner not in self._owners:
             raise web.HTTPUnauthorized()
         return owner
 
@@ -478,11 +487,12 @@ class OwnerApi:
         return web.json_response({"connected": True})
 
     async def _http_schema(self, request: web.Request) -> web.Response:
-        self._owner(request)
+        await self._owner(request)
         return web.json_response(self.schema())
 
     async def _http_active(self, request: web.Request) -> web.Response:
-        return web.json_response(await self.active(self._owner(request)))
+        owner = await self._owner(request)
+        return web.json_response(await self.active(owner))
 
     @staticmethod
     async def _json(request: web.Request) -> dict[str, Any]:
@@ -495,7 +505,7 @@ class OwnerApi:
         return body
 
     async def _http_challenge(self, request: web.Request) -> web.Response:
-        owner = self._owner(request)
+        owner = await self._owner(request)
         body = await self._json(request)
         try:
             challenge = await self.create_challenge(
@@ -513,7 +523,7 @@ class OwnerApi:
         )
 
     async def _http_signature(self, request: web.Request) -> web.Response:
-        owner = self._owner(request)
+        owner = await self._owner(request)
         body = await self._json(request)
         try:
             result = await self.confirm(

@@ -1,3 +1,4 @@
+from envoy.app.admin_invites import ADMIN_INVITE_ACTION
 from envoy.app.personal_plan import SUBSCRIPTION_PRICE, PersonalPlan, Subscription
 from envoy.app.renderer import REPLY_PERMISSION, RenderedCard
 from envoy.domain.telegram import InlineButton
@@ -9,6 +10,7 @@ _SUBSCRIPTION = InlineButton("Подписка", "personal:subscription")
 _PAY = InlineButton(f"Оплатить · {SUBSCRIPTION_PRICE} ₽", "personal:pay", "primary")
 _SETUP = InlineButton("Подключение", "personal:setup", "primary")
 _CHECK = InlineButton("Проверить подключение", "personal:home", "primary")
+_ADMIN_INVITE = InlineButton("Админ-приглашение", ADMIN_INVITE_ACTION)
 
 
 def personal_card(
@@ -23,6 +25,7 @@ def personal_card(
     subscribed: bool = True,
     paid: bool = False,
     calendar_url: str | None = None,
+    admin_invite: str | None = None,
 ) -> RenderedCard:
     if action in ("personal:subscription", "personal:pay") or not subscribed:
         if administrator:
@@ -54,7 +57,15 @@ def personal_card(
             ((_CHECK,), (_SETTINGS,)),
         )
 
-    if action == "personal:settings":
+    if action == ADMIN_INVITE_ACTION and admin_invite is not None:
+        return RenderedCard(
+            "Админ-приглашение\n\n"
+            "Передайте команду будущему администратору. Её нужно отправить в личном чате с Envoy."
+            f" Код действует 24 часа и сработает один раз.\n\n/start {admin_invite}",
+            ((_SETTINGS,), (_HOME,)),
+        )
+
+    if action in ("personal:settings", ADMIN_INVITE_ACTION):
         status = (
             "Envoy может отвечать в выбранных чатах."
             if can_reply
@@ -67,6 +78,8 @@ def personal_card(
             buttons.append((InlineButton("Яндекс Календарь", web_app_url=calendar_url),))
         if subscription is not None or administrator:
             buttons.append((_SUBSCRIPTION,))
+        if administrator:
+            buttons.append((_ADMIN_INVITE,))
         buttons.append((_HOME,))
         return RenderedCard(
             f"Настройки\n\n{status}\n\nОдновременных встреч — до {plan.active_meetings}",

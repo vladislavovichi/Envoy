@@ -28,6 +28,8 @@ AGENT = SigningKey.from_bytes(bytes([6]) * 32)
 
 
 class Gateway:
+    owner_id = OWNER
+
     def __init__(self) -> None:
         self.pending: dict[SessionId, tuple[int, OfferHash, object]] = {}
         self.resolved: list[tuple[SessionId, int, bool]] = []
@@ -216,6 +218,10 @@ async def test_escalation_signature_binds_session_and_offer(parts) -> None:
     await enroll(api)
     sid = SessionId(uuid7())
     gateway.pending[sid] = (5, OfferHash(bytes(32)), T0 + timedelta(hours=1))
+    with pytest.raises(SigningRejected, match="no_escalations"):
+        await api.create_challenge(
+            owner_for_user(STRANGER), "escalation", {"sid": str(sid), "choice": "approve"}
+        )
     with pytest.raises(SigningRejected, match="no_pending_escalation"):
         await api.create_challenge(OWNER, "escalation", {"sid": str(uuid7()), "choice": "approve"})
     challenge, signature = await sign(api, "escalation", {"sid": str(sid), "choice": "approve"})

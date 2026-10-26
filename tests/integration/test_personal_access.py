@@ -11,6 +11,7 @@ from envoy.domain.telegram import (
     BusinessConnectionUpdate,
     CallbackUpdate,
     MessageUpdate,
+    TextEntity,
 )
 from envoy.llm.translator import IntentWire
 from tests.support.harness import MandateDraftWire, build_harness
@@ -194,7 +195,8 @@ async def test_read_only_connection_cannot_start_a_meeting_and_disconnect_frees_
 
 
 async def test_subscription_unlocks_personal_bot_and_expires() -> None:
-    harness = build_harness(paid=True, owner_ids=frozenset({USER + 1}))
+    miniapp_url = "https://envoy.example.org/app/"
+    harness = build_harness(paid=True, owner_ids=frozenset({USER + 1}), miniapp_url=miniapp_url)
     await connect(harness)
     await private(harness, "/start")
     assert "199 ₽" in harness.transport.messages[-1].text
@@ -211,8 +213,16 @@ async def test_subscription_unlocks_personal_bot_and_expires() -> None:
     await callback(harness, "personal:meetings", message_id=message_id)
     assert harness.transport.messages[-1].text.startswith("Встречи")
     mandates = harness.pipeline.stores.mandates
-    draft = await mandates.save_draft(owner_for_user(USER), meeting_mandate(), b"s")
-    await callback(harness, f"mandate_confirm:{draft.id}")
+    text = "Завтра в 12:00 в кафе"
+    harness.llm.add(
+        lambda data: json.loads(data).get("text") == text,
+        MandateDraftWire(template="meeting", time_slots=[SLOTS[0].isoformat()], places=["cafe"]),
+    )
+    await private(harness, text)
+    await callback(harness, harness.transport.sent[-1].reply_markup.buttons[0][0].data)
+    assert await mandates.active(owner_for_user(USER)) is not None
+    await private(harness, "/draft")
+    assert harness.transport.sent[-1].reply_markup.buttons[0][0].web_app_url == miniapp_url
     await harness.feed(
         harness.business(USER, "/envoy", chat_id=10, connection_id=f"personal-{USER}")
     )
@@ -220,6 +230,13 @@ async def test_subscription_unlocks_personal_bot_and_expires() -> None:
         record.counterpart_chat_id
         for record in await harness.pipeline.stores.sessions.list_active()
     ] == [10]
+    await harness.feed(
+        harness.business(USER, "/invite", chat_id=10, connection_id=f"personal-{USER}")
+    )
+    assert any(
+        item.message.chat_id == 10 and "/authorize" in item.message.text
+        for item in harness.transport.sent
+    )
     await harness.feed(
         harness.business(USER, "/stop", chat_id=10, connection_id=f"personal-{USER}")
     )
@@ -235,6 +252,65 @@ async def test_subscription_unlocks_personal_bot_and_expires() -> None:
     assert "Оплатить" in harness.transport.sent[-1].reply_markup.buttons[0][0].text
     await callback(harness, "personal:subscription", USER + 1)
     assert "Доступ администратора" in harness.transport.messages[-1].text
+
+
+async def test_admin_can_issue_a_private_single_use_invitation() -> None:
+    admin = USER + 1
+    harness = build_harness(paid=True, owner_ids=frozenset({admin}))
+    await private(harness, "/menu", admin)
+    admin_menu_id = harness.transport.messages[-1].message_id
+    await callback(
+        harness,
+        "personal:settings",
+        admin,
+        message_id=admin_menu_id,
+    )
+    buttons = harness.transport.sent[-1].reply_markup.buttons
+    invite = next(button for row in buttons for button in row if "Админ-приглашение" in button.text)
+    await callback(harness, invite.data, admin, chat=-100)
+    assert "/start admin_" not in harness.transport.messages[-1].text
+    await callback(harness, invite.data, admin, message_id=admin_menu_id)
+    command = next(
+        line
+        for line in harness.transport.messages[-1].text.splitlines()
+        if line.startswith("/start admin_")
+    )
+    await private(harness, command, USER, chat=-100)
+    code = command.split()[1]
+    copy = f"/start\t{code}"
+
+    async def redeem(user):
+        await harness.feed(
+            MessageUpdate(
+                harness.update_id(),
+                user,
+                user,
+                text=copy,
+                entities=(TextEntity("bank_card_number", len("/start\t"), len(code)),),
+            )
+        )
+
+    await asyncio.gather(redeem(USER), redeem(USER + 2))
+    for user in (USER, USER + 2):
+        await private(harness, "/menu", user)
+    responses = [message.text for message in harness.transport.messages[-2:]]
+    assert sum(text.startswith("Личный кабинет") for text in responses) == 1
+    assert sum(text.startswith("Подписка Envoy") for text in responses) == 1
+    subscriber = harness.transport.messages[-2 if responses[0].startswith("Подписка") else -1]
+    await callback(harness, "personal:pay", subscriber.chat_id, message_id=subscriber.message_id)
+    await callback(harness, invite.data, subscriber.chat_id, message_id=subscriber.message_id)
+    assert "/start admin_" not in harness.transport.messages[-1].text
+
+    await callback(harness, invite.data, admin, message_id=admin_menu_id)
+    expired = next(
+        line
+        for line in harness.transport.messages[admin_menu_id - 1].text.splitlines()
+        if line.startswith("/start admin_")
+    )
+    harness.clock.advance(timedelta(days=1))
+    await private(harness, expired, USER + 3)
+    await private(harness, "/menu", USER + 3)
+    assert harness.transport.messages[-1].text.startswith("Подписка Envoy")
 
 
 async def test_calendar_excludes_busy_slots_and_rechecks_after_offer(mocker) -> None:

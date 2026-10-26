@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from envoy.app.admin_invites import AdminInvites, InMemoryAdminInvites
 from envoy.app.agent_ports import InMemoryProtocolRepository, ProtocolRepository
 from envoy.app.deposit_ports import DepositRepository, InMemoryDepositRepository
 from envoy.app.dispute_ports import DisputeRepository, InMemoryDisputeRepository
@@ -41,6 +42,7 @@ from envoy.llm.budget import InMemoryUsageLedger
 from envoy.llm.ports import UsageLedger
 from envoy.mandate.ports import InMemoryMandateStore, MandateStore
 from envoy.payments.stars import InMemoryStarsStore, StarsStore
+from envoy.persistence.admin_invites import PgAdminInvites
 from envoy.persistence.calendar_links import PgCalendarLinks
 from envoy.persistence.dispute_repo import PgDisputeRepository
 from envoy.persistence.invitation_repo import PgInvitationRepository
@@ -94,6 +96,7 @@ class Storage:
     reputation: ReputationRepository
     subscriptions: Subscriptions
     calendar_links: CalendarLinks
+    admin_invites: AdminInvites
 
 
 def stores_registry() -> Registry[Storage]:
@@ -126,6 +129,7 @@ def stores_registry() -> Registry[Storage]:
             reputation=InMemoryReputationRepository(),
             subscriptions=InMemorySubscriptions(),
             calendar_links=InMemoryCalendarLinks(),
+            admin_invites=InMemoryAdminInvites(),
         )
 
     def postgres(
@@ -163,6 +167,7 @@ def stores_registry() -> Registry[Storage]:
             reputation=PgReputationRepository(sessions),
             subscriptions=PgSubscriptions(sessions),
             calendar_links=PgCalendarLinks(sessions, cipher, master_key),
+            admin_invites=PgAdminInvites(sessions),
         )
 
     stores.register("memory", memory)
