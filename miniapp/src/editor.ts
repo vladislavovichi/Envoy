@@ -15,7 +15,7 @@ export function button(text: string, style = "secondary"): HTMLButtonElement {
   return element("button", text, { type: "button", class: style });
 }
 
-function field(label: string, control: HTMLInputElement | HTMLTextAreaElement, hint?: string): HTMLElement {
+export function field(label: string, control: HTMLInputElement | HTMLTextAreaElement, hint?: string): HTMLElement {
   const node = element("div", undefined, { class: "field" });
   node.append(element("label", label, { for: control.id }), control);
   if (hint !== undefined) {

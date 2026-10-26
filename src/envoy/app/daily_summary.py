@@ -4,7 +4,8 @@ from zoneinfo import ZoneInfo
 import structlog
 
 from envoy.app.owner_view import OwnerView
-from envoy.app.ports import OwnerTarget, OwnerViewStore, SessionRecord
+from envoy.app.personal_plan import PersonalAccess
+from envoy.app.ports import BusinessConnectionRepository, OwnerTarget, OwnerViewStore, SessionRecord
 from envoy.app.steps import SessionSteps
 from envoy.domain.ids import OwnerId
 from envoy.security.widget_projection import SummaryRow, deal_status
@@ -27,6 +28,9 @@ class DailySummary:
         identity: BotIdentity,
         timezone: str,
         hour: int = SUMMARY_HOUR,
+        *,
+        access: PersonalAccess | None = None,
+        connections: BusinessConnectionRepository | None = None,
     ) -> None:
         self._steps = steps
         self._view = view
@@ -35,6 +39,8 @@ class DailySummary:
         self._identity = identity
         self._zone = ZoneInfo(timezone)
         self._hour = hour
+        self._access = access
+        self._connections = connections
         self._last_run: datetime | None = None
 
     async def run_due(self, now: datetime) -> None:
@@ -52,6 +58,12 @@ class DailySummary:
             if await self._store.summary_delivered(owner, day):
                 continue
             try:
+                if self._access is not None and self._connections is not None:
+                    connection = await self._connections.get(records[0].connection_id)
+                    if connection is None or not await self._access.allows(
+                        connection.owner_user_id
+                    ):
+                        continue
                 rows = await self._rows(records)
                 chat = records[0].owner_chat_id
                 target = OwnerTarget(owner, chat, chat, await self._topic(owner, chat))

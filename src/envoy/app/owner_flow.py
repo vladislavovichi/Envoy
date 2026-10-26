@@ -3,7 +3,7 @@ from uuid import UUID
 
 from envoy.app.journal import SessionJournal
 from envoy.app.personal_cabinet import personal_card
-from envoy.app.personal_plan import PersonalPlan
+from envoy.app.personal_plan import PersonalPlan, Subscription
 from envoy.app.renderer import CardRenderer
 from envoy.crypto.keys import SigningKey
 from envoy.domain.events import MandateAttested
@@ -85,12 +85,23 @@ class OwnerFlow:
         *,
         connected: bool,
         can_reply: bool,
+        subscription: Subscription | None = None,
+        administrator: bool = False,
+        subscribed: bool = True,
+        paid: bool = False,
+        action: str | None = None,
+        calendar_url: str | None = None,
     ) -> None:
         if callback is not None:
             await self._answerer.answer_callback(callback.callback_id)
         card = personal_card(
-            None if callback is None else callback.data,
+            action or (None if callback is None else callback.data),
             plan,
+            subscription=subscription,
+            administrator=administrator,
+            subscribed=subscribed,
+            paid=paid,
+            calendar_url=calendar_url,
             connected=connected,
             can_reply=can_reply,
             has_preferences=can_reply

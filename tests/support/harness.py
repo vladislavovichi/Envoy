@@ -10,6 +10,8 @@ from envoy.app.memory import (
     InMemorySessionRepository,
     InMemoryUpdateLedger,
 )
+from envoy.app.personal_calendar import CalendarLinks
+from envoy.app.personal_plan import InMemorySubscriptions
 from envoy.app.pipeline import Pipeline, PipelineConfig, Stores, assemble_pipeline
 from envoy.domain.events import SessionEvent
 from envoy.domain.ids import owner_for_user
@@ -188,6 +190,8 @@ def build_harness(
     model=None,
     owner_view: str = "text",
     links: str = "request",
+    paid: bool = False,
+    calendar_links: CalendarLinks | None = None,
 ) -> Harness:
     clock = FixedClock(T0)
     journal, store, key = build_journal(clock)
@@ -208,7 +212,13 @@ def build_harness(
         return WidgetOwnerView(transport, text, stores.sessions, stores.owner_views, clock, links)
 
     pipeline = assemble_pipeline(
-        PipelineConfig(owner_ids=owner_ids, timezone="UTC", llm_daily_token_budget=budget),
+        PipelineConfig(
+            owner_ids=owner_ids,
+            timezone="UTC",
+            llm_daily_token_budget=budget,
+            subscriptions=InMemorySubscriptions() if paid else None,
+            calendar_links=calendar_links,
+        ),
         stores,
         transport,
         transport,

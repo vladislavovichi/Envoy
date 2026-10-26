@@ -11,7 +11,7 @@ from envoy.app.managed_bot_flow import ManagedBotFlow
 from envoy.app.mandate_widget import MandateWidgetFlow
 from envoy.app.owner_flow import OwnerFlow
 from envoy.app.payment_updates import PaymentUpdates
-from envoy.app.personal_plan import PersonalPlans
+from envoy.app.personal_plan import PersonalAccess, PersonalPlans
 from envoy.app.ports import (
     BusinessConnectionRepository,
     Job,
@@ -83,6 +83,8 @@ class UpdateProcessor:
         managed: ManagedBotFlow | None = None,
         *,
         personal_plans: PersonalPlans,
+        access: PersonalAccess | None = None,
+        calendar_url: str | None = None,
     ) -> None:
         self._ledger = ledger
         self._inbound = inbound
@@ -98,6 +100,8 @@ class UpdateProcessor:
         self._invitations = invitations
         self._mandate_widget = mandate_widget
         self._personal_plans = personal_plans
+        self._access = access
+        self._calendar_url = calendar_url
         self.managed = managed
         self.payments: PaymentUpdates | None = None
         self.disputes: DisputeFlow | None = None
@@ -144,8 +148,54 @@ class UpdateProcessor:
                 await self._widgets.reject(update)
             await self._ledger.complete(update.update_id)
             return
-        await self._dispatch(result.update, result.sender)
+        if await self._subscription_gate(result.update, result.sender):
+            await self._dispatch(result.update, result.sender)
         await self._ledger.complete(update.update_id)
+
+    async def _subscription_gate(self, update: Update, sender: SenderClass) -> bool:
+        if self._access is None or sender in ("owner", "owner_in_business_chat"):
+            return True
+        match update:
+            case CallbackUpdate() if update.data in PERSONAL_ACTIONS:
+                return True
+            case MessageUpdate() if sender == "personal":
+                if (update.text or "").split(maxsplit=1)[:1] in (["/start"], ["/menu"]):
+                    return True
+            case MessageUpdate() if sender == "counterpart":
+                if (update.text or "").startswith("/start "):
+                    return True
+            case WidgetQueryUpdate():
+                if await self._access.allows(update.user_id):
+                    return True
+                if self._widgets is not None:
+                    await self._widgets.reject(update)
+                await self._personal_home(update.user_id, action="personal:subscription")
+                return False
+            case CallbackUpdate():
+                if await self._access.allows(update.user_id):
+                    return True
+                await self._personal_home(update.user_id, update)
+                return False
+            case BusinessMessageUpdate() if sender == "personal_in_business_chat":
+                command = (update.text or "").lower().split(maxsplit=1)[:1]
+                if command == ["/stop"]:
+                    return True
+                if await self._access.allows(update.user_id):
+                    return True
+                if command == ["/envoy"]:
+                    await self._personal_home(update.user_id, action="personal:subscription")
+                return False
+            case BusinessMessageUpdate():
+                owner = await self._connections.get(update.connection_id)
+                return owner is not None and await self._access.allows(owner.owner_user_id)
+            case GuestMessageUpdate() | InlineQueryUpdate():
+                return await self._access.allows(update.user_id)
+            case _:
+                return True
+        if await self._access.allows(update.user_id):
+            return True
+        await self._personal_home(update.user_id, action="personal:subscription")
+        return False
 
     async def _dispatch(self, update: Update, sender: SenderClass) -> None:
         match update:
@@ -214,12 +264,40 @@ class UpdateProcessor:
         async with self._locks.for_key(("owner-draft", update.chat_id)):
             await self._owner_flow.on_text(owner_for_user(update.user_id), update.chat_id, text)
 
-    async def _personal_home(self, user_id: int, callback: CallbackUpdate | None = None) -> None:
+    async def _personal_home(
+        self, user_id: int, callback: CallbackUpdate | None = None, *, action: str | None = None
+    ) -> None:
         connected = await self._connections.has_enabled(user_id)
         can_reply = connected and await self._connections.has_enabled(user_id, require_reply=True)
         plan = await self._personal_plans.for_user(user_id)
+        access = self._access
+        administrator = access is not None and user_id in access.admins
+        subscription = None
+        subscribed = True
+        paid = False
+        if access is not None and not administrator:
+            now = access.clock.now()
+            subscription = await access.subscriptions.get(user_id)
+            if (
+                callback is not None
+                and callback.data == "personal:pay"
+                and not subscription.active(now)
+            ):
+                subscription = await access.subscriptions.pay(user_id, now)
+                paid = True
+            subscribed = subscription.active(now)
         await self._owner_flow.on_personal_start(
-            user_id, plan, callback, connected=connected, can_reply=can_reply
+            user_id,
+            plan,
+            callback,
+            connected=connected,
+            can_reply=can_reply,
+            subscription=subscription,
+            administrator=administrator,
+            subscribed=subscribed,
+            paid=paid,
+            action=action,
+            calendar_url=self._calendar_url,
         )
 
     async def _business(self, update: BusinessMessageUpdate, sender: SenderClass) -> None:
@@ -266,6 +344,12 @@ class UpdateProcessor:
     async def resume(self, record: SessionRecord) -> None:
         async with self._locks.for_key(self._chat_key(record)):
             await self._sessions_flow.ensure_jobs(record)
+            if self._access is not None:
+                connection = await self._connections.get(record.connection_id)
+                if connection is not None and not await self._access.allows(
+                    connection.owner_user_id
+                ):
+                    return
             await self._sessions_flow.flush_undelivered(record)
             await self._sessions_flow.present(record)
 

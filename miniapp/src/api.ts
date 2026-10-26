@@ -38,6 +38,21 @@ export class ApiClient {
     return body as T;
   }
 
+  calendar(): Promise<{ connected: boolean }> {
+    return this.request("/miniapp/profile/calendar");
+  }
+
+  connectCalendar(url: string, login: string, password: string): Promise<{ connected: boolean }> {
+    return this.request("/miniapp/profile/calendar", {
+      method: "PUT",
+      body: JSON.stringify({ url, login, password }),
+    });
+  }
+
+  disconnectCalendar(): Promise<{ connected: boolean }> {
+    return this.request("/miniapp/profile/calendar", { method: "DELETE" });
+  }
+
   schema(): Promise<Record<string, unknown>> {
     return this.request("/miniapp/mandates/schema");
   }

@@ -334,3 +334,16 @@ class ReputationRow(Base):
     session_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     kind: Mapped[str] = mapped_column(String(16), primary_key=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SubscriptionRow(Base):
+    __tablename__ = "personal_subscriptions"
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    balance: Mapped[int] = mapped_column(Integer)
+
+
+class CalendarLinkRow(Base):
+    __tablename__ = "personal_calendars"
+    owner_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    credentials: Mapped[bytes] = mapped_column(LargeBinary)

@@ -20,6 +20,8 @@ from envoy.app.memory import (
     InMemoryUpdateLedger,
 )
 from envoy.app.owner_signing import InMemoryOwnerSigningStore, OwnerSigningStore
+from envoy.app.personal_calendar import CalendarLinks, InMemoryCalendarLinks
+from envoy.app.personal_plan import InMemorySubscriptions, Subscriptions
 from envoy.app.ports import (
     BusinessConnectionRepository,
     OwnerViewStore,
@@ -39,6 +41,7 @@ from envoy.llm.budget import InMemoryUsageLedger
 from envoy.llm.ports import UsageLedger
 from envoy.mandate.ports import InMemoryMandateStore, MandateStore
 from envoy.payments.stars import InMemoryStarsStore, StarsStore
+from envoy.persistence.calendar_links import PgCalendarLinks
 from envoy.persistence.dispute_repo import PgDisputeRepository
 from envoy.persistence.invitation_repo import PgInvitationRepository
 from envoy.persistence.journal_store import PgJournalStore
@@ -59,6 +62,7 @@ from envoy.persistence.state_stores import (
     PgUpdateLedger,
     PgUsageLedger,
 )
+from envoy.persistence.subscriptions import PgSubscriptions
 from envoy.ports.ids import IdGenerator
 from envoy.ports.registry import Registry
 from envoy.protocol.delegation import InMemoryKeyRegistry, KeyRegistry
@@ -88,6 +92,8 @@ class Storage:
     stars: StarsStore
     disputes: DisputeRepository
     reputation: ReputationRepository
+    subscriptions: Subscriptions
+    calendar_links: CalendarLinks
 
 
 def stores_registry() -> Registry[Storage]:
@@ -118,6 +124,8 @@ def stores_registry() -> Registry[Storage]:
             stars=InMemoryStarsStore(),
             disputes=InMemoryDisputeRepository(),
             reputation=InMemoryReputationRepository(),
+            subscriptions=InMemorySubscriptions(),
+            calendar_links=InMemoryCalendarLinks(),
         )
 
     def postgres(
@@ -153,6 +161,8 @@ def stores_registry() -> Registry[Storage]:
             stars=PgStarsStore(sessions),
             disputes=PgDisputeRepository(sessions, cipher, master_key),
             reputation=PgReputationRepository(sessions),
+            subscriptions=PgSubscriptions(sessions),
+            calendar_links=PgCalendarLinks(sessions, cipher, master_key),
         )
 
     stores.register("memory", memory)
