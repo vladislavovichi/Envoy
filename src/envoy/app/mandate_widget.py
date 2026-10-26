@@ -7,7 +7,7 @@ from typing import Protocol
 import structlog
 
 from envoy.domain.ids import MandateId, OwnerId, owner_for_user
-from envoy.domain.telegram import WidgetQueryUpdate
+from envoy.domain.telegram import InlineButton, ReplyMarkup, WidgetQueryUpdate
 from envoy.mandate.ports import MandateNotFound, MandateStore
 from envoy.ports.rng import Rng
 from envoy.telegram.ports import MessageSender, QueryExpired, SendRejected, WidgetTransport
@@ -83,6 +83,19 @@ class MandateWidgetFlow:
         link = self._miniapp or "Mini App Envoy"
         return f"Условия встречи\n\nОткройте Mini App, чтобы изменить черновик.\n{link}"
 
+    async def send_editor(self, user_id: int) -> None:
+        if self._miniapp is not None and self._miniapp.startswith("https://"):
+            markup = ReplyMarkup(((InlineButton("Открыть редактор", web_app_url=self._miniapp),),))
+            await self._text(
+                user_id, "Заполните и подпишите условия встречи в Mini App.", reply_markup=markup
+            )
+        else:
+            await self._text(
+                user_id,
+                "Задайте время и место в разделе «Встречи». "
+                "Если раздел недоступен, проверьте подключение Envoy в настройках.",
+            )
+
     async def send(self, user_id: int) -> None:
         owner = owner_for_user(user_id)
         active = await self._mandates.active(owner)
@@ -123,9 +136,11 @@ class MandateWidgetFlow:
             )
         )
 
-    async def _text(self, chat_id: int, text: str) -> None:
+    async def _text(
+        self, chat_id: int, text: str, *, reply_markup: ReplyMarkup | None = None
+    ) -> None:
         try:
-            await self._sender.send_message(chat_id, text)
+            await self._sender.send_message(chat_id, text, reply_markup=reply_markup)
         except SendRejected:
             logger.warning("mandate_widget_notice_failed", chat=chat_id)
 

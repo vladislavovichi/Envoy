@@ -1740,6 +1740,10 @@ class AgentFlow:
         except SendRejected:
             logger.warning("agent_owner_notice_failed", chat=update.chat_id)
 
+    @property
+    def owner_id(self) -> OwnerId:
+        return self._owner
+
     async def pending_escalation(self, sid: SessionId) -> tuple[int, OfferHash, datetime] | None:
         session = await self._repo.get(sid)
         if session is None or session.pending is None or session.owner_id != self._owner:

@@ -1,22 +1,26 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from uuid import UUID
 
 import aiohttp
 
-from envoy.app.miniapp import OwnerApi, sign_init_data
+from envoy.app.miniapp import OwnerApi, b64, sign_init_data, unb64
 from envoy.app.owner_signing import InMemoryOwnerSigningStore
 from envoy.app.personal_calendar import InMemoryCalendarLinks, YandexCalendar
 from envoy.app.personal_plan import InMemorySubscriptions, PersonalAccess
 from envoy.crypto.aead import ContentCipher
+from envoy.crypto.keys import SigningKey
 from envoy.domain.ids import AgentId, owner_for_user
 from envoy.mandate.ports import InMemoryMandateStore
+from envoy.persistence.admin_invites import PgAdminInvites
 from envoy.persistence.calendar_links import PgCalendarLinks
-from envoy.persistence.models import CalendarLinkRow
+from envoy.persistence.models import AdminInviteRow, CalendarLinkRow
 from envoy.persistence.subscriptions import PgSubscriptions
 from envoy.ports.clock import FixedClock
 from envoy.ports.ids import SequentialIdGenerator
 from envoy.ports.rng import SeededRng
+from tests.support.mandates import meeting_data
 
 NOW = datetime(2026, 12, 31, 12, tzinfo=UTC)
 TOKEN = "test:token"
@@ -75,6 +79,57 @@ async def test_calendar_api_is_private_and_requires_a_subscription(aiohttp_serve
     assert await links.get(owner_for_user(2)) is None
 
 
+async def test_subscriber_can_sign_a_mandate_in_miniapp(aiohttp_server) -> None:
+    subscriptions = InMemorySubscriptions()
+    clock = FixedClock(NOW)
+    access = PersonalAccess(subscriptions, frozenset({1}), clock)
+    mandates = InMemoryMandateStore(SequentialIdGenerator())
+    api = OwnerApi(
+        InMemoryOwnerSigningStore(mandates),
+        mandates,
+        clock,
+        SeededRng(4),
+        TOKEN,
+        access.admins,
+        agent_key=b"agent",
+        agent_id=AgentId(UUID(int=9)),
+        bot_id=501,
+        access=access,
+    )
+    server = await aiohttp_server(api.app())
+    active = server + "/miniapp/mandates/active"
+    challenges = server + "/miniapp/challenges"
+    key = SigningKey.generate()
+    async with aiohttp.ClientSession() as client:
+        async with client.get(active, headers=headers(2)) as response:
+            assert response.status == 403
+        await subscriptions.pay(2, NOW)
+        await subscriptions.pay(3, NOW)
+        for purpose, params in (
+            ("enroll", {"public_key": b64(key.public().to_bytes())}),
+            ("mandate", {"body": meeting_data()}),
+        ):
+            async with client.post(
+                challenges, headers=headers(2), json={"purpose": purpose, "params": params}
+            ) as response:
+                assert response.status == 200
+                challenge = await response.json()
+            signature = b64(key.sign(unb64(challenge["bytes_to_sign"])))
+            path = f"{challenges}/{challenge['id']}/signature"
+            async with client.post(
+                path, headers=headers(3), json={"signature": signature}
+            ) as response:
+                assert response.status == 409
+            async with client.post(
+                path, headers=headers(2), json={"signature": signature}
+            ) as response:
+                assert response.status == 200
+        async with client.get(active, headers=headers(2)) as response:
+            assert (await response.json())["mandate"]["attestation"] == "owner"
+        async with client.get(active, headers=headers(3)) as response:
+            assert (await response.json())["mandate"] is None
+
+
 async def test_personal_profile_persists_and_demo_payment_is_atomic(pg_session_factory) -> None:
     subscriptions = PgSubscriptions(pg_session_factory)
     first, duplicate = await asyncio.gather(subscriptions.pay(2, NOW), subscriptions.pay(2, NOW))
@@ -97,3 +152,27 @@ async def test_personal_profile_persists_and_demo_payment_is_atomic(pg_session_f
     assert await store.get(owner_for_user(3)) is None
     await store.set(owner, None)
     assert await store.get(owner) is None
+
+
+async def test_admin_invite_persists_and_grants_exactly_one_admin(pg_session_factory) -> None:
+    store = PgAdminInvites(pg_session_factory)
+    clock = FixedClock(NOW)
+    subscriptions = PgSubscriptions(pg_session_factory)
+    access = PersonalAccess(subscriptions, frozenset({1}), clock, store)
+    code = await access.issue_admin_invite(1)
+    assert code is not None
+    async with pg_session_factory() as session:
+        row = await session.get_one(AdminInviteRow, sha256(code.encode()).digest())
+        assert row.expires_at == NOW + timedelta(days=1)
+
+    restarted = PersonalAccess(
+        subscriptions, frozenset({1}), clock, PgAdminInvites(pg_session_factory)
+    )
+    accepted = await asyncio.gather(
+        restarted.redeem_admin_invite(2, code), restarted.redeem_admin_invite(3, code)
+    )
+    assert sum(accepted) == 1
+    winner = 2 if accepted[0] else 3
+    assert await access.is_admin(winner)
+    assert await access.allows(winner)
+    assert not await access.redeem_admin_invite(4, code)

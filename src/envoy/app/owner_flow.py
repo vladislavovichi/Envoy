@@ -77,6 +77,16 @@ class OwnerFlow:
             chat_id, ONBOARDING, entities=heading_entities(ONBOARDING, ("/envoy", "/stop"))
         )
 
+    async def on_admin_invite_redeemed(self, user_id: int, accepted: bool) -> None:
+        await self._sender.send_message(
+            user_id,
+            (
+                "Права администратора получены. Откройте /menu."
+                if accepted
+                else "Код недействителен, уже использован или истёк."
+            ),
+        )
+
     async def on_personal_start(
         self,
         user_id: int,
@@ -91,6 +101,7 @@ class OwnerFlow:
         paid: bool = False,
         action: str | None = None,
         calendar_url: str | None = None,
+        admin_invite: str | None = None,
     ) -> None:
         if callback is not None:
             await self._answerer.answer_callback(callback.callback_id)
@@ -102,13 +113,15 @@ class OwnerFlow:
             subscribed=subscribed,
             paid=paid,
             calendar_url=calendar_url,
+            admin_invite=admin_invite,
             connected=connected,
             can_reply=can_reply,
             has_preferences=can_reply
             and await self._mandates.active(owner_for_user(user_id)) is not None,
         )
         markup = card.markup()
-        entities = heading_entities(card.text, ("/envoy", "/stop"))
+        commands = ("/envoy", "/stop") if admin_invite is None else (f"/start {admin_invite}",)
+        entities = heading_entities(card.text, commands)
         if (
             callback is not None
             and callback.message_id is not None
