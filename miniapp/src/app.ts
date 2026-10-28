@@ -5,6 +5,9 @@ import { buildMandate, describeChanges, type MeetingState } from "./mandate";
 
 export type Mode = "sign" | "view";
 
+export const SIGNING_UNAVAILABLE =
+  "Для подписи откройте Mini App в актуальной версии Telegram на устройстве с поддержкой защищённого хранилища.";
+
 export interface PendingConfirmation {
   challenge: SigningChallenge;
   title: string;
@@ -38,7 +41,7 @@ export class MiniApp {
 
   async init(): Promise<ActiveStatus> {
     this.status = await this.api.active();
-    this.mode = this.key.supported ? "sign" : "view";
+    this.mode = await this.key.checkSupport() ? "sign" : "view";
     return this.status;
   }
 
@@ -52,7 +55,7 @@ export class MiniApp {
 
   private requireSigning(): void {
     if (this.mode !== "sign") {
-      throw new Error("Для подписи откройте Mini App в актуальной версии Telegram.");
+      throw new Error(SIGNING_UNAVAILABLE);
     }
   }
 
