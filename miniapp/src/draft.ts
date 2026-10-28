@@ -1,6 +1,6 @@
 import { fromBase64Url, toBase64Url } from "./base64";
 import { SENSITIVE_FIELDS, type MeetingState } from "./mandate";
-import type { KeyValueStore } from "./storage";
+import { StorageUnavailable, type KeyValueStore } from "./storage";
 
 export const DRAFT_KEY = "envoy_meeting_draft";
 export const DRAFT_SECRET = "envoy_draft_key";
@@ -16,13 +16,18 @@ export class DraftStore {
 
   private async key(create: boolean): Promise<CryptoKey | null> {
     if (!this.secure.available) return null;
-    let raw = await this.secure.get(DRAFT_SECRET);
-    if (raw === null) {
-      if (!create) return null;
-      raw = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
-      await this.secure.set(DRAFT_SECRET, raw);
+    try {
+      let raw = await this.secure.get(DRAFT_SECRET);
+      if (raw === null) {
+        if (!create) return null;
+        raw = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+        await this.secure.set(DRAFT_SECRET, raw);
+      }
+      return crypto.subtle.importKey("raw", fromBase64Url(raw), "AES-GCM", false, ["encrypt", "decrypt"]);
+    } catch (error) {
+      if (error instanceof StorageUnavailable && error.code === "UNSUPPORTED") return null;
+      throw error;
     }
-    return crypto.subtle.importKey("raw", fromBase64Url(raw), "AES-GCM", false, ["encrypt", "decrypt"]);
   }
 
   async save(state: MeetingState): Promise<void> {

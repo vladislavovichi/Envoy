@@ -149,7 +149,8 @@ input:not([type="checkbox"], [type="range"]), textarea {
 
 .ordered-fields li input { border: 0; background: transparent; }
 .ordered-fields li input:focus-visible { outline-offset: -2px; }
-input[type="datetime-local"]::-webkit-date-and-time-value { text-align: left; }
+.slot-fields { display: grid; grid-template-columns: minmax(0, 1fr) 5rem; gap: 4px; }
+.slot-fields input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 textarea { resize: vertical; }
 .field { display: grid; gap: 5px; margin-top: 8px; }
 .field label { font-weight: 560; font-size: .875rem; }

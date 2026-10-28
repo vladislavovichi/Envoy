@@ -1,10 +1,11 @@
 import { ApiClient, ApiError, type ActiveStatus } from "./api";
-import { MiniApp, type PendingConfirmation } from "./app";
+import { MiniApp, SIGNING_UNAVAILABLE, type PendingConfirmation } from "./app";
 import { showCalendar } from "./calendar";
 import { OwnerKey } from "./crypto";
 import { DraftStore } from "./draft";
 import { button, disclosure, element, meetingEditor } from "./editor";
 import { buildMandate, type MeetingState } from "./mandate";
+import { StorageUnavailable } from "./storage";
 import { stores, webApp } from "./telegram";
 
 const DEFAULTS: MeetingState = {
@@ -25,6 +26,9 @@ const LOCAL_DATE = new Intl.DateTimeFormat("ru", { dateStyle: "long", timeStyle:
 const DAY = new Intl.DateTimeFormat("ru", { dateStyle: "long" });
 
 function explain(error: unknown): string {
+  if (error instanceof StorageUnavailable && error.area === "SecureStorage" && error.code === "UNSUPPORTED") {
+    return SIGNING_UNAVAILABLE;
+  }
   if (error instanceof ApiError) {
     if (error.reason === "subscription_required") {
       return "Для редактирования условий встречи нужна активная подписка. Оплатите её в чате с Envoy.";
@@ -359,7 +363,7 @@ async function start(root: HTMLElement): Promise<void> {
   }
 
   if (app.mode === "view") {
-    content.append(element("p", "Для подписи откройте Mini App в актуальной версии Telegram.", { class: "notice" }));
+    content.append(element("p", SIGNING_UNAVAILABLE, { class: "notice" }));
   }
   if (!device.available) {
     content.append(element("p", "Этот клиент Telegram не поддерживает сохранение черновиков.", { class: "notice" }));
