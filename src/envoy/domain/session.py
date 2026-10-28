@@ -28,7 +28,7 @@ from envoy.domain.events import (
     SessionOpened,
     entry_type_of,
 )
-from envoy.domain.intent import Propose, Unclear
+from envoy.domain.intent import OffTopic, Propose, Unclear
 from envoy.domain.offer import Offer
 
 
@@ -124,6 +124,7 @@ class SessionView:
     undelivered: tuple[Decided, ...] = ()
     commitments_done: frozenset[tuple[PartyRole, int]] = frozenset()
     clarifications: int = 0
+    partial: dict[str, str] = field(default_factory=dict)
     opened: SessionOpened | None = None
     agreed: Offer | None = None
     checklist: tuple[str, ...] = ()
@@ -154,15 +155,24 @@ def apply(view: SessionView, event: SessionEvent) -> SessionView:
             return replace(view, disclosed=True)
         case IntentParsed():
             intent = event.intent
-            clarifications = view.clarifications + 1 if isinstance(intent, Unclear) else 0
+            if isinstance(intent, OffTopic):
+                return view
+            if isinstance(intent, Unclear):
+                progress = any(view.partial.get(k) != v for k, v in intent.partial.items())
+                return replace(
+                    view,
+                    partial=intent.partial,
+                    clarifications=0 if progress else view.clarifications + 1,
+                )
             if isinstance(intent, Propose):
                 return replace(
                     view,
                     last_incoming=intent.offer,
                     history=(*view.history, intent.offer),
-                    clarifications=clarifications,
+                    clarifications=0,
+                    partial={},
                 )
-            return replace(view, clarifications=clarifications)
+            return replace(view, clarifications=0, partial={})
         case Decided():
             return _decided(view, event)
         case Escalated():

@@ -9,6 +9,7 @@ from envoy.app.daily_summary import DailySummary
 from envoy.app.jobs import ScheduledJobs
 from envoy.app.processor import UpdateProcessor
 from envoy.app.recovery import Recovery
+from envoy.domain.telegram import BusinessMessageUpdate
 from envoy.ports.clock import Clock
 from envoy.telegram.ports import UpdateSource
 
@@ -54,9 +55,13 @@ class Runtime:
     async def _updates(self) -> None:
         async for update in self._source.updates():
             try:
+                if isinstance(update, BusinessMessageUpdate):
+                    logger.info("business_message_received", update_id=update.update_id)
                 await self._processor.process(update)
             except Exception:
-                logger.exception("update_failed", update_id=update.update_id)
+                logger.exception(
+                    "update_failed", update_id=update.update_id, update_kind=update.kind
+                )
 
     async def run_due_jobs(self) -> None:
         await self._scheduled_jobs.run_due()

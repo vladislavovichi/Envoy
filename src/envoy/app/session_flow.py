@@ -24,7 +24,14 @@ from envoy.domain.events import (
     SessionOpened,
 )
 from envoy.domain.ids import MandateId, OfferHash, SessionId, owner_for_user
-from envoy.domain.intent import AcceptIntent, Propose, RejectIntent, Unclear
+from envoy.domain.intent import (
+    AcceptIntent,
+    OffTopic,
+    OutsideOptions,
+    Propose,
+    RejectIntent,
+    Unclear,
+)
 from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState
 from envoy.domain.telegram import BusinessConnection, BusinessMessageUpdate, CallbackUpdate
@@ -476,7 +483,11 @@ class SessionFlow:
             ]
             try:
                 intent = await self._translator.parse_intent(
-                    update.text or "", descriptors, self._steps.clock.now(), self._timezone
+                    update.text or "",
+                    descriptors,
+                    self._steps.clock.now(),
+                    self._timezone,
+                    previous=ctx.view.partial,
                 )
             except TranslationFailed:
                 await self._steps.append(ctx, Escalated(cause=cause, reason="translator_failed"))
@@ -506,10 +517,14 @@ class SessionFlow:
                         return Action("send_offer", decision.offer)
                     case _:
                         return Action("reject_session", reason=decision.reason)
-            case AcceptIntent():
-                if view.last_outgoing is None:
-                    return Action("ask_clarification", missing=ctx.compiled.grid.ids)
-                if ctx.compiled.constraints.is_feasible(view.last_outgoing):
+            case OffTopic():
+                return None
+            case AcceptIntent() | OutsideOptions():
+                if (
+                    isinstance(parsed.intent, AcceptIntent)
+                    and view.last_outgoing is not None
+                    and ctx.compiled.constraints.is_feasible(view.last_outgoing)
+                ):
                     return Action("accept_offer", view.last_outgoing)
                 replacement = self._engines(ctx.compiled).decide(
                     None, view.history, view.round, own_history=view.own_history
