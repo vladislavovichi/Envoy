@@ -5,7 +5,7 @@ from pydantic import BaseModel, ValidationError
 
 from envoy.llm.ports import LanguageModelError, StructuredRequest
 
-_ENDPOINT = "https://caila.io/api/adapters/openai/chat/completions"
+_ENDPOINT = "https://caila.io/api/openai/v1/chat/completions"
 _MODEL = "deepseek-v4.1-flash"
 _FUNCTION = "parse"
 

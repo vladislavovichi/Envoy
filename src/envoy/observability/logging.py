@@ -1,8 +1,10 @@
 from collections.abc import Mapping, MutableMapping
+from traceback import walk_tb
 from typing import Any
 
 import structlog
 from pydantic import SecretStr
+from structlog.typing import ExcInfo
 
 from envoy.security.payment import CARD_LABEL, TON_LABEL, payment_spans
 
@@ -59,6 +61,14 @@ def redact(value: Any, private_fields: frozenset[str]) -> Any:
     return value
 
 
+def _exception_location(exc_info: ExcInfo) -> dict[str, Any]:
+    frames = [
+        f"{frame.f_globals.get('__name__')}.{frame.f_code.co_qualname}:{line}"
+        for frame, line in walk_tb(exc_info[2])
+    ]
+    return {"type": exc_info[0].__name__, "frames": frames}
+
+
 def configure_logging(private_fields: frozenset[str] = frozenset()) -> None:
     fields = PRIVATE_FIELDS | private_fields
 
@@ -67,7 +77,11 @@ def configure_logging(private_fields: frozenset[str] = frozenset()) -> None:
         return result
 
     structlog.configure(
-        processors=[processor, structlog.processors.JSONRenderer()],
+        processors=[
+            structlog.processors.ExceptionRenderer(_exception_location),
+            processor,
+            structlog.processors.JSONRenderer(),
+        ],
         logger_factory=structlog.PrintLoggerFactory(),
         cache_logger_on_first_use=False,
     )

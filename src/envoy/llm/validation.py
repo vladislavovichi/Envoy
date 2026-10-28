@@ -1,4 +1,4 @@
-from envoy.domain.intent import Intent, Propose, Unclear
+from envoy.domain.intent import Intent, OutsideOptions, Propose, Unclear
 from envoy.domain.offer import Offer
 from envoy.mandate.grid import CandidateGrid
 
@@ -13,5 +13,11 @@ def validate_intent(intent: Intent, grid: CandidateGrid) -> Intent:
         if issue_id not in values or grid.position(axis, values[issue_id]) is None
     )
     if missing:
-        return Unclear(missing=missing)
+        if all(issue_id in values for issue_id in grid.ids):
+            return OutsideOptions()
+        wire_values = intent.offer.model_dump(mode="json")["values"]
+        return Unclear(
+            missing=missing,
+            partial={key: str(wire_values[key]) for key in grid.ids if key not in missing},
+        )
     return Propose(offer=Offer(values={issue_id: values[issue_id] for issue_id in grid.ids}))

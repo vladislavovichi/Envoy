@@ -7,6 +7,19 @@ from pydantic import SecretStr
 from envoy.observability.logging import configure_logging
 
 
+def test_exception_log_identifies_failure_without_exposing_message(capsys) -> None:
+    configure_logging()
+    try:
+        raise ValueError("private message")
+    except ValueError:
+        structlog.get_logger().exception("update_failed")
+    output = capsys.readouterr().out
+    error = json.loads(output)["exception"]
+    assert error["type"] == "ValueError"
+    assert "test_exception_log_identifies_failure" in error["frames"][-1]
+    assert "private message" not in output
+
+
 @pytest.mark.parametrize(
     "payload",
     [
