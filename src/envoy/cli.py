@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
+from envoy.caila_cli import CAILA_PROCESS, caila_app, caila_status, start_caila, stop_caila
+
 if TYPE_CHECKING:
     from envoy.app.settings import Settings
 
@@ -14,12 +16,14 @@ app = typer.Typer(
 )
 init_app = typer.Typer(help="Prepare Envoy for deployment.", no_args_is_help=True)
 app.add_typer(init_app, name="init")
+app.add_typer(caila_app, name="caila")
 
 
 class Service(StrEnum):
     BOT = "bot"
     DB = "db"
     MINIAPP = "miniapp"
+    CAILA = "caila"
 
 
 class StatusDetail(StrEnum):
@@ -44,8 +48,9 @@ def options(
 
 async def run_application(settings: Settings) -> None:
     from envoy.app.bootstrap import build_application
+    from envoy.caila_service import CAILA_SOCKET
 
-    application = build_application(settings)
+    application = build_application(settings, caila_socket=str(CAILA_SOCKET))
     try:
         await application.runtime.run()
     finally:
@@ -106,6 +111,11 @@ def run(
             migrate()
         if without_miniapp:
             settings = settings.model_copy(update={"miniapp_port": None})
+        try:
+            start_caila()
+        except (OSError, ValueError) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from None
         asyncio.run(run_application(settings))
         return
 
@@ -119,7 +129,7 @@ def up(
         bool, typer.Option("--migrate", help="Upgrade the PostgreSQL schema before starting.")
     ] = False,
 ) -> None:
-    """Start the bot, local PostgreSQL, or Mini App."""
+    """Start the bot, Caila, local PostgreSQL, or Mini App."""
     start_service(service, migrate_first)
 
 
@@ -130,11 +140,21 @@ def restart(
         bool, typer.Option("--migrate", help="Upgrade the PostgreSQL schema before starting.")
     ] = False,
 ) -> None:
-    """Restart the bot, local PostgreSQL, or Mini App."""
+    """Restart the bot, Caila, local PostgreSQL, or Mini App."""
     start_service(service, migrate_first, restarting=True)
 
 
 def start_service(service: Service, migrate_first: bool, *, restarting: bool = False) -> None:
+    if service == Service.CAILA:
+        if migrate_first:
+            raise typer.BadParameter("--migrate applies to PostgreSQL and the bot.")
+        try:
+            start_caila(restarting=restarting)
+        except (OSError, ValueError) as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from None
+        typer.echo("Caila is running.")
+        return
     if service != Service.DB:
         run_background(load_settings(), migrate_first, service=service, restarting=restarting)
         return
@@ -154,11 +174,16 @@ def start_service(service: Service, migrate_first: bool, *, restarting: bool = F
 
 @app.command()
 def down(service: Annotated[Service | None, typer.Argument()] = None) -> None:
-    """Stop Envoy and local PostgreSQL, or stop a selected service."""
+    """Stop Envoy, Caila, and local PostgreSQL, or stop a selected service."""
     from envoy.bot_process import bot_lifecycle, bot_state, stop_bot
     from envoy.setup import configured_local_postgres
 
     try:
+        if service == Service.CAILA:
+            if not stop_caila():
+                raise ValueError("Caila is managed externally.")
+            typer.echo("Caila is stopped.")
+            return
         with bot_lifecycle():
             if service == Service.MINIAPP:
                 running = bot_state()
@@ -174,6 +199,8 @@ def down(service: Annotated[Service | None, typer.Argument()] = None) -> None:
                 typer.echo("Bot is stopped.")
             if service == Service.BOT:
                 return
+            if service is None:
+                typer.echo("Caila is stopped." if stop_caila() else "Caila is managed externally.")
             postgres = configured_local_postgres()
             if postgres is not None:
                 postgres.stop()
@@ -189,12 +216,9 @@ def load_settings() -> Settings:
     from envoy.app.settings import Settings
 
     try:
-        settings = Settings()
+        return Settings()
     except ValueError as exc:
         raise typer.BadParameter(f"{exc}\nSee envoy init --help for setup commands.") from None
-    if settings.caila_api_key is None:
-        raise typer.BadParameter("ENVOY_CAILA_API_KEY is required. Run envoy init bot.")
-    return settings
 
 
 def run_background(
@@ -239,6 +263,7 @@ def launch_bot(settings: Settings, migrate_first: bool, *, disable_miniapp: bool
             configure_database(initialize=False)
             if migrate_first:
                 migrate()
+        start_caila()
 
     miniapp = MiniAppConfig(
         miniapp_host=settings.miniapp_host,
@@ -272,6 +297,9 @@ def status(
         raise typer.BadParameter("URL diagnostics are available only for status miniapp.")
 
     try:
+        if service == Service.CAILA:
+            typer.echo(f"Caila: {caila_status()}")
+            return
         if service == Service.MINIAPP:
             from envoy.miniapp_status import show_miniapp_status
 
@@ -283,6 +311,8 @@ def status(
             typer.echo(f"Bot: {bot_status()}")
         if service != Service.BOT:
             typer.echo(f"DB: {database_status()}")
+        if service is None:
+            typer.echo(f"Caila: {caila_status()}")
     except (OSError, ValueError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
@@ -302,7 +332,7 @@ def database_status() -> str:
 
 @app.command()
 def logs(service: Service) -> None:
-    """Show the logs for the bot, local PostgreSQL, or Mini App."""
+    """Show the logs for the bot, Caila, local PostgreSQL, or Mini App."""
     from envoy.bot_process import BOT_LOG
     from envoy.setup import configured_local_postgres
 
@@ -314,10 +344,11 @@ def logs(service: Service) -> None:
             else:
                 typer.echo(postgres.logs(), nl=False)
         else:
-            with BOT_LOG.open(encoding="utf-8", errors="replace") as log:
+            path = CAILA_PROCESS.log_file if service == Service.CAILA else BOT_LOG
+            with path.open(encoding="utf-8", errors="replace") as log:
                 copyfileobj(log, typer.get_text_stream("stdout"))
     except FileNotFoundError:
-        typer.echo("No bot logs yet.")
+        typer.echo("No Caila logs yet." if service == Service.CAILA else "No bot logs yet.")
     except (OSError, ValueError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None

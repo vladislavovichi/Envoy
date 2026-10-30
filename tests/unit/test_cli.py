@@ -53,7 +53,7 @@ def test_cli_finds_migrations_outside_checkout(tmp_path):
 
 def test_init_sets_up_deployment_and_preserves_existing_values(tmp_path):
     config = tmp_path / "envoy.toml"
-    config.write_text("# Local settings\nminiapp_port = 8081\n")
+    config.write_text('# Local settings\nminiapp_port = 8081\ncaila_model = "custom-model"\n')
     env_file = tmp_path / ".env"
     env_file.write_text(
         f"ENVOY_AGENT_KEY={'a1' * 32}\n"
@@ -74,6 +74,8 @@ def test_init_sets_up_deployment_and_preserves_existing_values(tmp_path):
     assert settings["owner_ids"] == [123]
     assert settings["miniapp_port"] == 8081
     assert settings["miniapp_url"] == "https://example.org/app/"
+    assert settings["caila_endpoint"] == "https://caila.io/api/openai/v1/chat/completions"
+    assert settings["caila_model"] == "custom-model"
     assert "# Local settings" in config.read_text()
     secrets = dotenv_values(env_file)
     assert secrets["ENVOY_AGENT_KEY"] == "a1" * 32
@@ -218,6 +220,8 @@ def test_cli_manages_background_bot_and_local_db(tmp_path, monkeypatch):
         commands.append("migrate")
 
     def run_bot(command, **kwargs):
+        if command[-2:] == ["caila", "serve"]:
+            return popen(command, **kwargs)
         assert command == [sys.executable, "-u", "-m", "envoy", "run", "--foreground"]
         assert kwargs["start_new_session"] is True
         assert kwargs["stdin"] == subprocess.DEVNULL
@@ -262,6 +266,7 @@ def test_cli_manages_background_bot_and_local_db(tmp_path, monkeypatch):
         for child in children:
             child.terminate()
             child.wait(timeout=5)
+        runner.invoke(app, ["down", "caila"])
 
     assert commands == ["up", "port", "migrate", "ps", "logs", "up", "port", "migrate", "stop"]
     result = runner.invoke(app, ["status"])
@@ -343,3 +348,22 @@ def test_database_commands_use_the_local_database_only(tmp_path, monkeypatch):
         assert "Bot:" not in result.output
 
     assert actions == ["up", "port", "ps", "stop", "up", "port", "stop"]
+
+
+def test_down_stops_local_database_when_caila_is_supervised(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ENVOY_DATABASE_URL", raising=False)
+    monkeypatch.setattr("envoy.caila_service.caila_ready", lambda: True)
+    (tmp_path / ".env").write_text("ENVOY_LOCAL_POSTGRES_PASSWORD=local-password\n")
+    stopped = []
+
+    def docker(command, **kwargs):
+        stopped.append(command[8:])
+        return subprocess.CompletedProcess(command, 0, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    result = CliRunner().invoke(app, ["down"])
+
+    assert result.exit_code == 0, result.output
+    assert "Caila is managed externally." in result.output
+    assert stopped == [["stop", "postgres"]]
