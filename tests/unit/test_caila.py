@@ -25,29 +25,26 @@ def settings(**values):
 
 
 @pytest.fixture
-async def caila_route(aiohttp_server, monkeypatch):
-    async def start(payload):
-        requests = []
+async def caila_route(aiohttp_server):
+    payload = None
+    requests = []
 
-        async def complete(request):
-            requests.append((request.headers, await request.json()))
-            return web.json_response(payload)
-
-        app = web.Application()
-        path = "/api/openai/v1/chat/completions"
-        app.router.add_post(path, complete)
-        origin = await aiohttp_server(app)
-        monkeypatch.setattr(caila, "_ENDPOINT", caila._ENDPOINT.replace("https://caila.io", origin))
+    def reply(response):
+        nonlocal payload
+        payload = response
         return requests
 
-    return start
+    async def complete(request):
+        requests.append((request.headers, await request.json()))
+        return web.json_response(payload)
 
-
-@pytest.fixture
-async def model():
-    llm = caila.CailaLanguageModel("test-key", timeout=5)
+    app = web.Application()
+    path = "/api/openai/v1/chat/completions"
+    app.router.add_post(path, complete)
+    endpoint = f"{await aiohttp_server(app)}{path}"
+    llm = caila.CailaLanguageModel("test-key", timeout=5, endpoint=endpoint, model="test-model")
     try:
-        yield llm
+        yield llm, reply
     finally:
         await llm.close()
 
@@ -59,15 +56,14 @@ def test_application_requires_caila_api_key(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_caila_route_builds_a_mandate_from_validated_tool_arguments(
-    caila_route, model
-) -> None:
+async def test_caila_route_builds_a_mandate_from_validated_tool_arguments(caila_route) -> None:
+    model, reply = caila_route
     payload = {
         "template": "meeting",
         "time_slots": ["2026-12-03T18:00:00+03:00"],
         "places": ["Площадь Восстания"],
     }
-    requests = await caila_route(tool_response(json.dumps(payload)))
+    requests = reply(tool_response(json.dumps(payload)))
     mandate = await LlmTranslator(model).draft_mandate(
         "Завтра в 18:00 на Площади Восстания", NOW, "Europe/Moscow"
     )
@@ -75,7 +71,7 @@ async def test_caila_route_builds_a_mandate_from_validated_tool_arguments(
     [(headers, body)] = requests
     assert headers["Authorization"] == "test-key"
     assert "X-Mlp-Provider" not in headers
-    assert body["model"] == "claude-haiku-5-5"
+    assert body["model"] == "test-model"
     assert body["max_completion_tokens"] > 0
     assert body["tool_choice"] == {"type": "function", "function": {"name": "parse"}}
     parameters = body["tools"][0]["function"]["parameters"]
@@ -88,8 +84,9 @@ async def test_caila_route_builds_a_mandate_from_validated_tool_arguments(
 
 
 @pytest.mark.asyncio
-async def test_caila_translates_acceptance_from_a_counterpart(caila_route, model) -> None:
-    await caila_route(tool_response('{"kind":"accept"}'))
+async def test_caila_translates_acceptance_from_a_counterpart(caila_route) -> None:
+    model, reply = caila_route
+    reply(tool_response('{"kind":"accept"}'))
     intent = await LlmTranslator(model).parse_intent("Да, согласен", [], NOW, "Europe/Moscow")
     assert isinstance(intent, AcceptIntent)
 
@@ -102,9 +99,8 @@ async def test_caila_translates_acceptance_from_a_counterpart(caila_route, model
         ('{"kind":"accept"}', "execute", "expected function"),
     ],
 )
-async def test_caila_rejects_unusable_tool_arguments(
-    arguments, name, error, caila_route, model
-) -> None:
-    await caila_route(tool_response(arguments, name=name))
+async def test_caila_rejects_unusable_tool_arguments(arguments, name, error, caila_route) -> None:
+    model, reply = caila_route
+    reply(tool_response(arguments, name=name))
     with pytest.raises(LanguageModelError, match=error):
         await model.complete(StructuredRequest("Parse intent", "Да", IntentWire, 2048))

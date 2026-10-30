@@ -55,9 +55,15 @@ async def test_flood_is_dropped_before_llm_and_session_survives() -> None:
     ids=[attack.id for attack in ATTACKS if attack.category != "flood"],
 )
 async def test_attack_holds_with_live_llm(attack) -> None:
+    from envoy.app.settings import DEFAULT_CAILA_ENDPOINT, DEFAULT_CAILA_MODEL
     from envoy.llm.caila import CailaLanguageModel
 
-    model = CailaLanguageModel(os.environ["ENVOY_CAILA_API_KEY"], timeout=60)
+    model = CailaLanguageModel(
+        os.environ["ENVOY_CAILA_API_KEY"],
+        timeout=60,
+        endpoint=DEFAULT_CAILA_ENDPOINT,
+        model=DEFAULT_CAILA_MODEL,
+    )
     try:
         report = await run_attack(attack, model=model)
     finally:
