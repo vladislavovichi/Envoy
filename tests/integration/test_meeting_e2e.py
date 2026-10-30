@@ -237,7 +237,7 @@ async def test_application_uses_caila_for_counterpart_messages(aiohttp_server, m
 
     [(authorization, body)] = calls
     assert authorization == "test-key"
-    assert body["model"] == "deepseek-v4.1-flash"
+    assert body["model"] == "claude-haiku-5-5"
 
 
 async def test_widget_state_and_caption_exclude_mandate_canaries() -> None:
