@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+
+scrape_configs:
+  - job_name: envoy
+    static_configs:
+      - targets: ["app:9108"]
+
+  - job_name: envoy-caila
+    static_configs:
+      - targets: ["caila:9109"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

@@ -7,7 +7,9 @@ from envoy.app.owner_view import OwnerView
 from envoy.app.personal_plan import PersonalAccess
 from envoy.app.ports import BusinessConnectionRepository, OwnerTarget, OwnerViewStore, SessionRecord
 from envoy.app.steps import SessionSteps
+from envoy.app.summary_settings import SummarySettings
 from envoy.domain.ids import OwnerId
+from envoy.observability.metrics import observe
 from envoy.security.widget_projection import SummaryRow, deal_status
 from envoy.telegram.links import topic_link
 from envoy.telegram.ports import BotIdentity, TopicCreator, TopicUnavailable
@@ -31,6 +33,7 @@ class DailySummary:
         *,
         access: PersonalAccess | None = None,
         connections: BusinessConnectionRepository | None = None,
+        settings: SummarySettings | None = None,
     ) -> None:
         self._steps = steps
         self._view = view
@@ -39,6 +42,7 @@ class DailySummary:
         self._identity = identity
         self._zone = ZoneInfo(timezone)
         self._hour = hour
+        self._settings = settings
         self._access = access
         self._connections = connections
         self._last_run: datetime | None = None
@@ -48,7 +52,8 @@ class DailySummary:
             return
         self._last_run = now
         local = now.astimezone(self._zone)
-        if local.hour < self._hour:
+        enabled, hour = (True, self._hour) if self._settings is None else await self._settings.get()
+        if not enabled or local.hour < hour:
             return
         day = local.date()
         groups: dict[OwnerId, list[SessionRecord]] = {}
@@ -67,8 +72,9 @@ class DailySummary:
                 rows = await self._rows(records)
                 chat = records[0].owner_chat_id
                 target = OwnerTarget(owner, chat, chat, await self._topic(owner, chat))
-                await self._view.summary(target, day, rows)
-                await self._store.mark_summary_delivered(owner, day)
+                with observe("background", "daily_summary_delivery"):
+                    await self._view.summary(target, day, rows)
+                    await self._store.mark_summary_delivered(owner, day)
             except Exception:
                 logger.exception("daily_summary_failed", owner=str(owner))
 

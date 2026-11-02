@@ -8,6 +8,7 @@ from envoy.journal.bundle import JournalBundle, build_bundle
 from envoy.journal.chain import JournalAuthor
 from envoy.journal.ports import JournalReader, KeyVault
 from envoy.journal.verifier import JournalVerifier
+from envoy.observability.metrics import JOURNAL_EVENTS
 
 
 class SessionJournal:
@@ -28,7 +29,9 @@ class SessionJournal:
         self, session: SessionId, event: SessionEvent, mandate_commitment: bytes
     ) -> JournalEntry:
         entry_type, payload = encode_event(event)
-        return await self._author(session).record(entry_type, payload, mandate_commitment)
+        entry = await self._author(session).record(entry_type, payload, mandate_commitment)
+        JOURNAL_EVENTS.labels(entry_type.value).inc()
+        return entry
 
     async def entries(self, session: SessionId) -> list[JournalEntry]:
         return await self._reader.read(session)

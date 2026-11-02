@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
+from time import perf_counter
 from typing import Any, cast
 
 from aiolimiter import AsyncLimiter
@@ -15,6 +16,7 @@ from tenacity import (
 )
 
 from envoy.domain.telegram import ReplyMarkup, SentMessage, TextEntity
+from envoy.observability.metrics import QUEUE_DEPTH, QUEUE_WAIT, observe
 from envoy.ports.clock import Clock
 from envoy.telegram.ports import MessageSender, WidgetTransport
 
@@ -41,6 +43,7 @@ def bounded_retry_wait(state: RetryCallState, maximum: float) -> float:
 class PendingCall:
     operation: Callable[[], Awaitable[Any]]
     result: asyncio.Future[Any]
+    queued_at: float
 
 
 class OutboundQueue:
@@ -100,7 +103,8 @@ class OutboundQueue:
             raise RuntimeError("Outbound queue is closed")
         result: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         queue = self._queues.setdefault(chat_id, asyncio.Queue())
-        queue.put_nowait(PendingCall(operation, result))
+        queue.put_nowait(PendingCall(operation, result, perf_counter()))
+        QUEUE_DEPTH.inc()
         worker = self._workers.get(chat_id)
         if worker is None or worker.done():
             self._workers[chat_id] = asyncio.create_task(self._drain(chat_id, queue))
@@ -126,20 +130,24 @@ class OutboundQueue:
         limiter = self._limiters.setdefault(chat_id, AsyncLimiter(1, 1 / self._per_chat_rate))
         while not queue.empty():
             pending = queue.get_nowait()
+            QUEUE_DEPTH.dec()
             try:
                 if pending.result.cancelled():
                     continue
-                async for attempt in AsyncRetrying(
-                    retry=retry_if_exception_type((RetryAfter, TransientSendError)),
-                    stop=stop_after_attempt(5),
-                    wait=self._wait,
-                    reraise=True,
-                ):
-                    with attempt:
-                        await self._admit(limiter)
-                        outcome = await pending.operation()
-                        if not pending.result.done():
-                            pending.result.set_result(outcome)
+                with observe("telegram_outbound", "call"):
+                    async for attempt in AsyncRetrying(
+                        retry=retry_if_exception_type((RetryAfter, TransientSendError)),
+                        stop=stop_after_attempt(5),
+                        wait=self._wait,
+                        reraise=True,
+                    ):
+                        with attempt:
+                            await self._admit(limiter)
+                            if attempt.retry_state.attempt_number == 1:
+                                QUEUE_WAIT.observe(perf_counter() - pending.queued_at)
+                            outcome = await pending.operation()
+                            if not pending.result.done():
+                                pending.result.set_result(outcome)
             except Exception as exc:
                 if not pending.result.done():
                     pending.result.set_exception(exc)

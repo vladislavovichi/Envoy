@@ -42,6 +42,7 @@ def test_valid_init_data_matches_documented_algorithm() -> None:
         (documented_init_data(fields(), TOKEN), T0 + timedelta(hours=1, seconds=1), "expired"),
         (documented_init_data(fields(), TOKEN), T0 - timedelta(minutes=5), "expired"),
         (documented_init_data(fields(), OTHER_TOKEN), T0, "bad_hash"),
+        (documented_init_data(fields(), TOKEN).split("&hash=")[0] + "&hash=%C3%A9", T0, "bad_hash"),
         (documented_init_data(fields(), TOKEN).replace("user=", "user=x"), T0, "bad_hash"),
         (documented_init_data(fields(), TOKEN).rsplit("&hash=", 1)[0], T0, "missing_hash"),
         (documented_init_data(fields(), TOKEN) + "&auth_date=1", T0, "duplicate_field"),

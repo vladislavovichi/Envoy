@@ -2,7 +2,7 @@ from math import isfinite
 from typing import Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, Field, HttpUrl, SecretStr, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     InitSettingsSource,
@@ -50,7 +50,13 @@ class CailaConfig(BaseModel):
     caila_model: str = Field(default=DEFAULT_CAILA_MODEL, min_length=1)
 
 
-class CailaSettings(EnvoySettings, CailaConfig):
+class MetricsConfig(BaseModel):
+    metrics_host: str = "127.0.0.1"
+    metrics_port: int | None = Field(default=None, ge=1, le=65535)
+    caila_metrics_port: int | None = Field(default=None, ge=1, le=65535)
+
+
+class CailaSettings(EnvoySettings, CailaConfig, MetricsConfig):
     model_config = SettingsConfigDict(toml_file="envoy.toml")
 
     @classmethod
@@ -71,7 +77,7 @@ class CailaSettings(EnvoySettings, CailaConfig):
         return init_settings, InitSettingsSource(settings_cls, secrets), config
 
 
-class Settings(DatabaseSettings, MiniAppConfig, CailaConfig):
+class Settings(DatabaseSettings, MiniAppConfig, CailaConfig, MetricsConfig):
     model_config = SettingsConfigDict(toml_file="envoy.toml", extra="forbid")
     journal_store: str = "memory"
     telegram_transport: str = "fake"
@@ -90,6 +96,8 @@ class Settings(DatabaseSettings, MiniAppConfig, CailaConfig):
     inbound_rate_per_minute: int = Field(default=20, gt=0)
     owner_view: Literal["text", "widget"] = "text"
     widget_topic_links: Literal["direct", "request"] = "request"
+    grafana_url: HttpUrl | None = None
+    summary_enabled: bool = True
     summary_hour: int = Field(default=20, ge=0, le=23)
     payment_provider: Literal["disabled", "fake", "stars"] = "disabled"
     arbiter_user_id: int | None = Field(default=None, gt=0)
@@ -125,6 +133,13 @@ class Settings(DatabaseSettings, MiniAppConfig, CailaConfig):
 
         secrets = configured_secrets(settings_cls, dotenv_settings, env_settings)
         return init_settings, InitSettingsSource(settings_cls, secrets), config
+
+    @field_validator("grafana_url")
+    @classmethod
+    def grafana_dashboard_url(cls, value: HttpUrl | None) -> HttpUrl | None:
+        if value is not None and (value.scheme != "https" or value.username or value.password):
+            raise ValueError("Grafana URL must use HTTPS without embedded credentials")
+        return value
 
     @field_validator("default_timezone")
     @classmethod

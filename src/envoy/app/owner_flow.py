@@ -101,6 +101,7 @@ class OwnerFlow:
         paid: bool = False,
         action: str | None = None,
         calendar_url: str | None = None,
+        admin_url: str | None = None,
         admin_invite: str | None = None,
     ) -> None:
         if callback is not None:
@@ -113,6 +114,7 @@ class OwnerFlow:
             subscribed=subscribed,
             paid=paid,
             calendar_url=calendar_url,
+            admin_url=admin_url,
             admin_invite=admin_invite,
             connected=connected,
             can_reply=can_reply,
