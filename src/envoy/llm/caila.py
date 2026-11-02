@@ -1,12 +1,30 @@
+import json
 from typing import Literal
 
 import aiohttp
+import structlog
 from pydantic import BaseModel, ValidationError
 
 from envoy.llm.ports import LanguageModelError, StructuredRequest
 
 _FUNCTION = "parse"
 CAILA_ROUTE = "/chat/completions"
+logger = structlog.get_logger()
+
+
+def _json_or_text(value: str) -> object:
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value
+
+
+def _model_arguments(response: object) -> object:
+    try:
+        arguments = response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"]
+        return _json_or_text(arguments) if isinstance(arguments, str) else arguments
+    except (KeyError, IndexError, TypeError):
+        return None
 
 
 class _Function(BaseModel):
@@ -87,9 +105,22 @@ class CailaLanguageModel:
             async with self._session.post(
                 self._endpoint, headers=self._headers, json=body, allow_redirects=False
             ) as response:
+                raw_response = await response.read()
+                data = _json_or_text(request.data)
+                response_data = _json_or_text(raw_response.decode("utf-8", errors="replace"))
+                logger.info(
+                    "model_exchange",
+                    user_message=(
+                        data.get("message", data.get("text")) if isinstance(data, dict) else None
+                    ),
+                    model_request=body,
+                    response_status=response.status,
+                    model_response=response_data,
+                    extracted=_model_arguments(response_data),
+                )
                 if response.status != 200:
                     raise LanguageModelError(f"Caila returned HTTP {response.status}")
-                completion = _Completion.model_validate_json(await response.read())
+                completion = _Completion.model_validate_json(raw_response)
         except aiohttp.ClientError, TimeoutError:
             raise LanguageModelError("Caila request failed") from None
         except ValidationError:

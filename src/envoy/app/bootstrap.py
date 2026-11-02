@@ -8,6 +8,7 @@ from typing import cast
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from uuid import UUID
 
+import structlog
 from aiohttp import web
 
 from envoy.app.agent_flow import AgentFlow
@@ -81,6 +82,8 @@ from envoy.telegram.ports import (
 from envoy.telegram.profile import load_profile
 from envoy.widgets.owner_view import WidgetOwnerView
 
+logger = structlog.get_logger()
+
 
 @dataclass(frozen=True)
 class ApplicationRegistries:
@@ -110,7 +113,7 @@ class QueuedSender:
         thread_id: int | None = None,
         entities: tuple[TextEntity, ...] = (),
     ) -> SentMessage:
-        return await self._queue.submit(
+        sent = await self._queue.submit(
             chat_id,
             text,
             reply_markup=reply_markup,
@@ -118,6 +121,9 @@ class QueuedSender:
             thread_id=thread_id,
             entities=entities,
         )
+        if structlog.contextvars.get_contextvars().get("trace_id") is not None:
+            logger.info("bot_message_sent", message=text, message_id=sent.message_id)
+        return sent
 
     async def edit_message(
         self,

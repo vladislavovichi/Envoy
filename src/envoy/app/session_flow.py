@@ -463,8 +463,10 @@ class SessionFlow:
                 return
 
     async def on_counterpart(self, record: SessionRecord, update: BusinessMessageUpdate) -> None:
-        await self._on_counterpart(record, update)
-        await self.present(record)
+        with structlog.contextvars.bound_contextvars(session_id=str(record.id)):
+            logger.info("negotiation_message_processing")
+            await self._on_counterpart(record, update)
+            await self.present(record)
 
     async def _on_counterpart(self, record: SessionRecord, update: BusinessMessageUpdate) -> None:
         await self.flush_undelivered(record)
@@ -497,7 +499,9 @@ class SessionFlow:
                 return
             parsed = IntentParsed(cause=cause, intent=validate_intent(intent, ctx.compiled.grid))
             await self._steps.append(ctx, parsed)
+        logger.info("negotiation_intent_validated", intent=type(parsed.intent).__name__)
         action = await self._action_for(ctx, cause, parsed)
+        logger.info("negotiation_action_selected", action=action.kind if action else None)
         if action is not None:
             await self._act(ctx, cause, action)
 

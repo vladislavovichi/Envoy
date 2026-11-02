@@ -44,7 +44,12 @@ packages = [
     {include = "tg_fake_api", from = "src"},
     {include = "envoy.telegram.toml", to = "envoy/telegram"},
 ]
-include = [{path = "src/envoy/_miniapp", format = ["sdist", "wheel"]}]
+include = [
+    {path = "src/envoy/_miniapp", format = ["sdist", "wheel"]},
+    {path = "src/envoy/observability/*.yaml", format = ["sdist", "wheel"]},
+    {path = "src/envoy/observability/*.yml", format = ["sdist", "wheel"]},
+    {path = "src/envoy/observability/*.alloy", format = ["sdist", "wheel"]},
+]
 
 [tool.black]
 line-length = 100
