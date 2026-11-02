@@ -3,6 +3,7 @@ from datetime import date
 from pydantic import BaseModel
 
 from envoy.llm.ports import BudgetExceeded, LanguageModel, StructuredRequest, UsageLedger
+from envoy.observability.metrics import LLM_BUDGET, observe
 from envoy.ports.clock import Clock
 
 
@@ -29,9 +30,12 @@ class BudgetedLanguageModel:
         self._clock = clock
 
     async def complete[T: BaseModel](self, request: StructuredRequest[T]) -> T:
-        day = self._clock.now().date()
-        cost = estimate_tokens(request)
-        if await self._ledger.add(day, 0) + cost > self._budget:
-            raise BudgetExceeded("Daily language model budget exhausted")
-        await self._ledger.add(day, cost)
-        return await self._inner.complete(request)
+        with observe("llm", "structured_completion") as result:
+            day = self._clock.now().date()
+            cost = estimate_tokens(request)
+            if await self._ledger.add(day, 0) + cost > self._budget:
+                result.outcome = "budget_exceeded"
+                raise BudgetExceeded("Daily language model budget exhausted")
+            await self._ledger.add(day, cost)
+            LLM_BUDGET.inc(cost)
+            return await self._inner.complete(request)

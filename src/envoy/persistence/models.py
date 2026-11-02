@@ -6,6 +6,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Index,
@@ -340,6 +341,17 @@ class AdminInviteRow(Base):
     __tablename__ = "admin_invites"
     digest: Mapped[bytes] = mapped_column(LargeBinary, primary_key=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SummarySettingsRow(Base):
+    __tablename__ = "summary_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="summary_settings_singleton"),
+        CheckConstraint("summary_hour BETWEEN 0 AND 23", name="summary_settings_hour_range"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    summary_enabled: Mapped[bool | None] = mapped_column(Boolean)
+    summary_hour: Mapped[int | None] = mapped_column(Integer)
 
 
 class PersonalAdminRow(Base):

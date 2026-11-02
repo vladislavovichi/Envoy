@@ -35,12 +35,14 @@ from envoy.app.reputation import (
     ReputationRepository,
 )
 from envoy.app.settings import Settings
+from envoy.app.summary_settings import InMemorySummarySettings, SummarySettingsStore
 from envoy.crypto.aead import ContentCipher
 from envoy.journal.memory import InMemoryJournalStore, InMemoryKeyVault
 from envoy.journal.ports import JournalCommitter, JournalStore, KeyVault
 from envoy.llm.budget import InMemoryUsageLedger
 from envoy.llm.ports import UsageLedger
 from envoy.mandate.ports import InMemoryMandateStore, MandateStore
+from envoy.observability.postgres import observe_postgres
 from envoy.payments.stars import InMemoryStarsStore, StarsStore
 from envoy.persistence.admin_invites import PgAdminInvites
 from envoy.persistence.calendar_links import PgCalendarLinks
@@ -65,6 +67,7 @@ from envoy.persistence.state_stores import (
     PgUsageLedger,
 )
 from envoy.persistence.subscriptions import PgSubscriptions
+from envoy.persistence.summary_settings import PgSummarySettings
 from envoy.ports.ids import IdGenerator
 from envoy.ports.registry import Registry
 from envoy.protocol.delegation import InMemoryKeyRegistry, KeyRegistry
@@ -97,6 +100,7 @@ class Storage:
     subscriptions: Subscriptions
     calendar_links: CalendarLinks
     admin_invites: AdminInvites
+    summary_settings: SummarySettingsStore
 
 
 def stores_registry() -> Registry[Storage]:
@@ -130,6 +134,7 @@ def stores_registry() -> Registry[Storage]:
             subscriptions=InMemorySubscriptions(),
             calendar_links=InMemoryCalendarLinks(),
             admin_invites=InMemoryAdminInvites(),
+            summary_settings=InMemorySummarySettings(),
         )
 
     def postgres(
@@ -138,6 +143,7 @@ def stores_registry() -> Registry[Storage]:
         if settings.database_url is None:
             raise ValueError("ENVOY_DATABASE_URL is required")
         engine = create_async_engine(settings.database_url.get_secret_value())
+        observe_postgres(engine)
         resources.append(engine.dispose)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         master_key = bytes.fromhex(settings.master_key.get_secret_value())
@@ -168,6 +174,7 @@ def stores_registry() -> Registry[Storage]:
             subscriptions=PgSubscriptions(sessions),
             calendar_links=PgCalendarLinks(sessions, cipher, master_key),
             admin_invites=PgAdminInvites(sessions),
+            summary_settings=PgSummarySettings(sessions),
         )
 
     stores.register("memory", memory)
