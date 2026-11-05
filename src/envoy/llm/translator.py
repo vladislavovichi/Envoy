@@ -369,7 +369,9 @@ class LlmTranslator:
                 )
             )
         except LanguageModelError as error:
-            logger.info("meeting_draft_translation_failed", message=text, error=type(error).__name__)
+            logger.info(
+                "meeting_draft_translation_failed", message=text, error=type(error).__name__
+            )
             raise TranslationFailed("Mandate translation failed") from error
         if previous is None or draft.template != previous.template:
             return draft
