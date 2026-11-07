@@ -364,7 +364,7 @@ class SessionFlow:
             self._escalation_job(ctx.record, decided.cause, expires)
         )
 
-    def _text(self, decided: Decided) -> str:
+    def _text(self, ctx: SessionContext, decided: Decided) -> str:
         match decided.kind:
             case "send_offer" | "accept_offer" if decided.offer is not None:
                 offer = Offer(
@@ -379,8 +379,15 @@ class SessionFlow:
                 return self._messages.accept(offer)
             case "ask_clarification":
                 missing = ClarificationProjection().project(decided.missing)["missing"]
+                parsed = ctx.find(IntentParsed, decided.cause)
+                partial_time = (
+                    parsed.intent.partial.get("time")
+                    if parsed is not None and isinstance(parsed.intent, Unclear)
+                    else None
+                )
                 return self._messages.clarification(
-                    [str(item) for item in missing] if isinstance(missing, list) else []
+                    [str(item) for item in missing] if isinstance(missing, list) else [],
+                    partial_time=partial_time,
                 )
             case _:
                 return self._messages.rejection(decided.reason)
@@ -392,7 +399,7 @@ class SessionFlow:
         if not await self._steps.window_open(record):
             await self._park(ctx, decided.cause)
             return
-        text = self._text(decided)
+        text = self._text(ctx, decided)
         entities = heading_entities(text) if decided.kind in ("send_offer", "accept_offer") else ()
         try:
             message = await self._steps.sender.send_message(

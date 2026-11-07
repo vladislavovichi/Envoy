@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -114,8 +114,6 @@ async def test_reply_parked_when_window_closed_and_sent_once_after_reopen() -> N
 
 
 async def test_date_place_and_hour_in_separate_replies_complete_one_offer() -> None:
-    from datetime import UTC, datetime
-
     slot = datetime(2026, 12, 12, 19, tzinfo=UTC)
     place = "Галстяна 1"
     mandate = meeting_mandate(
@@ -139,10 +137,47 @@ async def test_date_place_and_hour_in_separate_replies_complete_one_offer() -> N
             view = await harness.view()
             assert view.last_decision.missing == missing
             assert view.clarifications == 0
+            where = " и где" if "place" in missing else ""
+            assert (
+                harness.to_counterpart()[-1]
+                == f"Уточните, пожалуйста, во сколько{where} вам удобно встретиться."
+            )
     view = await harness.view()
     assert view.last_incoming == Offer(values={"time": slot, "place": place})
     assert view.partial == {}
     assert not any("трижды" in text for text in harness.to_owner())
+
+
+@pytest.mark.parametrize("clock_text", ["12:00", "в 12 дня хочу"])
+async def test_short_weekday_and_clock_replies_keep_meeting_details(clock_text: str) -> None:
+    slot = datetime(2026, 12, 2, 12, tzinfo=UTC)
+    place = "Галстяна 1"
+    mandate = meeting_mandate(
+        issues=[
+            {"id": "time", "kind": "datetime", "choices": [slot.isoformat()]},
+            {"id": "place", "kind": "place", "choices": [place]},
+        ],
+        hard_constraints=[],
+    )
+    harness = await started(mandate, greet=False)
+    await harness.counterpart("бебебе", IntentWire(kind="unclear"))
+    await harness.counterpart("Среда", IntentWire(kind="unclear"))
+    assert (await harness.view()).partial == {"time": "2026-12-02"}
+    assert (
+        harness.to_counterpart()[-1]
+        == "Уточните, пожалуйста, во сколько и где вам удобно встретиться."
+    )
+
+    await harness.counterpart(
+        place, IntentWire(kind="propose", values=[WireValue(issue="place", value=place)])
+    )
+    assert (await harness.view()).partial == {"time": "2026-12-02", "place": place}
+    assert (
+        harness.to_counterpart()[-1] == "Уточните, пожалуйста, во сколько вам удобно встретиться."
+    )
+
+    await harness.counterpart(clock_text, IntentWire(kind="unclear"))
+    assert (await harness.view()).last_incoming == Offer(values={"time": slot, "place": place})
 
 
 async def test_offer_parked_after_24h_and_flushed_once() -> None:
