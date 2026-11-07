@@ -61,6 +61,12 @@ def test_fulfilled_only_from_executing(length: int) -> None:
         apply(view, Closed(outcome=Outcome.fulfilled, reason="x"))
 
 
+@pytest.mark.parametrize("length", [0, 1, 8, 10, 12])
+def test_agreed_outcome_requires_delivered_agreement(length: int) -> None:
+    with pytest.raises(IllegalTransition):
+        apply(fold(happy_path()[:length]), Closed(outcome=Outcome.agreed, reason="meeting_started"))
+
+
 def test_pending_owner_cleared_on_resolution() -> None:
     view = fold(happy_path()[:8])
     assert view.state is SessionState.PENDING_OWNER

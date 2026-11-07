@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -6,7 +7,7 @@ from aiohttp import web
 
 from envoy.app.bootstrap import build_application, default_registries
 from envoy.app.settings import Settings
-from envoy.domain.events import Closed, Outcome, OwnerResolved
+from envoy.domain.events import OwnerResolved
 from envoy.domain.ids import owner_for_user, owner_stream
 from envoy.domain.session import SessionState, fold
 from envoy.domain.telegram import (
@@ -18,9 +19,11 @@ from envoy.domain.telegram import (
     WidgetQueryUpdate,
 )
 from envoy.llm.translator import IntentWire, MandateDraftWire, WireValue
+from envoy.ports.clock import FixedClock
+from envoy.ports.registry import Registry
 from envoy.telegram.memory import FakeTransport
 from tests.support.caila import tool_response
-from tests.support.harness import message_is
+from tests.support.harness import MEETING_START, message_is
 from tests.support.mandates import meeting_mandate
 from tests.support.scripted_llm import ScriptedLanguageModel
 
@@ -40,10 +43,6 @@ PHASE1_EVENTS = [
     "OwnerResolved",
     "Decided",
     "Delivered",
-    "ChecklistOpened",
-    "CommitmentDone",
-    "CommitmentDone",
-    "Closed",
 ]
 
 
@@ -106,10 +105,13 @@ class Driver:
         return [r.message.text for r in self.transport.sent if r.business_connection_id]
 
 
-def build(model=None, **kwargs):
+def build(model=None, *, start: datetime | None = None, **kwargs):
     kwargs.setdefault("journal_store", "memory")
     transport = FakeTransport()
     registries = default_registries()
+    if start is not None:
+        registries = replace(registries, clocks=Registry())
+        registries.clocks.register("system", lambda: FixedClock(start))
     registries.senders.register("memory-transport", lambda **_: transport)
     registries.sources.register("memory-transport", lambda sender: sender)
     registries.surfaces.register("memory-transport", lambda sender: sender)
@@ -123,9 +125,9 @@ def build(model=None, **kwargs):
 
 
 @pytest.mark.parametrize("owner_view", ["text", "widget"])
-async def test_meeting_scenario_reaches_checklist_and_fulfilled(owner_view) -> None:
+async def test_meeting_scenario_confirms_without_a_checklist(owner_view) -> None:
     llm = ScriptedLanguageModel()
-    driver = build(model=llm, owner_view=owner_view)
+    driver = build(start=MEETING_START, model=llm, owner_view=owner_view)
     llm.add(
         lambda data: "text" in json.loads(data),
         MandateDraftWire(
@@ -168,15 +170,15 @@ async def test_meeting_scenario_reaches_checklist_and_fulfilled(owner_view) -> N
         await driver.business(COUNTERPART, "Ладно, согласен на ваш вариант")
         await driver.approve(owner_view)
         assert driver.counterpart_texts()[-1].startswith("Договорились")
-        assert len(driver.transport.checklists) == 1
+        assert not driver.transport.checklists
         await driver.business(OWNER, content_kind="service", done_task_ids=(1,))
         await driver.business(COUNTERPART, content_kind="service", done_task_ids=(2,))
         sessions = driver.app.pipeline.stores.sessions
         record = await sessions.get(next(iter(sessions._records)))
         events = await driver.app.pipeline.stores.journal.events(record.id)
         view = fold(events)
-        assert (view.state, view.outcome) == (SessionState.CLOSED, Outcome.fulfilled)
-        assert events[-1] == Closed(outcome=Outcome.fulfilled, reason="all_commitments_done")
+        assert view.state is SessionState.AGREED
+        assert not view.commitments_done
         resolved = [event for event in events if isinstance(event, OwnerResolved)]
         assert [event.resolution for event in resolved] == ["approved"]
         assert [type(event).__name__ for event in events] == PHASE1_EVENTS
@@ -223,7 +225,7 @@ async def test_application_uses_caila_for_counterpart_messages(
         f'caila_endpoint = "{endpoint}"\ncaila_model = "test-model"\n', encoding="utf-8"
     )
     monkeypatch.setenv("ENVOY_CAILA_API_KEY", "test-key")
-    driver = build()
+    driver = build(start=MEETING_START)
     try:
         owner = owner_for_user(OWNER)
         store = driver.app.pipeline.stores.mandates
@@ -258,7 +260,7 @@ async def test_widget_state_and_caption_exclude_mandate_canaries() -> None:
     llm.add(message_is("привет"), IntentWire(kind="unclear"))
     llm.add(message_is("давай в парке"), propose(SLOTS[3].isoformat(), "park"))
     llm.add(message_is("согласен"), IntentWire(kind="accept"))
-    driver = build(model=llm, owner_view="widget")
+    driver = build(start=MEETING_START, model=llm, owner_view="widget")
     mandate = meeting_mandate(escalation={"always": ["accept_deal"]})
     try:
         with capture_logs() as logs:

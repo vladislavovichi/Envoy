@@ -14,6 +14,7 @@ type CardOutcome = Literal["pending", "approved", "declined", "timeout"]
 type DealStatus = Literal["counterpart", "owner", "agreed", "fulfilled", "rejected", "expired"]
 
 CLOSED_STATUS: Mapping[Outcome, DealStatus] = {
+    Outcome.agreed: "agreed",
     Outcome.fulfilled: "fulfilled",
     Outcome.rejected: "rejected",
     Outcome.expired: "expired",

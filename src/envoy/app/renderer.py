@@ -18,6 +18,7 @@ REPLY_PERMISSION = (
     "Откройте Envoy в настройках Telegram для бизнеса и включите разрешение отвечать."
 )
 REASON_TEXT = {
+    "meeting_time_passed": "время встречи уже прошло. Укажите новое время и снова отправьте /envoy",
     "calendar_unavailable": (
         "не удалось проверить Яндекс Календарь. Проверьте подключение в настройках"
     ),
@@ -125,7 +126,7 @@ class TemplateRenderer:
             if re.fullmatch(r"\d{1,2}:\d{2}", partial_time):
                 return f"Уточните, пожалуйста, в какой день{where} вам удобно встретиться."
         if fields == {"time", "place"}:
-            return "Уточните, пожалуйста, когда и где вам удобно встретиться."
+            return "Когда и где вам удобно встретиться?"
         if missing:
             names = ", ".join(ISSUE_LABELS.get(issue, issue) for issue in missing)
             return f"Уточните, пожалуйста, {names} встречи."

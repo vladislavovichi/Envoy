@@ -7,7 +7,8 @@ from envoy.app.daily_summary import DailySummary
 from envoy.app.summary_settings import InMemorySummarySettings, SummarySettings
 from envoy.domain.telegram import BusinessMessageUpdate
 from envoy.llm.translator import IntentWire
-from tests.support.harness import CONNECTION, OWNER_USER, build_harness, message_is
+from tests.support.harness import CONNECTION, OWNER_USER, build_harness, message_is, propose
+from tests.support.mandates import SLOTS
 from tests.support.sessions import T0
 from tests.support.widgets import SUMMARY
 
@@ -121,7 +122,7 @@ async def test_pending_escalation_sorts_first() -> None:
 
     harness = build_harness(owner_view="widget")
     harness.llm.add(message_is("привет"), IntentWire(kind="unclear"))
-    harness.llm.add(message_is("ок"), IntentWire(kind="accept"))
+    harness.llm.add(message_is("в офисе в девять"), propose(SLOTS[0].isoformat(), "office"))
     await harness.connect()
     await harness.activate(CONFIRMING)
     for chat in (10, 11):
@@ -134,7 +135,9 @@ async def test_pending_escalation_sorts_first() -> None:
             )
     identity = harness.update_id()
     await harness.feed(
-        BusinessMessageUpdate(identity, CONNECTION, 11, 11, message_id=identity, text="ок")
+        BusinessMessageUpdate(
+            identity, CONNECTION, 11, 11, message_id=identity, text="в офисе в девять"
+        )
     )
     pipeline = harness.pipeline
     noon = DailySummary(
@@ -146,7 +149,7 @@ async def test_pending_escalation_sorts_first() -> None:
         "UTC",
         hour=12,
     )
-    await noon.run_due(harness.clock.now())
+    await run_at(harness, T0, noon)
     rows = json.loads(summaries(harness)[0].state)["rows"]
     assert [(row["label"], row["status"]) for row in rows] == [
         ("Чат 11", "owner"),

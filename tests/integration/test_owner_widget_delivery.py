@@ -11,7 +11,6 @@ from envoy.app.renderer import TemplateRenderer
 from envoy.domain.events import Delivered, OwnerResolved
 from envoy.domain.ids import MandateId, OwnerId, SessionId
 from envoy.domain.session import SessionState
-from envoy.llm.translator import IntentWire
 from envoy.ports.clock import FixedClock
 from envoy.security.widget_projection import EscalationCard, IssueRow
 from envoy.telegram.memory import FakeTransport
@@ -23,6 +22,7 @@ from tests.support.widgets import (
     ESCALATION,
     counter_round,
     escalated,
+    propose_preferred_meeting,
     resolutions,
     state_of,
     states,
@@ -44,7 +44,7 @@ async def test_dashboard_is_one_message_updated_with_growing_revisions() -> None
     dashboard = dashboards[0]
     assert dashboard.thread_id == 1000
     assert dashboard.allow_queries is False
-    assert dashboard.caption.startswith("Ход переговоров\n\nРаунд 1 из 6")
+    assert dashboard.caption.startswith("Ход переговоров\n\nРаунд 0 из 6")
     dashboard_revisions = [state["r"] for state in states(harness, dashboard.message.message_id)]
     assert dashboard_revisions == sorted(set(dashboard_revisions))
     assert len(dashboard_revisions) >= 3
@@ -85,19 +85,19 @@ async def test_escalation_widget_has_text_caption_buttons_and_is_resolved_by_edi
     await harness.callback(f"approve:{cause}")
     assert state_of(harness, card.message.message_id)["outcome"] == "approved"
     assert state_of(harness, dashboard.message.message_id)["status"] == "agreed"
-    assert (await harness.view()).state is SessionState.EXECUTING
+    assert (await harness.view()).state is SessionState.AGREED
 
 
 async def test_send_widget_rejection_delivers_escalation_as_text() -> None:
     harness = await widget_started(CONFIRMING)
     harness.transport.widgets_available = False
-    await harness.counterpart("ок", IntentWire(kind="accept"))
+    await propose_preferred_meeting(harness)
     cause = (await harness.view()).pending.cause
     cards = [record for record in harness.transport.sent if record.reply_markup is not None]
     assert cards[-1].message.text.startswith("Подтверждение встречи")
     assert cards[-1].reply_markup.buttons[0][0].data == f"approve:{cause}"
     await harness.callback(f"approve:{cause}")
-    assert (await harness.view()).state is SessionState.EXECUTING
+    assert (await harness.view()).state is SessionState.AGREED
 
 
 def overflow_card(size: int) -> EscalationCard:
@@ -199,7 +199,7 @@ async def test_crash_after_resolution_before_continuation_resumes_action_once() 
     events = await harness.events()
     assert len(resolutions(events, cause)) == 1
     assert len([event for event in events if isinstance(event, Delivered)]) == 2
-    assert (await harness.view()).state is SessionState.EXECUTING
+    assert (await harness.view()).state is SessionState.AGREED
 
 
 async def test_edit_applied_before_crash_counts_as_delivered_on_retry() -> None:

@@ -43,7 +43,7 @@ async def test_authorizer_called_before_sender(mocker) -> None:
         return real_authorize(*args, **kwargs)
 
     async def send(chat_id, text, **kwargs):
-        if kwargs.get("business_connection_id") and text.startswith("Предлагаю"):
+        if kwargs.get("business_connection_id") and "когда и где" in text.lower():
             order.send()
         return await real_send(chat_id, text, **kwargs)
 
@@ -64,12 +64,12 @@ async def test_llm_not_called_for_dropped_update(mocker) -> None:
     model.complete.assert_not_awaited()
 
 
-async def test_disclosure_sent_before_first_offer() -> None:
+async def test_disclosure_sent_before_opening_question() -> None:
     harness = await prepared()
     await harness.owner_in_chat("/envoy")
     texts = harness.to_counterpart()
     assert "ИИ-агент" in texts[0]
-    assert texts[1].startswith("Предлагаю")
+    assert "когда и где" in texts[1].lower()
 
 
 async def test_translation_failure_takes_no_action_and_notifies_owner(mocker) -> None:
