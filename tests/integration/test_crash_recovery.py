@@ -8,10 +8,9 @@ from envoy.domain.telegram import (
     BusinessConnectionUpdate,
     BusinessMessageUpdate,
 )
-from envoy.llm.translator import IntentWire
 from tests.integration.test_meeting_e2e import CONNECTION, COUNTERPART, OWNER, build
-from tests.support.harness import message_is
-from tests.support.mandates import meeting_mandate
+from tests.support.harness import MEETING_START, message_is, propose
+from tests.support.mandates import SLOTS, meeting_mandate
 from tests.support.scripted_llm import ScriptedLanguageModel
 
 
@@ -30,8 +29,8 @@ class CrashingSender:
         return await self._inner.send_message(chat_id, text, **kwargs)
 
 
-def is_offer(text: str, kwargs: dict) -> bool:
-    return bool(kwargs.get("business_connection_id")) and text.startswith("Предлагаю")
+def is_question(text: str, kwargs: dict) -> bool:
+    return bool(kwargs.get("business_connection_id")) and "когда и где" in text.lower()
 
 
 def business(update_id: int, user: int, text: str) -> BusinessMessageUpdate:
@@ -52,7 +51,10 @@ async def prepare(driver, mandate) -> None:
 
 def postgres_driver(pg_url, llm=None):
     return build(
-        model=llm or ScriptedLanguageModel(), journal_store="postgres", database_url=pg_url
+        start=MEETING_START,
+        model=llm or ScriptedLanguageModel(),
+        journal_store="postgres",
+        database_url=pg_url,
     )
 
 
@@ -68,7 +70,9 @@ async def test_process_killed_after_decision_before_send_resumes_and_sends_once(
     first = postgres_driver(pg_url)
     try:
         await prepare(first, meeting_mandate())
-        first.app.pipeline.steps.sender = CrashingSender(first.app.pipeline.steps.sender, is_offer)
+        first.app.pipeline.steps.sender = CrashingSender(
+            first.app.pipeline.steps.sender, is_question
+        )
         with pytest.raises(SimulatedCrash):
             await first.feed(business(901, OWNER, "/envoy"))
         _, events = await session_events(first)
@@ -84,8 +88,8 @@ async def test_process_killed_after_decision_before_send_resumes_and_sends_once(
         record, events = await session_events(second)
         delivered = [e for e in events if isinstance(e, Delivered)]
         assert len(delivered) == 1
-        offers = [text for text in second.counterpart_texts() if text.startswith("Предлагаю")]
-        assert len(offers) == 1
+        questions = [text for text in second.counterpart_texts() if "когда и где" in text.lower()]
+        assert len(questions) == 1
         assert fold(events).state is SessionState.NEGOTIATING
         assert fold(events).undelivered == ()
     finally:
@@ -96,7 +100,7 @@ async def test_process_killed_with_pending_escalation_keeps_timeout_job(
     pg_url, pg_session_factory, mocker
 ) -> None:
     llm = ScriptedLanguageModel()
-    llm.add(message_is("согласен"), IntentWire(kind="accept"))
+    llm.add(message_is("в офисе в девять"), propose(SLOTS[0].isoformat(), "office"))
     first = postgres_driver(pg_url, llm)
     try:
         await prepare(first, meeting_mandate(escalation={"always": ["accept_deal"]}))
@@ -111,7 +115,7 @@ async def test_process_killed_with_pending_escalation_keeps_timeout_job(
 
         patched = mocker.patch.object(scheduler, "schedule", side_effect=crash_on_escalation)
         with pytest.raises(SimulatedCrash):
-            await first.feed(business(902, COUNTERPART, "согласен"))
+            await first.feed(business(902, COUNTERPART, "в офисе в девять"))
         mocker.stop(patched)
         record, events = await session_events(first)
         assert any(isinstance(e, Escalated) and e.reason == "confirm_action" for e in events)

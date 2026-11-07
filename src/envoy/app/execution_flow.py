@@ -6,12 +6,11 @@ import structlog
 from envoy.app.ports import Job, SessionRecord
 from envoy.app.renderer import MessageRenderer
 from envoy.app.steps import SessionContext, SessionSteps
-from envoy.domain.events import ChecklistOpened, CommitmentDone, Escalated, Outcome, PartyRole
+from envoy.domain.events import CommitmentDone, Outcome, PartyRole
 from envoy.domain.session import SessionState
 from envoy.domain.telegram import BusinessMessageUpdate
 from envoy.execution.checklist import Commitment, is_complete, meeting_time, plan_commitments
-from envoy.security.authorizer import Action, Allow, Deny
-from envoy.telegram.ports import ChecklistSender, SendRejected
+from envoy.telegram.ports import SendRejected
 
 logger = structlog.get_logger()
 REMINDER_LEAD = timedelta(hours=1)
@@ -22,12 +21,10 @@ class ExecutionFlow:
     def __init__(
         self,
         steps: SessionSteps,
-        checklists: ChecklistSender,
         renderer: MessageRenderer,
         timezone: str,
     ) -> None:
         self._steps = steps
-        self._checklists = checklists
         self._renderer = renderer
         self._zone = ZoneInfo(timezone)
 
@@ -45,61 +42,25 @@ class ExecutionFlow:
         )
         return plan_commitments(local, "meeting")
 
-    async def open(self, ctx: SessionContext, cause: int) -> None:
-        if ctx.view.state is not SessionState.AGREED or ctx.view.agreed is None:
-            return
-        verdict = await self._steps.authorize(ctx, Action("open_checklist"))
-        if isinstance(verdict, Deny):
-            await self._steps.notify_owner(ctx.record, self._renderer.owner_notice(verdict.reason))
-            return
-        if not isinstance(verdict, Allow):
-            await self._park(ctx, cause)
-            return
-        plan = self.plan(ctx)
-        record = ctx.record
-        try:
-            await self._checklists.send_checklist(
-                record.counterpart_chat_id,
-                record.connection_id,
-                "Встреча",
-                [commitment.text for commitment in plan],
-            )
-        except SendRejected:
-            await self._park(ctx, cause)
-            return
-        await self._steps.append(
-            ctx, ChecklistOpened(items=tuple(commitment.text for commitment in plan))
-        )
-        await self.schedule(ctx)
-        await self._steps.notify_owner(record, self._renderer.deal_summary(ctx.view.agreed))
-
-    async def _park(self, ctx: SessionContext, cause: int) -> None:
-        if ctx.find(Escalated, cause) is None:
-            await self._steps.append(ctx, Escalated(cause=cause, reason="reply_window_closed"))
-            await self._steps.notify_owner(
-                ctx.record, self._renderer.owner_notice("reply_window_closed")
-            )
-
     async def schedule(self, ctx: SessionContext) -> None:
         offer = ctx.view.agreed
         time = None if offer is None else meeting_time(offer)
         now = self._steps.clock.now()
-        anchor = time if time is not None else now
+        if time is None:
+            return
         record = ctx.record
-        await self._steps.scheduler.schedule(
-            Job(
-                f"{record.id}:reminder",
-                "commitment_reminder",
-                record.id,
-                max(anchor - REMINDER_LEAD, now),
+        if time - REMINDER_LEAD > now:
+            await self._steps.scheduler.schedule(
+                Job(f"{record.id}:reminder", "commitment_reminder", record.id, time - REMINDER_LEAD)
             )
-        )
+        # Older sessions with a Telegram checklist still allow participants to mark tasks.
+        deadline = time + EXECUTION_GRACE if ctx.view.state is SessionState.EXECUTING else time
         await self._steps.scheduler.schedule(
             Job(
                 f"{record.id}:execution_deadline",
                 "session_deadline",
                 record.id,
-                anchor + EXECUTION_GRACE,
+                deadline,
                 {"phase": "execution"},
             )
         )
@@ -119,14 +80,21 @@ class ExecutionFlow:
             await self._steps.notify_owner(record, "Встреча состоялась. Все пункты отмечены.")
 
     async def on_deadline(self, ctx: SessionContext) -> None:
-        if ctx.view.state in (SessionState.AGREED, SessionState.EXECUTING):
+        if ctx.view.state is SessionState.AGREED:
+            await self._steps.close(ctx, Outcome.agreed, "meeting_started")
+        elif ctx.view.state is SessionState.EXECUTING:
             await self._steps.close(ctx, Outcome.expired, "execution_deadline")
             await self._steps.notify_owner(
                 ctx.record, "Срок встречи истёк. В списке остались открытые пункты."
             )
 
     async def on_reminder(self, ctx: SessionContext) -> None:
-        if ctx.view.state is not SessionState.EXECUTING or ctx.view.agreed is None:
+        if ctx.view.state not in (SessionState.AGREED, SessionState.EXECUTING):
+            return
+        if ctx.view.agreed is None or ctx.view.undelivered:
+            return
+        when = meeting_time(ctx.view.agreed)
+        if when is None or when <= self._steps.clock.now():
             return
         text = self._renderer.reminder(ctx.view.agreed)
         await self._steps.notify_owner(ctx.record, text)

@@ -39,6 +39,7 @@ type Resolution = Literal["approved", "declined", "timeout"]
 
 
 class Outcome(StrEnum):
+    agreed = "agreed"
     fulfilled = "fulfilled"
     rejected = "rejected"
     expired = "expired"

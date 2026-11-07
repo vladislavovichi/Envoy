@@ -1,34 +1,41 @@
 from datetime import timedelta
 
-from envoy.domain.events import CommitmentDone, Escalated, Outcome
+from envoy.domain.events import ChecklistOpened, CommitmentDone, Outcome
 from envoy.domain.session import SessionState
 from envoy.llm.translator import IntentWire
-from tests.support.harness import COUNTERPART, OWNER_USER, build_harness
+from tests.support.harness import COUNTERPART, OWNER_USER, build_harness, propose
+from tests.support.mandates import SLOTS
 
 
-async def agreed(*, keep_window: bool = True):
+async def agreed(*, legacy: bool = False, minutes_before: int = 120):
     harness = build_harness()
+    harness.clock.advance(SLOTS[0] - harness.clock.now() - timedelta(minutes=minutes_before))
     await harness.connect()
     await harness.activate()
     await harness.counterpart("привет", IntentWire(kind="unclear"))
     await harness.owner_in_chat("/envoy")
-    await harness.counterpart("согласен", IntentWire(kind="accept"))
+    await harness.counterpart("офис в 9", propose(SLOTS[0].isoformat(), "office"))
+    if legacy:
+        steps = harness.pipeline.steps
+        ctx = await steps.load(await harness.session())
+        await steps.append(ctx, ChecklistOpened(items=("Владелец", "Собеседник")))
     return harness
 
 
-async def test_checklist_sent_after_agreement() -> None:
+async def test_agreement_notifies_owner_once_and_ignores_unrelated_checklists() -> None:
     harness = await agreed()
-    checklist = harness.transport.checklists[0]
-    assert checklist.business_connection_id == "conn"
-    assert checklist.message.chat_id == COUNTERPART
-    assert len(checklist.items) == 2
+    await harness.done(OWNER_USER, 1)
+    await harness.done(COUNTERPART, 2)
+    await harness.pipeline.processor.resume(await harness.session())
+    assert not harness.transport.checklists
     view = await harness.view()
-    assert view.state is SessionState.EXECUTING
-    assert any(text.startswith("Сделка согласована") for text in harness.to_owner())
+    assert view.state is SessionState.AGREED
+    assert not view.commitments_done
+    assert sum(text.startswith("Сделка согласована") for text in harness.to_owner()) == 1
 
 
 async def test_owner_and_counterpart_marks_map_to_parties() -> None:
-    harness = await agreed()
+    harness = await agreed(legacy=True)
     await harness.done(OWNER_USER, 1)
     await harness.done(COUNTERPART, 1)
     view = await harness.view()
@@ -37,7 +44,7 @@ async def test_owner_and_counterpart_marks_map_to_parties() -> None:
 
 
 async def test_duplicate_done_update_is_idempotent() -> None:
-    harness = await agreed()
+    harness = await agreed(legacy=True)
     update = await harness.done(OWNER_USER, 1)
     await harness.feed(update)
     await harness.done(OWNER_USER, 1, 7)
@@ -46,7 +53,7 @@ async def test_duplicate_done_update_is_idempotent() -> None:
 
 
 async def test_closed_fulfilled_after_all_marked() -> None:
-    harness = await agreed()
+    harness = await agreed(legacy=True)
     await harness.done(OWNER_USER, 1)
     await harness.done(COUNTERPART, 2)
     view = await harness.view()
@@ -55,8 +62,8 @@ async def test_closed_fulfilled_after_all_marked() -> None:
     assert "Встреча состоялась" in harness.to_owner()[-1]
 
 
-async def test_deadline_job_closes_expired() -> None:
-    harness = await agreed()
+async def test_legacy_deadline_job_closes_expired() -> None:
+    harness = await agreed(legacy=True)
     await harness.done(OWNER_USER, 1)
     harness.clock.advance(timedelta(days=3))
     await harness.run_due_jobs()
@@ -70,7 +77,7 @@ async def test_negotiation_deadline_does_not_close_execution() -> None:
     jobs = await harness.pipeline.stores.scheduler.pending(record.id)
     negotiation = next(job for job in jobs if job.key.endswith(":deadline"))
     await harness.pipeline.processor.run_job(negotiation)
-    assert (await harness.view()).state is SessionState.EXECUTING
+    assert (await harness.view()).state is SessionState.AGREED
 
 
 async def test_reminder_scheduled_before_meeting() -> None:
@@ -87,27 +94,19 @@ async def test_reminder_scheduled_before_meeting() -> None:
     assert harness.to_counterpart()[-1].startswith("Напоминание о встрече")
 
 
-async def test_checklist_parked_when_window_closed() -> None:
-    harness = build_harness()
-    await harness.connect()
-    await harness.activate()
-    await harness.counterpart("привет", IntentWire(kind="unclear"))
-    await harness.owner_in_chat("/envoy")
-    harness.transport.checklists.clear()
-    original = harness.pipeline.execution._steps.window_open
-    calls = {"count": 0}
+async def test_nearby_meeting_does_not_send_an_immediate_reminder() -> None:
+    harness = await agreed(minutes_before=20)
+    await harness.run_due_jobs()
+    assert harness.to_counterpart()[-1].startswith("Договорились")
 
-    async def window_open(record):
-        calls["count"] += 1
-        return calls["count"] < 3 and await original(record)
 
-    harness.pipeline.execution._steps.window_open = window_open
-    await harness.counterpart("согласен", IntentWire(kind="accept"))
-    view = await harness.view()
-    assert view.state is SessionState.AGREED
-    assert harness.transport.checklists == []
-    assert isinstance((await harness.events())[-1], Escalated)
-    harness.pipeline.execution._steps.window_open = original
-    await harness.counterpart("ну что?", IntentWire(kind="unclear"))
-    assert len(harness.transport.checklists) == 1
-    assert (await harness.view()).state is SessionState.EXECUTING
+async def test_delayed_reminder_is_skipped_and_meeting_frees_active_slot() -> None:
+    harness = await agreed()
+    harness.clock.advance(timedelta(hours=2))
+    await harness.run_due_jobs()
+    assert not any(
+        t.startswith("Напоминание") for t in harness.to_counterpart() + harness.to_owner()
+    )
+    assert not await harness.pipeline.stores.sessions.list_active()
+    assert (await harness.view()).outcome is Outcome.agreed
+    assert not await harness.pipeline.stores.scheduler.pending((await harness.session()).id)

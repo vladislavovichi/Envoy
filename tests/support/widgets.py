@@ -21,9 +21,13 @@ async def widget_started(mandate=None, **options):
     return harness
 
 
+async def propose_preferred_meeting(harness) -> None:
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
+
+
 async def escalated(**options):
     harness = await widget_started(CONFIRMING, **options)
-    await harness.counterpart("ок", IntentWire(kind="accept"))
+    await propose_preferred_meeting(harness)
     return harness
 
 

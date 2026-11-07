@@ -28,10 +28,7 @@ def test_disclosure_names_agent_and_owner() -> None:
 
 
 def test_clarification_and_rejection_have_no_reasons() -> None:
-    assert (
-        RENDERER.clarification(["time", "place"])
-        == "Уточните, пожалуйста, когда и где вам удобно встретиться."
-    )
+    assert RENDERER.clarification(["time", "place"]) == "Когда и где вам удобно встретиться?"
     assert "round_limit" not in RENDERER.rejection("round_limit")
 
 

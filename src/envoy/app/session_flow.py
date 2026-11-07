@@ -36,9 +36,11 @@ from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState
 from envoy.domain.telegram import BusinessConnection, BusinessMessageUpdate, CallbackUpdate
 from envoy.engine.engine import Accept, Counter, NegotiationEngine
+from envoy.execution.checklist import meeting_time
 from envoy.llm.translator import IssueDescriptor, TranslationFailed, Translator
 from envoy.llm.validation import validate_intent
 from envoy.mandate.compiler import CompiledMandate
+from envoy.mandate.schema import DatetimeIssue
 from envoy.security.authorizer import Action, Allow, Deny, Escalate
 from envoy.security.projection import ClarificationProjection, OfferProjection
 from envoy.telegram.formatting import heading_entities
@@ -65,6 +67,15 @@ def _closed(ctx: SessionContext) -> bool:
 
 def session_id_for(connection_id: str, chat_id: int, cause: int) -> SessionId:
     return SessionId(uuid5(SESSION_NAMESPACE, f"{connection_id}:{chat_id}:{cause}"))
+
+
+def _all_times_passed(compiled: CompiledMandate, now: datetime) -> bool:
+    if compiled.template != "meeting":
+        return False
+    return any(
+        isinstance(issue, DatetimeIssue) and max(issue.choices) <= now
+        for issue in compiled.grid.issues
+    )
 
 
 class SessionFlow:
@@ -149,26 +160,28 @@ class SessionFlow:
                     connection.user_chat_id, text, entities=heading_entities(text, ("/stop",))
                 )
                 return None
-            if self._calendar_links is not None:
-                compiled = steps.compile(stored)
-                try:
-                    calendar_mandate = await with_calendar(
-                        self._calendar_links, owner, stored.mandate, compiled
-                    )
-                except CalendarUnavailable:
-                    await steps.sender.send_message(
-                        connection.user_chat_id, self._messages.owner_notice("calendar_unavailable")
-                    )
-                    return None
-                if (
-                    calendar_mandate is not compiled
-                    and not calendar_mandate.constraints.mask().any()
-                ):
-                    await steps.sender.send_message(
-                        connection.user_chat_id,
-                        "В Яндекс Календаре все предложенные варианты заняты.",
-                    )
-                    return None
+            compiled = steps.compile(stored)
+            now = steps.clock.now()
+            if _all_times_passed(compiled, now):
+                await steps.sender.send_message(
+                    connection.user_chat_id, self._messages.owner_notice("meeting_time_passed")
+                )
+                return None
+            try:
+                calendar_mandate = await with_calendar(
+                    self._calendar_links, owner, stored.mandate, compiled, now=now
+                )
+            except CalendarUnavailable:
+                await steps.sender.send_message(
+                    connection.user_chat_id, self._messages.owner_notice("calendar_unavailable")
+                )
+                return None
+            if not calendar_mandate.constraints.mask().any():
+                await steps.sender.send_message(
+                    connection.user_chat_id,
+                    "Нет свободных вариантов для встречи. Укажите новое время.",
+                )
+                return None
             try:
                 topic = await self._topics.create_topic(
                     connection.user_chat_id, f"Встреча · чат {chat_id}"
@@ -213,30 +226,39 @@ class SessionFlow:
         if not await self._disclose(ctx, cause):
             return record.id
         if ctx.view.round == 0 and ctx.view.last_decision is None:
-            decision = self._engines(ctx.compiled).decide(None, (), 0)
-            if isinstance(decision, Counter):
-                await self._act(ctx, cause, Action("send_offer", decision.offer))
+            await self._act(ctx, cause, Action("ask_clarification", missing=ctx.compiled.grid.ids))
         for pending in list(ctx.view.undelivered):
             await self._deliver(ctx, pending)
         await self._presenter.refresh(ctx)
         return record.id
 
+    async def _expire_meeting(self, ctx: SessionContext) -> None:
+        await self._steps.close(ctx, Outcome.expired, "meeting_time_passed")
+        await self._steps.notify_owner(
+            ctx.record, self._messages.owner_notice("meeting_time_passed")
+        )
+
     async def _refresh_calendar(self, ctx: SessionContext) -> bool:
-        if self._calendar_links is not None:
-            try:
-                ctx.compiled = await with_calendar(
-                    self._calendar_links,
-                    ctx.record.owner_id,
-                    ctx.stored.mandate,
-                    self._steps.compile(ctx.stored),
-                )
-            except CalendarUnavailable:
-                await self._steps.notify_owner(
-                    ctx.record, self._messages.owner_notice("calendar_unavailable")
-                )
-                return False
+        now = self._steps.clock.now()
+        compiled = self._steps.compile(ctx.stored)
+        if _all_times_passed(compiled, now):
+            await self._expire_meeting(ctx)
+            return False
+        try:
+            ctx.compiled = await with_calendar(
+                self._calendar_links, ctx.record.owner_id, ctx.stored.mandate, compiled, now=now
+            )
+        except CalendarUnavailable:
+            await self._steps.notify_owner(
+                ctx.record, self._messages.owner_notice("calendar_unavailable")
+            )
+            return False
         ctx.calendar_checked = True
         return True
+
+    def _passed(self, offer: Offer | None) -> bool:
+        when = meeting_time(offer) if offer is not None else None
+        return when is not None and when <= self._steps.clock.now()
 
     async def present(self, record: SessionRecord) -> None:
         await self._presenter.refresh(await self._steps.load(record))
@@ -277,13 +299,13 @@ class SessionFlow:
             await scheduler.schedule(
                 self._escalation_job(record, pending.cause, pending.expires_at)
             )
-        if state is SessionState.EXECUTING:
+        if state in (SessionState.AGREED, SessionState.EXECUTING) and not ctx.view.undelivered:
             await self._execution.schedule(ctx)
 
     async def _announce(self, record: SessionRecord) -> None:
         text = (
             "Переговоры начались\n\n"
-            "Envoy предложит варианты собеседнику. Если понадобится ваше решение, я напишу сюда."
+            "Я спрошу, когда и где удобно собеседнику. Если понадобится ваше решение, напишу сюда."
         )
         if record.topic_id is not None:
             link = topic_link(await self._identity.bot_username(), record.topic_id)
@@ -326,6 +348,9 @@ class SessionFlow:
         steps = self._steps
         decided = ctx.find(Decided, cause)
         if decided is None:
+            if self._passed(action.offer):
+                await self._expire_meeting(ctx)
+                return
             verdict = await steps.authorize(ctx, action, approved)
             match verdict:
                 case Allow() | Escalate(reason="reply_window_closed"):
@@ -357,6 +382,8 @@ class SessionFlow:
         if ctx.find(Escalated, decided.cause) is not None:
             return
         expires = self._steps.clock.now() + ctx.compiled.escalation.timeout
+        if decided.offer is not None and (when := meeting_time(decided.offer)) is not None:
+            expires = min(expires, when)
         await self._steps.append(
             ctx, Escalated(cause=decided.cause, reason="confirm_action", expires_at=expires)
         )
@@ -399,6 +426,9 @@ class SessionFlow:
         if not await self._steps.window_open(record):
             await self._park(ctx, decided.cause)
             return
+        if self._passed(decided.offer):
+            await self._expire_meeting(ctx)
+            return
         text = self._text(ctx, decided)
         entities = heading_entities(text) if decided.kind in ("send_offer", "accept_offer") else ()
         try:
@@ -423,7 +453,11 @@ class SessionFlow:
 
     async def _after_delivery(self, ctx: SessionContext, decided: Decided) -> None:
         if decided.kind == "accept_offer":
-            await self._execution.open(ctx, decided.cause)
+            await self._execution.schedule(ctx)
+            if ctx.view.agreed is not None:
+                await self._steps.notify_owner(
+                    ctx.record, self._messages.deal_summary(ctx.view.agreed)
+                )
         elif decided.kind == "reject_session" and ctx.view.state is not SessionState.CLOSED:
             outcome = Outcome.expired if decided.reason in CLOSING_REASONS else Outcome.rejected
             await self._steps.close(ctx, outcome, decided.reason or "rejected")
@@ -438,10 +472,17 @@ class SessionFlow:
         await self.recover_resolution(ctx)
         if _closed(ctx):
             return
-        if not ctx.view.disclosed:
-            if not await self._disclose(ctx, 0):
-                return
+        if ctx.view.state is SessionState.NEGOTIATING and _all_times_passed(
+            ctx.compiled, self._steps.clock.now()
+        ):
+            await self._expire_meeting(ctx)
+            return
+        if not ctx.view.disclosed and not await self._disclose(ctx, 0):
+            return
         pending = list(ctx.view.undelivered)
+        if any(self._passed(decided.offer) for decided in pending):
+            await self._expire_meeting(ctx)
+            return
         if any(decided.offer is not None for decided in pending):
             if not await self._refresh_calendar(ctx):
                 return
@@ -457,9 +498,6 @@ class SessionFlow:
                 return
         for decided in pending:
             await self._deliver(ctx, decided)
-        if ctx.view.state is SessionState.AGREED and ctx.view.last_decision is not None:
-            if not ctx.view.undelivered:
-                await self._execution.open(ctx, ctx.view.last_decision.cause)
 
     async def recover_resolution(self, ctx: SessionContext) -> None:
         for event in reversed(ctx.events):
@@ -528,8 +566,12 @@ class SessionFlow:
                         return Action("send_offer", decision.offer)
                     case _:
                         return Action("reject_session", reason=decision.reason)
+            case OffTopic() if view.last_decision is None:
+                return Action("ask_clarification", missing=ctx.compiled.grid.ids)
             case OffTopic():
                 return None
+            case AcceptIntent() if view.last_outgoing is None:
+                return Action("ask_clarification", missing=ctx.compiled.grid.ids)
             case AcceptIntent() | OutsideOptions():
                 if (
                     isinstance(parsed.intent, AcceptIntent)

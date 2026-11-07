@@ -72,12 +72,20 @@ function review(state: MeetingState): HTMLElement {
   row("Часовой пояс", [state.timezone]);
   row("Где", state.places);
   if (state.excluded.length) row("Исключённые места", state.excluded);
-  row("Приоритеты", [`Время ${state.time_weight}%, место ${100 - state.time_weight}%`]);
-  row("Отбор предложений", [`Оценка от ${state.reservation}, до ${state.max_rounds} раундов`]);
+
   row("Подтверждение", [state.confirm_before_agreeing ? "Вручную" : "По правилам встречи"]);
   row("Расписание", [state.private_calendar ? "Скрыто от собеседника" : "Доступно собеседнику"]);
-  row("Залог", [state.deposit_stars ? `${state.deposit_stars} Stars` : "Без залога"]);
-  return node;
+  if (state.deposit_stars) row("Залог", [`${state.deposit_stars} Stars`]);
+  const result = element("div");
+  const extra = disclosure("Параметры переговоров");
+  extra.append(
+    element("p", `Время ${state.time_weight}%, место ${100 - state.time_weight}%`),
+    element("p", `Оценка от ${state.reservation}, до ${state.max_rounds} раундов`),
+  );
+  extra.open = state.time_weight !== DEFAULTS.time_weight || state.reservation !== DEFAULTS.reservation
+    || state.max_rounds !== DEFAULTS.max_rounds;
+  result.append(node, extra);
+  return result;
 }
 
 function activeChoices(mandate: NonNullable<ActiveStatus["mandate"]>): HTMLElement | null {
@@ -155,8 +163,8 @@ async function start(root: HTMLElement): Promise<void> {
     panels.metrics.remove();
   });
   const views = [
-    { label: "Условия встречи", panel: editor },
-    { label: "Настройки бота", panel: panels.settings },
+    { label: "Встреча", panel: editor },
+    { label: "Настройки", panel: panels.settings },
     { label: "Метрики", panel: panels.metrics },
   ].map(view => ({ ...view, tab: button(view.label, "text-button") }));
 
@@ -183,7 +191,7 @@ function page(root: HTMLElement, title: string, message: string) {
   const content = element("div", undefined, { class: "content" });
   const header = element("header", undefined, { class: "page-header" });
   document.title = `Envoy · ${title}`;
-  header.append(element("p", "Envoy", { class: "brand" }), element("h1", title));
+  header.append(element("h1", title));
   const loading = element("p", message, { role: "status", class: "notice" });
   content.append(header, loading);
   root.replaceChildren(content);
@@ -224,16 +232,15 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
   const refresh = button("Обновить статус", "text-button");
   refresh.hidden = true;
   active.append(activeVersion, refresh);
-  const activeDetails = disclosure("Посмотреть время и места");
+  const activeDetails = disclosure("Действующие условия");
   activeDetails.classList.add("active-details");
   header.append(active, activeDetails);
-  const draftHeading = element("p", "Черновик", { class: "draft-heading" });
   const controls = element("footer", undefined, { class: "action-bar" });
   const controlContent = element("div", undefined, { class: "action-content" });
   const feedback = element("p", draftProblem, { class: "feedback", role: "status" });
   const actions = element("div", undefined, { class: "actions" });
   const save = button("Сохранить черновик", "text-button");
-  const publish = button("Проверить и подписать", "primary");
+  const publish = button("Проверить", "primary");
   controlContent.append(feedback, actions);
   controls.append(controlContent);
 
@@ -243,7 +250,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
   }
   announce(draftProblem, Boolean(draftProblem));
   const editor = meetingEditor(state, () => {
-    if (feedback.textContent !== "Есть несохранённые изменения.") announce("Есть несохранённые изменения.");
+    if (feedback.textContent) announce("");
   });
 
   const agent = disclosure("Доступ агента");
@@ -355,6 +362,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
   }
 
   function markStale(message: string): void {
+    active.hidden = false;
     activeVersion.textContent = "Статус требует обновления";
     activeDetails.hidden = true;
     refresh.hidden = false;
@@ -371,12 +379,16 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
   function renderStatus(status: ActiveStatus): void {
     refresh.hidden = true;
     publish.disabled = false;
-    activeVersion.textContent = statusText(status);
     const choices = status.mandate && activeChoices(status.mandate);
+    active.hidden = !status.mandate || Boolean(choices);
+    activeVersion.textContent = statusText(status);
     activeDetails.hidden = !choices;
-    activeDetails.replaceChildren(element("summary", "Посмотреть время и места"));
-    if (choices) activeDetails.append(choices);
+    activeDetails.replaceChildren(element("summary", "Действующие условия"));
+    if (choices) {
+      activeDetails.append(element("p", statusText(status), { class: "muted" }), choices);
+    }
     const access = status.delegation;
+    agent.hidden = !status.mandate && !access;
     const valid = access && access.mandate_id === status.mandate?.id
       && access.version === status.mandate?.version && Date.parse(access.expires_at) > Date.now();
     const label = valid
@@ -440,6 +452,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
   if (app.mode === "sign") {
     actions.append(publish);
     operation(publish, async () => {
+      editor.check();
       const draft = editor.current();
       buildMandate(draft);
       const signDraft = async () => {
@@ -453,7 +466,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
     });
   }
   renderStatus(initial);
-  content.append(draftHeading, editor.node, agent);
+  content.append(editor.node, agent);
   root.append(controls, dialog);
 }
 
