@@ -29,7 +29,7 @@ CAILA_TOKENS = Counter("envoy_caila_tokens", "Tokens reported by Caila", ("kind"
 CAILA_BYTES = Counter(
     "envoy_caila_payload_bytes", "Payload bytes exchanged with Caila", ("direction",)
 )
-LLM_BUDGET = Counter("envoy_llm_budget_tokens", "Estimated tokens charged to the LLM budget")
+LLM_ESTIMATED_TOKENS = Counter("envoy_llm_budget_tokens", "Estimated tokens for LLM requests")
 SQL_CONNECTIONS = Gauge("envoy_postgres_connections_in_use", "PostgreSQL connections checked out")
 
 

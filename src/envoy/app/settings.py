@@ -91,7 +91,6 @@ class Settings(DatabaseSettings, MiniAppConfig, CailaConfig, MetricsConfig):
     owner_ids: frozenset[int] = frozenset()
     default_timezone: str = "Europe/Moscow"
     agent_name: str = "Envoy"
-    llm_daily_token_budget: int = Field(default=200_000, gt=0)
     inbound_max_text_length: int = Field(default=2000, gt=0)
     inbound_rate_per_minute: int = Field(default=20, gt=0)
     owner_view: Literal["text", "widget"] = "text"
@@ -133,6 +132,13 @@ class Settings(DatabaseSettings, MiniAppConfig, CailaConfig, MetricsConfig):
 
         secrets = configured_secrets(settings_cls, dotenv_settings, env_settings)
         return init_settings, InitSettingsSource(settings_cls, secrets), config
+
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_legacy_token_budget(cls, data: object) -> object:
+        if isinstance(data, dict) and "llm_daily_token_budget" in data:
+            return {key: value for key, value in data.items() if key != "llm_daily_token_budget"}
+        return data
 
     @field_validator("grafana_url")
     @classmethod

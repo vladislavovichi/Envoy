@@ -1,6 +1,5 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import timedelta
 
 import structlog
 
@@ -19,7 +18,6 @@ from envoy.security.authorizer import Action, AuthContext, Authorizer, Verdict
 from envoy.telegram.ports import MessageSender, SendRejected
 
 logger = structlog.get_logger()
-DAY = timedelta(hours=24)
 
 
 @dataclass
@@ -128,13 +126,11 @@ class SessionSteps:
     async def authorize(
         self, ctx: SessionContext, action: Action, approved: frozenset[OfferHash] = frozenset()
     ) -> Verdict:
-        now = self.clock.now()
         auth = AuthContext(
             view=ctx.view,
             mandate=ctx.compiled,
             counterpart_id=ctx.record.counterpart_chat_id,
-            now=now,
-            agreed_today=await self.sessions.count_agreed_since(ctx.record.owner_id, now - DAY),
+            now=self.clock.now(),
             reply_window_open=await self.window_open(ctx.record),
             approved=approved,
         )

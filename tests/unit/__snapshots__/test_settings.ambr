@@ -24,7 +24,6 @@
     'inbound_max_text_length',
     'inbound_rate_per_minute',
     'journal_store',
-    'llm_daily_token_budget',
     'master_key',
     'max_retry_after',
     'metrics_host',

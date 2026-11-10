@@ -51,7 +51,6 @@ def context(
         "mandate": mandate or compile_mandate(meeting_mandate()),
         "counterpart_id": 10,
         "now": T0,
-        "agreed_today": 0,
         "reply_window_open": True,
         "approved": frozenset(),
     }
@@ -152,10 +151,10 @@ def test_round_limit_and_deadline_denied() -> None:
     assert chain().authorize(Action("reject_session"), late) == Deny("session_deadline")
 
 
-def test_daily_deal_limit_denied() -> None:
-    ctx = context(agreed_today=1)
-    assert chain().authorize(Action("accept_offer", GOOD), ctx) == Deny("daily_deal_limit")
-    assert chain().authorize(Action("send_offer", GOOD), ctx) == Allow()
+def test_legacy_daily_limit_does_not_block_acceptance() -> None:
+    legacy = meeting_mandate(limits={"max_rounds": 6, "max_deals_per_day": 0})
+    ctx = context(mandate=compile_mandate(legacy))
+    assert chain().authorize(Action("accept_offer", GOOD), ctx) == Allow()
 
 
 def test_deny_list_beats_allow_list() -> None:

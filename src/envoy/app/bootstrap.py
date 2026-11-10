@@ -558,7 +558,6 @@ def build_application(
             agent_name=settings.agent_name,
             inbound_max_text_length=settings.inbound_max_text_length,
             inbound_rate_per_minute=settings.inbound_rate_per_minute,
-            llm_daily_token_budget=settings.llm_daily_token_budget,
             summary_hour=settings.summary_hour,
             summary_settings=summary_settings,
             admin_url=_admin_url(settings),

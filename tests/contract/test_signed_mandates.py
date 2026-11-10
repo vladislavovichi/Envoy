@@ -164,6 +164,7 @@ async def test_stale_version_and_concurrent_confirmations_activate_once(parts) -
         ("mandate", {"copy_active": True}),
         ("mandate", {"body": meeting_data()}),
         ("delegate", {}),
+        ("cancel_mandate", {}),
     ],
 )
 async def test_challenge_rejects_stale_preview(parts, purpose, params) -> None:
@@ -173,6 +174,44 @@ async def test_challenge_rejects_stale_preview(parts, purpose, params) -> None:
     await activate(api)
     with pytest.raises(SigningRejected, match="stale_version"):
         await sign(api, purpose, {**params, "expected_mandate_id": displayed["mandate_id"]})
+
+
+async def test_signed_cancellation_preserves_history_and_allows_republishing(parts) -> None:
+    api, _, mandates, *_ = parts
+    await enroll(api)
+    await activate(api)
+    original = await mandates.active(OWNER)
+    params = {"expected_mandate_id": str(original.id)}
+    challenge, signature = await sign(api, "cancel_mandate", params)
+    with pytest.raises(SigningRejected, match="bad_signature"):
+        await api.confirm(OWNER, challenge.id, AGENT.sign(challenge.bytes_to_sign))
+    assert await mandates.active(OWNER) == original
+    result = await api.confirm(OWNER, challenge.id, signature)
+    assert (await api.active(OWNER))["mandate"] is None
+    archived = await mandates.get(original.id)
+    assert archived.status == "cancelled"
+    assert archived.mandate == original.mandate
+    assert archived.signature == original.signature
+    with pytest.raises(SigningRejected, match="mandate_not_signed"):
+        await sign(api, "delegate", {})
+    await activate(api)
+    assert await api.confirm(OWNER, challenge.id, signature) == result
+    assert (await mandates.active(OWNER)).version == original.version + 1
+
+
+async def test_cancel_only_the_displayed_platform_mandate(parts) -> None:
+    api, _, mandates, *_ = parts
+    draft = await mandates.save_draft(OWNER, meeting_mandate(), b"s" * 32)
+    await mandates.activate(draft.id, b"p" * 64)
+    await enroll(api)
+    with pytest.raises(SigningRejected, match="stale_version"):
+        await sign(api, "cancel_mandate", {})
+    params = {"expected_mandate_id": str(draft.id)}
+    challenge, signature = await sign(api, "cancel_mandate", params)
+    await activate(api)
+    with pytest.raises(SigningRejected, match="stale_version"):
+        await api.confirm(OWNER, challenge.id, signature)
+    assert (await mandates.active(OWNER)).version == 2
 
 
 async def test_expired_challenge_is_rejected(parts) -> None:

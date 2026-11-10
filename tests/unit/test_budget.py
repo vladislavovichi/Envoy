@@ -1,41 +1,27 @@
 from datetime import UTC, datetime, timedelta
 
-import pytest
-
-from envoy.llm.budget import BudgetedLanguageModel, InMemoryUsageLedger, estimate_tokens
-from envoy.llm.ports import BudgetExceeded, LanguageModel, StructuredRequest
+from envoy.llm.budget import InMemoryUsageLedger, UsageTrackingLanguageModel
+from envoy.llm.ports import StructuredRequest
 from envoy.llm.translator import IntentWire
 from envoy.ports.clock import FixedClock
+from tests.support.scripted_llm import ScriptedLanguageModel
 
 REQUEST = StructuredRequest("s" * 30, "d" * 30, IntentWire, 100)
 
 
-@pytest.fixture
-def inner(mocker):
-    model = mocker.create_autospec(LanguageModel, instance=True)
-    model.complete.return_value = IntentWire(kind="accept")
-    return model
-
-
-async def test_budget_blocks_before_inner_call(inner) -> None:
-    clock = FixedClock(datetime(2026, 12, 1, tzinfo=UTC))
-    budgeted = BudgetedLanguageModel(inner, InMemoryUsageLedger(), estimate_tokens(REQUEST), clock)
-    assert await budgeted.complete(REQUEST) == IntentWire(kind="accept")
-    inner.complete.reset_mock()
-    with pytest.raises(BudgetExceeded):
-        await budgeted.complete(REQUEST)
-    inner.complete.assert_not_awaited()
-
-
-async def test_budget_resets_next_day(inner) -> None:
+async def test_usage_tracks_each_request_by_day_without_blocking() -> None:
     clock = FixedClock(datetime(2026, 12, 1, 23, tzinfo=UTC))
-    budgeted = BudgetedLanguageModel(inner, InMemoryUsageLedger(), estimate_tokens(REQUEST), clock)
-    await budgeted.complete(REQUEST)
-    with pytest.raises(BudgetExceeded):
-        await budgeted.complete(REQUEST)
+    ledger = InMemoryUsageLedger()
+    day = clock.now().date()
+    await ledger.add(day, 200_000)
+    inner = ScriptedLanguageModel([(lambda _: True, IntentWire(kind="accept"))])
+    model = UsageTrackingLanguageModel(inner, ledger, clock)
+    for _ in range(2):
+        assert await model.complete(REQUEST) == IntentWire(kind="accept")
     clock.advance(timedelta(hours=2))
-    await budgeted.complete(REQUEST)
-    assert inner.complete.await_count == 2
+    await model.complete(REQUEST)
+    assert await ledger.add(day, 0) == 200_242
+    assert await ledger.add(clock.now().date(), 0) == 121
 
 
 async def test_ledger_accumulates_per_day() -> None:

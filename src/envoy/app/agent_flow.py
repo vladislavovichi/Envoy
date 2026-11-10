@@ -189,7 +189,6 @@ DEPOSIT_STATUS = {
     DepositState.FORFEITED: "удержан по итогам сделки",
     DepositState.VOID: "отменён",
 }
-DAY = timedelta(hours=24)
 TERMINAL_OUTCOMES = {
     "rejected": Outcome.rejected,
     "aborted": Outcome.rejected,
@@ -448,13 +447,7 @@ class AgentFlow:
             except SendRejected:
                 logger.warning("agent_owner_notice_failed", sid=str(session.id))
 
-    async def _agreed_today(self, now: datetime) -> int:
-        total = await self._repo.count_agreed_since(self._owner, now - DAY)
-        if self._human_sessions is not None:
-            total += await self._human_sessions.count_agreed_since(self._owner, now - DAY)
-        return total
-
-    async def _authorize(
+    def _authorize(
         self, step: Step, action: Action, approved: frozenset[OfferHash] = frozenset()
     ) -> Verdict:
         ctx = AuthContext(
@@ -462,7 +455,6 @@ class AgentFlow:
             mandate=step.compiled,
             counterpart_id=step.session.peer_bot_id,
             now=step.now,
-            agreed_today=await self._agreed_today(step.now),
             reply_window_open=True,
             approved=approved,
             deposit=self._terms(step),
@@ -1296,7 +1288,7 @@ class AgentFlow:
                 if step.session.state.round >= rounds:
                     self._apply(step, LocalReject("round_limit"))
                     return
-                verdict = await self._authorize(step, Action("send_offer", offer))
+                verdict = self._authorize(step, Action("send_offer", offer))
                 if not isinstance(verdict, Allow):
                     self._apply(step, LocalReject(self._reason(verdict)))
                     return
@@ -1322,7 +1314,7 @@ class AgentFlow:
         )
 
     async def _accept(self, step: Step, offer: Offer, cause: int, approved: bool = False) -> None:
-        verdict = await self._authorize(
+        verdict = self._authorize(
             step,
             Action("accept_offer", offer),
             frozenset({offer.hash()}) if approved else frozenset(),
@@ -1343,7 +1335,7 @@ class AgentFlow:
         offer = step.session.offers.get(hash)
         if offer is None:
             return
-        verdict = await self._authorize(
+        verdict = self._authorize(
             step, Action("accept_offer", offer), frozenset({hash}) if approved else frozenset()
         )
         match verdict:
