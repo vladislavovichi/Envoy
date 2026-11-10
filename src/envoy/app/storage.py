@@ -68,6 +68,7 @@ from envoy.persistence.state_stores import (
 )
 from envoy.persistence.subscriptions import PgSubscriptions
 from envoy.persistence.summary_settings import PgSummarySettings
+from envoy.ports.clock import Clock
 from envoy.ports.ids import IdGenerator
 from envoy.ports.registry import Registry
 from envoy.protocol.delegation import InMemoryKeyRegistry, KeyRegistry
@@ -106,10 +107,10 @@ class Storage:
 def stores_registry() -> Registry[Storage]:
     stores = Registry[Storage]()
 
-    def memory(ids: IdGenerator, **kwargs: object) -> Storage:
+    def memory(ids: IdGenerator, clock: Clock | None = None, **kwargs: object) -> Storage:
         vault = InMemoryKeyVault()
         store = InMemoryJournalStore(vault)
-        mandates = InMemoryMandateStore(ids)
+        mandates = InMemoryMandateStore(ids, clock)
         return Storage(
             store=store,
             vault=vault,
@@ -138,7 +139,11 @@ def stores_registry() -> Registry[Storage]:
         )
 
     def postgres(
-        settings: Settings, cipher: ContentCipher, ids: IdGenerator, resources: Resources
+        settings: Settings,
+        cipher: ContentCipher,
+        ids: IdGenerator,
+        resources: Resources,
+        clock: Clock | None = None,
     ) -> Storage:
         if settings.database_url is None:
             raise ValueError("ENVOY_DATABASE_URL is required")
@@ -149,7 +154,7 @@ def stores_registry() -> Registry[Storage]:
         master_key = bytes.fromhex(settings.master_key.get_secret_value())
         vault = PgKeyVault(sessions, master_key, cipher)
         store = PgJournalStore(sessions, vault)
-        mandates = PgMandateStore(sessions, ids, cipher, master_key)
+        mandates = PgMandateStore(sessions, ids, cipher, master_key, clock)
         return Storage(
             store=store,
             vault=vault,

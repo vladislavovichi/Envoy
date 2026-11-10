@@ -44,6 +44,7 @@
       "limits": {
         "max_rounds": 6
       },
+      "meeting_timezone": "Europe/Moscow",
       "reservation": {
         "minimum_utility": 0.4
       },
@@ -156,6 +157,7 @@
         "max_deposit": 50,
         "max_rounds": 6
       },
+      "meeting_timezone": "Europe/Moscow",
       "privacy": {
         "psi_slots": true
       },

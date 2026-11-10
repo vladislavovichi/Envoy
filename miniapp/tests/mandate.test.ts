@@ -93,6 +93,14 @@ describe("shared vectors", () => {
     expect(buildMandate(state)).toEqual(vectors.meeting_deposit.mandate);
   });
 
+  it("includes the meeting timezone and signs the explicit retention preference", () => {
+    expect(buildMandate(STATE)).not.toHaveProperty("keep_across_weeks");
+    expect(buildMandate({ ...STATE, keep_across_weeks: true })).toMatchObject({
+      meeting_timezone: STATE.timezone,
+      keep_across_weeks: true,
+    });
+  });
+
   it("refuses a deposit that is not a whole number of Stars in range", () => {
     expect(() => buildMandate({ ...STATE, deposit_stars: 1.5 })).toThrow("Укажите залог целым числом");
     expect(() => buildMandate({ ...STATE, deposit_stars: 10001 })).toThrow("Укажите залог целым числом");

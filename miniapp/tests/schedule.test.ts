@@ -1,11 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { dayChoices, slotError, splitSlot } from "../src/schedule";
+import { calendarDay, dayChoices, replaceDaySlots, slotError, splitSlot, weekStart } from "../src/schedule";
 
 describe("time editor", () => {
   it("uses the meeting timezone at midnight and across New Year", () => {
     const now = new Date("2026-12-31T22:00:00Z");
     expect(dayChoices("Europe/Moscow", now)).toEqual(["2027-01-01", "2027-01-02"]);
     expect(dayChoices("America/New_York", now)).toEqual(["2026-12-31", "2027-01-01"]);
+  });
+
+  it("starts the week on Monday in the meeting timezone", () => {
+    const now = new Date("2026-12-13T21:15:00Z");
+    const [moscow] = dayChoices("Europe/Moscow", now);
+    const [newYork] = dayChoices("America/New_York", now);
+    expect(weekStart(moscow)).toBe("2026-12-14");
+    expect(weekStart(newYork)).toBe("2026-12-07");
+    expect(calendarDay(weekStart("2027-01-03"), 6)).toBe("2027-01-03");
+  });
+
+  it("edits a day without changing the rank of times from other days or weeks", () => {
+    const first = "2026-12-14T18:00";
+    const nextWeek = "2026-12-22T19:00";
+    const removed = "2026-12-14T20:00";
+    const other = "2026-12-15T21:00";
+    expect(replaceDaySlots([first, nextWeek, removed, other], [0, 2], [
+      { index: 0, value: "2026-12-14T18:30" },
+      { index: undefined, value: "2026-12-14T21:30" },
+      { index: undefined, value: "2026-12-14T22:30" },
+    ])).toEqual(["2026-12-14T18:30", nextWeek, other, "2026-12-14T21:30", "2026-12-14T22:30"]);
   });
 
   it("uses the next calendar date even when a daylight-saving day lasts 25 hours", () => {

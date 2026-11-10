@@ -54,6 +54,7 @@ class MandateRow(Base):
     status: Mapped[str] = mapped_column(String(16))
     signature: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     attestation: Mapped[str] = mapped_column(String(16), server_default="platform")
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (UniqueConstraint("owner_id", "version"),)
 
 

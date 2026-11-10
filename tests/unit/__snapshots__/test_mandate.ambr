@@ -793,8 +793,25 @@
         'title': 'Issues',
         'type': 'array',
       }),
+      'keep_across_weeks': dict({
+        'default': False,
+        'title': 'Keep Across Weeks',
+        'type': 'boolean',
+      }),
       'limits': dict({
         '$ref': '#/$defs/Limits',
+      }),
+      'meeting_timezone': dict({
+        'anyOf': list([
+          dict({
+            'type': 'string',
+          }),
+          dict({
+            'type': 'null',
+          }),
+        ]),
+        'default': None,
+        'title': 'Meeting Timezone',
       }),
       'opponent': dict({
         'anyOf': list([
