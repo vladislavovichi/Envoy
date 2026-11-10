@@ -1,8 +1,11 @@
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, time, timedelta
 from typing import Literal, Protocol
+from zoneinfo import ZoneInfo
 
 from envoy.domain.ids import MandateId, OwnerId
-from envoy.mandate.schema import Mandate
+from envoy.mandate.schema import DatetimeIssue, Mandate
+from envoy.ports.clock import Clock, SystemClock
 from envoy.ports.ids import IdGenerator
 
 type MandateStatus = Literal["draft", "active", "superseded", "discarded", "cancelled"]
@@ -27,6 +30,32 @@ class StoredMandate:
     status: MandateStatus
     signature: bytes | None = None
     attestation: Attestation = "platform"
+    activated_at: datetime | None = None
+
+    @property
+    def expires_at(self) -> datetime | None:
+        if (
+            self.activated_at is None
+            or self.mandate.template != "meeting"
+            or self.mandate.keep_across_weeks
+        ):
+            return None
+        zone = (
+            ZoneInfo(self.mandate.meeting_timezone)
+            if self.mandate.meeting_timezone is not None
+            else next(
+                issue.choices[0].tzinfo
+                for issue in self.mandate.issues
+                if isinstance(issue, DatetimeIssue)
+            )
+        )
+        local = self.activated_at.astimezone(zone)
+        monday = local.date() + timedelta(days=7 - local.weekday())
+        return datetime.combine(monday, time.min, tzinfo=zone).astimezone(UTC)
+
+    def effective_at(self, now: datetime) -> bool:
+        expires = self.expires_at
+        return self.status == "active" and (expires is None or now < expires)
 
 
 class MandateStore(Protocol):
@@ -64,8 +93,9 @@ def check_signed_activation(
 
 
 class InMemoryMandateStore:
-    def __init__(self, ids: IdGenerator) -> None:
+    def __init__(self, ids: IdGenerator, clock: Clock | None = None) -> None:
         self._ids = ids
+        self._clock = clock or SystemClock()
         self._records: dict[MandateId, StoredMandate] = {}
 
     async def save_draft(self, owner: OwnerId, mandate: Mandate, salt: bytes) -> StoredMandate:
@@ -97,7 +127,9 @@ class InMemoryMandateStore:
         for other in list(self._records.values()):
             if other.owner == record.owner and other.status == "active":
                 self._records[other.id] = replace(other, status="superseded")
-        activated = replace(record, status="active", signature=signature)
+        activated = replace(
+            record, status="active", signature=signature, activated_at=self._clock.now()
+        )
         self._records[mandate_id] = activated
         return activated
 
@@ -109,12 +141,16 @@ class InMemoryMandateStore:
         signature: bytes,
     ) -> StoredMandate:
         record = await self.get(mandate_id)
-        current = await self.active(owner)
-        if not check_signed_activation(record, current, owner, expected_version, signature):
+        now = self._clock.now()
+        current = self._current(owner)
+        effective = current if current is not None and current.effective_at(now) else None
+        if not check_signed_activation(record, effective, owner, expected_version, signature):
             return record
         if current is not None:
             self._records[current.id] = replace(current, status="superseded")
-        activated = replace(record, status="active", signature=signature, attestation="owner")
+        activated = replace(
+            record, status="active", signature=signature, attestation="owner", activated_at=now
+        )
         self._records[mandate_id] = activated
         return activated
 
@@ -133,7 +169,7 @@ class InMemoryMandateStore:
         self._records[mandate_id] = discarded
         return discarded
 
-    async def active(self, owner: OwnerId) -> StoredMandate | None:
+    def _current(self, owner: OwnerId) -> StoredMandate | None:
         return next(
             (
                 record
@@ -142,3 +178,7 @@ class InMemoryMandateStore:
             ),
             None,
         )
+
+    async def active(self, owner: OwnerId) -> StoredMandate | None:
+        current = self._current(owner)
+        return current if current is not None and current.effective_at(self._clock.now()) else None

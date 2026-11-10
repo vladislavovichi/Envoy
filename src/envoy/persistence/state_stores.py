@@ -30,6 +30,7 @@ from envoy.persistence.models import (
     ScheduledJobRow,
     SessionRow,
 )
+from envoy.ports.clock import Clock, SystemClock
 from envoy.ports.ids import IdGenerator
 
 type Sessions = async_sessionmaker[AsyncSession]
@@ -37,12 +38,18 @@ type Sessions = async_sessionmaker[AsyncSession]
 
 class PgMandateStore:
     def __init__(
-        self, sessions: Sessions, ids: IdGenerator, cipher: ContentCipher, master_key: bytes
+        self,
+        sessions: Sessions,
+        ids: IdGenerator,
+        cipher: ContentCipher,
+        master_key: bytes,
+        clock: Clock | None = None,
     ) -> None:
         self._sessions = sessions
         self._ids = ids
         self._cipher = cipher
         self._key = master_key
+        self._clock = clock or SystemClock()
 
     def _record(self, row: MandateRow) -> StoredMandate:
         body = self._cipher.decrypt(self._key, row.body_ciphertext, row.id.bytes)
@@ -55,6 +62,7 @@ class PgMandateStore:
             cast(MandateStatus, row.status),
             row.signature,
             cast(Attestation, row.attestation),
+            row.activated_at,
         )
 
     async def save_draft(self, owner: OwnerId, mandate: Mandate, salt: bytes) -> StoredMandate:
@@ -91,6 +99,13 @@ class PgMandateStore:
         self, mandate_id: MandateId, status: MandateStatus, signature: bytes | None
     ) -> StoredMandate:
         async with self._sessions.begin() as db:
+            if status == "active":
+                owner = await db.scalar(
+                    select(MandateRow.owner_id).where(MandateRow.id == mandate_id)
+                )
+                if owner is None:
+                    raise MandateNotFound(str(mandate_id))
+                await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(str(owner)))))
             row = await db.get(MandateRow, mandate_id, with_for_update=True)
             if row is None:
                 raise MandateNotFound(str(mandate_id))
@@ -103,6 +118,7 @@ class PgMandateStore:
                     .values(status="superseded")
                 )
                 row.signature = signature
+                row.activated_at = self._clock.now()
             row.status = status
             record = self._record(row)
         return replace(record, status=status, signature=signature)
@@ -135,7 +151,10 @@ class PgMandateStore:
         current_row = await db.scalar(
             select(MandateRow).where(MandateRow.owner_id == owner, MandateRow.status == "active")
         )
+        now = self._clock.now()
         current = None if current_row is None else self._record(current_row)
+        if current is not None and not current.effective_at(now):
+            current = None
         draft = self._record(row)
         if not check_signed_activation(draft, current, owner, expected_version, signature):
             return draft
@@ -144,6 +163,7 @@ class PgMandateStore:
         row.status = "active"
         row.signature = signature
         row.attestation = "owner"
+        row.activated_at = now
         await db.flush()
         return self._record(row)
 
@@ -153,17 +173,16 @@ class PgMandateStore:
 
     async def cancel_in(self, db: AsyncSession, owner: OwnerId, mandate_id: MandateId) -> bool:
         await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(str(owner)))))
-        cancelled = await db.scalar(
-            update(MandateRow)
-            .where(
-                MandateRow.owner_id == owner,
-                MandateRow.id == mandate_id,
-                MandateRow.status == "active",
-            )
-            .values(status="cancelled")
-            .returning(MandateRow.id)
-        )
-        return cancelled is not None
+        row = await db.get(MandateRow, mandate_id, with_for_update=True)
+        if (
+            row is None
+            or row.owner_id != owner
+            or row.status != "active"
+            or not self._record(row).effective_at(self._clock.now())
+        ):
+            return False
+        row.status = "cancelled"
+        return True
 
     async def discard(self, mandate_id: MandateId) -> StoredMandate:
         return await self._transition(mandate_id, "discarded", None)
@@ -175,7 +194,10 @@ class PgMandateStore:
                     MandateRow.owner_id == owner, MandateRow.status == "active"
                 )
             )
-            return None if row is None else self._record(row)
+            current = None if row is None else self._record(row)
+            return (
+                current if current is not None and current.effective_at(self._clock.now()) else None
+            )
 
 
 def _session(row: SessionRow) -> SessionRecord:

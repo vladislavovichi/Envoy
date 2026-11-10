@@ -10,6 +10,7 @@ export interface MeetingState {
   max_rounds: number;
   confirm_before_agreeing: boolean;
   private_calendar?: boolean;
+  keep_across_weeks?: boolean;
   deposit_stars?: number;
 }
 
@@ -151,6 +152,7 @@ export function buildMandate(state: MeetingState): Record<string, unknown> {
   const timeWeight = state.time_weight / 100;
   const mandate: Record<string, unknown> = {
     template: "meeting",
+    meeting_timezone: state.timezone,
     issues: [
       { id: "time", kind: "datetime", choices: chronological },
       { id: "place", kind: "place", choices: [...state.places] },
@@ -183,6 +185,7 @@ export function buildMandate(state: MeetingState): Record<string, unknown> {
     mandate.deposit = { required: "always", amount: deposit, provider: DEPOSIT_PROVIDER };
   }
   if (state.private_calendar) mandate.privacy = { psi_slots: true };
+  if (state.keep_across_weeks) mandate.keep_across_weeks = true;
   return mandate;
 }
 
@@ -193,6 +196,8 @@ export function describeChanges(
   if (before === null) return ["Будут опубликованы новые условия встречи."];
   const labels: Record<string, string> = {
     template: "тип встречи",
+    meeting_timezone: "часовой пояс",
+    keep_across_weeks: "срок действия",
     issues: "время и место",
     utility: "приоритеты",
     hard_constraints: "исключённые места",

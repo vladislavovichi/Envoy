@@ -71,6 +71,7 @@ function review(state: MeetingState): HTMLElement {
   row("Когда", state.slots.map((slot) => formatDate(`${slot}Z`, DATE)));
   row("Часовой пояс", [state.timezone]);
   row("Где", state.places);
+  row("Срок действия", [state.keep_across_weeks ? "До отмены или новой публикации" : "До понедельника, 00:00 по часовому поясу встречи"]);
   if (state.excluded.length) row("Исключённые места", state.excluded);
 
   row("Подтверждение", [state.confirm_before_agreeing ? "Вручную" : "По правилам встречи"]);
@@ -234,13 +235,14 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
   active.append(activeVersion, refresh);
   const activeDetails = disclosure("Действующие условия");
   activeDetails.classList.add("active-details");
-  header.append(active, activeDetails);
+  root.classList.add("meeting-screen");
+  header.remove();
   const controls = element("footer", undefined, { class: "action-bar" });
   const controlContent = element("div", undefined, { class: "action-content" });
   const feedback = element("p", draftProblem, { class: "feedback", role: "status" });
   const actions = element("div", undefined, { class: "actions" });
   const save = button("Сохранить черновик", "text-button");
-  const publish = button("Проверить", "primary");
+  const publish = button("Проверить условия", "primary");
   controlContent.append(feedback, actions);
   controls.append(controlContent);
 
@@ -386,6 +388,11 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
     activeDetails.replaceChildren(element("summary", "Действующие условия"));
     if (mandate) {
       activeDetails.append(element("p", statusText(status), { class: "muted" }));
+      if (mandate.expires_at) {
+        const zone = typeof mandate.body.meeting_timezone === "string" ? mandate.body.meeting_timezone : undefined;
+        const expiryFormat = new Intl.DateTimeFormat("ru", { dateStyle: "long", timeStyle: "short", timeZone: zone });
+        activeDetails.append(element("p", `Действуют до ${formatDate(mandate.expires_at, expiryFormat)}`, { class: "muted" }));
+      }
       const choices = activeChoices(mandate);
       if (choices) activeDetails.append(choices);
       if (app.mode === "sign") {
@@ -479,7 +486,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
     });
   }
   renderStatus(initial);
-  content.append(editor.node, agent);
+  content.prepend(editor.node, active, activeDetails, agent);
   root.append(controls, dialog);
 }
 

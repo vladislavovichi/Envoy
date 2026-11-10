@@ -468,7 +468,12 @@ def build_application(
     signing_key = SigningKey.from_bytes(bytes.fromhex(settings.agent_key.get_secret_value()))
     agent = AgentId(UUID(bytes=sha256(signing_key.public().to_bytes()).digest()[:16]))
     storage = factories.stores.create(
-        settings.journal_store, settings=settings, cipher=cipher, ids=ids, resources=resources
+        settings.journal_store,
+        settings=settings,
+        cipher=cipher,
+        ids=ids,
+        resources=resources,
+        clock=clock,
     )
     raw_sender = factories.senders.create(
         settings.telegram_transport, settings=settings, resources=resources
