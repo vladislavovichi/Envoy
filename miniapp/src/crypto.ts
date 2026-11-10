@@ -7,7 +7,7 @@ export const SEED_KEY = "envoy_owner_seed";
 
 export interface SigningChallenge {
   id: string;
-  purpose: "enroll" | "mandate" | "delegate" | "escalation" | "revoke_key";
+  purpose: "enroll" | "mandate" | "cancel_mandate" | "delegate" | "escalation" | "revoke_key";
   bytes_to_sign: string;
   expires_at: string;
 }

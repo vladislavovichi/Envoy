@@ -1,3 +1,4 @@
+from datetime import timedelta
 from uuid import uuid7
 
 import pytest
@@ -44,6 +45,16 @@ def reasons(peer: ManualPeer) -> list[str]:
         for text in peer.inbox()
         if message_type(text) == "reject"
     ]
+
+
+async def test_agents_can_agree_twice_on_the_same_day() -> None:
+    router, a, b = await two_operators()
+    first = await negotiate(router, a, b)
+    await assert_agreed(a, b, first)
+    router.clock.advance(timedelta(minutes=2))
+    second = await negotiate(router, a, b)
+    assert second != first
+    await assert_agreed(a, b, second)
 
 
 async def test_two_agents_agree_one_meeting_and_open_one_checklist_each() -> None:

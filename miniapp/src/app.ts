@@ -23,6 +23,7 @@ export interface ConfirmationOutcome {
 const TITLES: Record<SigningChallenge["purpose"], string> = {
   enroll: "Ключ владельца",
   mandate: "Публикация условий",
+  cancel_mandate: "Отменить условия?",
   delegate: "Доступ агента",
   escalation: "Подтверждение сделки",
   revoke_key: "Отозвать ключ агента",
@@ -75,6 +76,19 @@ export class MiniApp {
       challenge,
       title: TITLES.mandate,
       details: describeChanges(current?.body ?? null, body),
+    };
+  }
+
+  async prepareCancel(displayed: NonNullable<ActiveStatus["mandate"]>): Promise<PendingConfirmation> {
+    this.requireSigning();
+    const challenge = await this.api.challenge("cancel_mandate", { expected_mandate_id: displayed.id });
+    return {
+      challenge,
+      title: TITLES.cancel_mandate,
+      details: [
+        "Чтобы начать новые переговоры, нужно будет снова опубликовать условия.",
+        "Текущие переговоры и назначенные встречи сохранятся.",
+      ],
     };
   }
 

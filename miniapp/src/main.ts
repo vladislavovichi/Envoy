@@ -109,7 +109,7 @@ function activeChoices(mandate: NonNullable<ActiveStatus["mandate"]>): HTMLEleme
 }
 
 function statusText(status: ActiveStatus): string {
-  if (!status.mandate) return "Условия ещё не опубликованы";
+  if (!status.mandate) return "Нет действующих условий";
   const signer = status.mandate.attestation === "owner" ? "ваша подпись" : "подпись Envoy";
   return `Версия ${status.mandate.version} · ${signer}`;
 }
@@ -355,7 +355,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
     }
     const pending = await app.prepareEnroll();
     confirm(pending, "Подтвердить ключ", "", [
-      element("p", "Ключ хранится на этом устройстве. После регистрации вы отдельно подпишете условия."),
+      element("p", "Ключ хранится на этом устройстве. После регистрации вы отдельно подтвердите действие."),
     ], async () => {
       await next();
     });
@@ -379,13 +379,26 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
   function renderStatus(status: ActiveStatus): void {
     refresh.hidden = true;
     publish.disabled = false;
-    const choices = status.mandate && activeChoices(status.mandate);
-    active.hidden = !status.mandate || Boolean(choices);
+    const { mandate } = status;
+    active.hidden = Boolean(mandate);
     activeVersion.textContent = statusText(status);
-    activeDetails.hidden = !choices;
+    activeDetails.hidden = !mandate;
     activeDetails.replaceChildren(element("summary", "Действующие условия"));
-    if (choices) {
-      activeDetails.append(element("p", statusText(status), { class: "muted" }), choices);
+    if (mandate) {
+      activeDetails.append(element("p", statusText(status), { class: "muted" }));
+      const choices = activeChoices(mandate);
+      if (choices) activeDetails.append(choices);
+      if (app.mode === "sign") {
+        const cancel = button("Отменить условия", "text-button error");
+        operation(cancel, () => withKey(async () => {
+          const pending = await app.prepareCancel(mandate);
+          const preview = activeChoices(mandate);
+          confirm(pending, "Отменить условия", "Условия отменены.", preview ? [preview] : []);
+        }));
+        activeDetails.append(cancel);
+      }
+    } else {
+      activeDetails.open = false;
     }
     const access = status.delegation;
     agent.hidden = !status.mandate && !access;

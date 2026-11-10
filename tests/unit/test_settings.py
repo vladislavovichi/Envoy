@@ -48,6 +48,7 @@ def test_toml_options_and_environment_secrets(tmp_path, monkeypatch) -> None:
     (tmp_path / "envoy.toml").write_text(
         'owner_ids = [42, 84]\nagent_name = "File"\nsummary_hour = 17\n'
         'caila_endpoint = "https://llm.example.com/chat/completions"\n'
+        "llm_daily_token_budget = 1\n"
         'caila_model = "test-model"\n',
         encoding="utf-8",
     )
@@ -64,6 +65,7 @@ def test_toml_options_and_environment_secrets(tmp_path, monkeypatch) -> None:
     assert settings.summary_hour == 17
     assert settings.caila_endpoint == "https://llm.example.com/chat/completions"
     assert settings.caila_model == "test-model"
+    assert "llm_daily_token_budget" not in settings.model_dump()
     assert settings.agent_key.get_secret_value() == "33" * 32
     assert settings.master_key.get_secret_value() == "22" * 32
 

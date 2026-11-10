@@ -16,6 +16,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from envoy.app.owner_signing import (
     ActivateMandate,
+    CancelMandate,
     EnrollKey,
     Mutation,
     NoMutation,
@@ -37,6 +38,7 @@ from envoy.mandate.signatures import (
     PURPOSES,
     Choice,
     Purpose,
+    cancel_mandate_bytes,
     enroll_bytes,
     escalation_bytes,
     mandate_bytes,
@@ -307,6 +309,12 @@ class OwnerApi:
                     owner, draft.id, draft.version, draft.mandate, challenge, nonce
                 )
                 return payload, {"mandate_id": draft.id, "expected_version": expected}
+            case "cancel_mandate":
+                active = await self._active_for_preview(owner, params)
+                if active is None or "expected_mandate_id" not in params:
+                    raise SigningRejected("stale_version")
+                payload = cancel_mandate_bytes(owner, active.id, active.version, challenge, nonce)
+                return payload, {"mandate_id": active.id}
             case "delegate":
                 delegation = await self._delegation(owner, params)
                 return delegation_bytes(delegation), {"delegation": delegation_map(delegation)}
@@ -401,6 +409,9 @@ class OwnerApi:
                     ActivateMandate(owner, mandate_id, context["expected_version"], signature),
                     {"mandate_id": str(mandate_id)},
                 )
+            case "cancel_mandate":
+                mandate_id = MandateId(context["mandate_id"])
+                return CancelMandate(owner, mandate_id), {"cancelled": str(mandate_id)}
             case "delegate":
                 delegation = delegation_from_map({**context["delegation"], "signature": signature})
                 return StoreDelegation(delegation), {"delegated": delegation.version}

@@ -9,10 +9,6 @@ class LanguageModelError(Exception):
     pass
 
 
-class BudgetExceeded(LanguageModelError):
-    pass
-
-
 @dataclass(frozen=True)
 class StructuredRequest[T: BaseModel]:
     system: str
