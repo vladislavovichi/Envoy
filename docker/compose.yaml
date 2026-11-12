@@ -55,7 +55,7 @@ services:
     volumes:
       - caila-data:/app/.envoy
       - caila-socket:/app/.envoy/caila
-    command: [envoy, caila, serve]
+    command: [envoy, up, caila, --foreground]
     stop_grace_period: 80s
     healthcheck:
       test: [CMD, python, -c, 'from envoy.caila_service import caila_ready; raise SystemExit(not caila_ready())']

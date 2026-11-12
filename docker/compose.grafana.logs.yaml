@@ -17,8 +17,8 @@ networks:
 
 configs:
   grafana-loki:
-    file: ./grafana/envoy-loki.yaml
+    file: ../src/envoy/observability/grafana/envoy-loki.yaml
   grafana-dashboards:
-    file: ./grafana/envoy-dashboards.yaml
+    file: ../src/envoy/observability/grafana/envoy-dashboards.yaml
   grafana-envoy-logs:
-    file: ./grafana/envoy-logs.json
+    file: ../src/envoy/observability/grafana/envoy-logs.json

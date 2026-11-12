@@ -3,7 +3,7 @@ services:
     image: grafana/loki:3.7.0
     command: -config.file=/etc/loki/config.yaml
     ports:
-      - '127.0.0.1:3100:3100'
+      - '127.0.0.1:${ENVOY_LOKI_PORT:-3100}:3100'
     volumes:
       - loki-data:/loki
     configs:

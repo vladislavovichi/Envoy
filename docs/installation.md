@@ -16,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/
 cd ~/envoy
 envoy init db
 envoy init bot
-envoy run
+envoy up all
 ```
 
 `envoy init db` генерирует пароль, запускает PostgreSQL через локальный Docker Compose и применяет миграции. Затем команда записывает `ENVOY_DATABASE_URL` в `.env`. Docker выбирает свободный порт на `127.0.0.1`. Повторный запуск использует тот же том с данными и пароль `ENVOY_LOCAL_POSTGRES_PASSWORD` из `.env`. Храните этот файл вместе с данными базы.
@@ -27,7 +27,7 @@ envoy run
 
 Для старого `.env` с заглушками вместо ключей используйте `envoy init bot --replace-invalid-keys`. Команда заменяет некорректные ключи из файла. Если экземпляр уже использовался и ключи были повреждены, сначала восстановите их из резервной копии.
 
-`envoy run` и `envoy up bot` запускают локальный PostgreSQL, сервис Caila и бота в фоне. Если заданы `miniapp_port` и `ENVOY_BOT_TOKEN`, бот также запускает HTTP-сервер Mini App. Управляйте экземпляром из того же каталога.
+`envoy up all` запускает бота в фоне, его зависимости и сбор журналов. Если заданы `miniapp_port` и `ENVOY_BOT_TOKEN`, бот также запускает HTTP-сервер Mini App. Grafana входит в общий запуск, если задан `GRAFANA_ADMIN_PASSWORD`. Управляйте экземпляром из того же каталога.
 
 ```bash
 envoy status bot
@@ -35,14 +35,14 @@ envoy status db
 envoy logs db
 envoy logs bot
 envoy restart bot
-envoy down
+envoy stop all
 ```
 
-`up`, `down`, `restart`, `status` и `logs` принимают имя сервиса `bot`, `db`, `caila` или `miniapp`. `envoy status` показывает состояние бота, PostgreSQL и Caila. `envoy logs db` выводит последние 100 строк журнала локальной БД. Для внешней БД используйте её собственные средства просмотра журналов. `envoy logs bot` читает журнал из `.envoy/bot.log`.
+`up`, `stop`, `restart`, `status` и `logs` принимают цель `all`, `bot`, `db`, `caila`, `miniapp` или `grafana`. По умолчанию используется `all`. `envoy logs db` выводит последние 100 строк журнала локальной БД. Для внешней БД используйте её собственные средства просмотра журналов. `envoy logs bot` читает журнал из `.envoy/bot.log`.
 
-`envoy restart bot` перезапускает фонового бота с текущими настройками. `envoy down` останавливает бота, Caila и локальный PostgreSQL. Журнал Caila и том PostgreSQL сохраняются. Внешним PostgreSQL управляет его администратор.
+`envoy restart bot` перезапускает фонового бота с текущими настройками. `envoy stop all` останавливает локальные сервисы и сохраняет тома. `envoy stop db -v` удаляет том локального PostgreSQL, а `envoy stop grafana -v` удаляет том Grafana. `envoy stop all -v` удаляет также тома Loki и Alloy. Файлы `.env` и журналы в `.envoy` сохраняются. После удаления тома PostgreSQL запустите `envoy init db` или `envoy up all --migrate`, чтобы создать схему заново.
 
-`envoy up bot --migrate` и `envoy restart bot --migrate` обновляют схему PostgreSQL перед запуском бота. Отдельная команда `envoy migrate` использует только `ENVOY_DATABASE_URL`. При обновлении выполните `envoy down`, установите релиз и запустите `envoy up bot --migrate`. Для запуска под супервизором используйте `envoy run --foreground` с уже доступной БД.
+`envoy up all --migrate` и `envoy restart bot --migrate` обновляют схему PostgreSQL перед запуском бота. Отдельная команда `envoy migrate` использует только `ENVOY_DATABASE_URL`. При обновлении выполните `envoy stop all`, установите релиз и запустите `envoy up all --migrate`. Для запуска под супервизором используйте `envoy up bot --foreground` с уже доступной БД.
 
 | Возможность | Настройка в `envoy.toml` | Секрет в `.env` или окружении |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ envoy caila export > caila-traffic.jsonl
 
 `envoy caila export` выдаёт одну JSON-строку на запрос. Поля `request` и `response` содержат исходный текст или объект `base64` для двоичного тела. Данные о токенах из успешных ответов можно вывести командой `envoy caila export | jq 'select(.status == 200) | .response | fromjson? | .usage'`. Если ответ ещё не получен или сервис остановился во время запроса, у записи может отсутствовать статус ответа. Экспорт доступен и после остановки сервиса. SQLite-файл имеет права `0600`. Экспорт содержит тексты переписки, поэтому храните его с соответствующими правами доступа.
 
-После изменения `caila_endpoint` или `ENVOY_CAILA_API_KEY` выполните `envoy restart caila`. После изменения `caila_model` выполните `envoy restart bot`. Для запуска сервиса под супервизором используйте `envoy caila serve` из того же каталога, где запускается бот.
+После изменения `caila_endpoint` или `ENVOY_CAILA_API_KEY` выполните `envoy restart caila`. После изменения `caila_model` выполните `envoy restart bot`. Для запуска сервиса под супервизором используйте `envoy up caila --foreground` из того же каталога, где запускается бот.
 
 ## Публикация Mini App по HTTPS
 
@@ -89,10 +89,10 @@ envoy up miniapp
 envoy status miniapp url
 envoy logs miniapp
 envoy restart miniapp
-envoy down miniapp
+envoy stop miniapp
 ```
 
-`up miniapp` проверяет настройки и файлы фронтенда. `restart miniapp` перезапускает общий процесс, чтобы применить изменения. `down miniapp` перезапускает работающего бота с выключенным HTTP-сервером Mini App. Чтобы снова включить Mini App, выполните `envoy up miniapp`. `logs miniapp` читает общий журнал процесса бота.
+`up miniapp` проверяет настройки и файлы фронтенда. `restart miniapp` перезапускает общий процесс, чтобы применить изменения. `stop miniapp` перезапускает работающего бота с выключенным HTTP-сервером Mini App. Чтобы снова включить Mini App, выполните `envoy up miniapp`. `logs miniapp` читает общий журнал процесса бота.
 
 `envoy status miniapp url` показывает локальный HTTP-адрес, ответ маршрута `/app/`, публичный `miniapp_url` из файла и ссылку, с которой запущен фоновый бот. Добавьте `--telegram`, чтобы прочитать стандартную кнопку меню через Telegram Bot API и сравнить её адрес со ссылкой Envoy. Локальная проверка охватывает HTTP-сервер Envoy. Доступ через публичный HTTPS проверяется по адресу из отдельной сети.
 

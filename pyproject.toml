@@ -49,6 +49,7 @@ include = [
     {path = "src/envoy/observability/*.yaml", format = ["sdist", "wheel"]},
     {path = "src/envoy/observability/*.yml", format = ["sdist", "wheel"]},
     {path = "src/envoy/observability/*.alloy", format = ["sdist", "wheel"]},
+    {path = "src/envoy/observability/grafana", format = ["sdist", "wheel"]},
 ]
 
 [tool.black]
