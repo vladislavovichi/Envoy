@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/
 cd ~/envoy
 envoy init db
 envoy init bot
-envoy run
+envoy up all
 ```
 
 ## Документация
