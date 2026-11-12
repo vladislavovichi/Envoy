@@ -16,6 +16,18 @@ DURATION = Histogram(
     _LABELS,
     buckets=(0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 25, 60),
 )
+for outcome in (
+    "ok",
+    "http_error",
+    "timeout",
+    "transport_error",
+    "invalid_response",
+    "cancelled",
+    "error",
+):
+    OPERATIONS.labels("llm", "caila_exchange", outcome)
+    DURATION.labels("llm", "caila_exchange", outcome)
+
 IN_FLIGHT = Gauge("envoy_operations_in_flight", "Operations in progress", _OPERATIONS)
 UPDATE_DROPS = Counter(
     "envoy_telegram_update_drops", "Rejected Telegram updates", ("kind", "reason")
@@ -29,6 +41,11 @@ CAILA_TOKENS = Counter("envoy_caila_tokens", "Tokens reported by Caila", ("kind"
 CAILA_BYTES = Counter(
     "envoy_caila_payload_bytes", "Payload bytes exchanged with Caila", ("direction",)
 )
+for kind in ("prompt", "completion", "total"):
+    CAILA_TOKENS.labels(kind)
+for direction in ("request", "response"):
+    CAILA_BYTES.labels(direction)
+
 LLM_ESTIMATED_TOKENS = Counter("envoy_llm_budget_tokens", "Estimated tokens for LLM requests")
 SQL_CONNECTIONS = Gauge("envoy_postgres_connections_in_use", "PostgreSQL connections checked out")
 

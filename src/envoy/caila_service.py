@@ -11,7 +11,7 @@ import aiohttp
 from aiohttp import web
 
 from envoy.app.settings import CailaSettings
-from envoy.llm.caila import CAILA_ROUTE
+from envoy.llm.caila import CAILA_ERROR_HEADER, CAILA_ROUTE, token_counts
 from envoy.llm.caila_traffic import CailaTraffic
 from envoy.observability.metrics import (
     CAILA_BYTES,
@@ -89,7 +89,10 @@ def create_caila_app(
             error,
         )
         if error is not None:
-            return web.Response(status=504 if error == "timeout" else 502)
+            return web.Response(
+                status=504 if error == "timeout" else 502,
+                headers={CAILA_ERROR_HEADER: error},
+            )
         assert status is not None
         return web.Response(status=status, body=response)
 
@@ -104,12 +107,9 @@ def _record_usage(response: bytes) -> None:
         body = json.loads(response)
     except ValueError, RecursionError:
         return
-    usage = body.get("usage") if isinstance(body, dict) else None
-    if isinstance(usage, dict):
-        for kind in ("prompt", "completion"):
-            count = usage.get(f"{kind}_tokens")
-            if type(count) is int and 0 <= count < 2**53:
-                CAILA_TOKENS.labels(kind).inc(count)
+    for field, count in token_counts(body).items():
+        if count is not None:
+            CAILA_TOKENS.labels(field.removesuffix("_tokens")).inc(count)
 
 
 def caila_ready() -> bool:
