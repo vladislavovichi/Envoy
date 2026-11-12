@@ -6,7 +6,7 @@ import typer
 
 from envoy.background_process import BackgroundProcess
 
-caila_app = typer.Typer(help="Run Caila and export its traffic.", no_args_is_help=True)
+caila_app = typer.Typer(help="Export Caila traffic.", no_args_is_help=True)
 CAILA_PROCESS = BackgroundProcess("caila")
 _SHUTDOWN_TIMEOUT = 80
 
@@ -28,7 +28,9 @@ def start_caila(*, restarting: bool = False) -> int | None:
         if key is None or not key.get_secret_value():
             raise ValueError("ENVOY_CAILA_API_KEY is required. Run envoy init bot.")
 
-        pid = CAILA_PROCESS.start([sys.executable, "-u", "-m", "envoy", "caila", "serve"])
+        pid = CAILA_PROCESS.start(
+            [sys.executable, "-u", "-m", "envoy", "up", "caila", "--foreground"]
+        )
         deadline = monotonic() + 10
         while monotonic() < deadline:
             if caila_ready():
@@ -61,9 +63,7 @@ def caila_status() -> str:
     return "stopped"
 
 
-@caila_app.command("serve")
-def serve() -> None:
-    """Run the Caila service in the foreground."""
+def run_caila_foreground() -> None:
     from envoy.caila_service import serve_caila
 
     try:

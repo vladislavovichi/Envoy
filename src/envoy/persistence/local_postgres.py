@@ -67,8 +67,11 @@ class LocalPostgres:
             database="envoy",
         ).render_as_string(hide_password=False)
 
-    def stop(self) -> None:
-        self._run("stop", "postgres", action="stopping PostgreSQL")
+    def stop(self, *, volumes: bool = False) -> None:
+        if volumes:
+            self._run("down", "--volumes", action="removing the local PostgreSQL volume")
+        else:
+            self._run("stop", "postgres", action="stopping PostgreSQL")
 
     def status(self) -> str:
         status = self._run(

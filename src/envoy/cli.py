@@ -7,7 +7,15 @@ from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from envoy.caila_cli import CAILA_PROCESS, caila_app, caila_status, start_caila, stop_caila
+from envoy.caila_cli import (
+    CAILA_PROCESS,
+    caila_app,
+    caila_status,
+    run_caila_foreground,
+    start_caila,
+    stop_caila,
+)
+from envoy.observability.local_logs import LocalLogs
 
 if TYPE_CHECKING:
     from envoy.app.settings import Settings
@@ -21,10 +29,12 @@ app.add_typer(caila_app, name="caila")
 
 
 class Service(StrEnum):
+    ALL = "all"
     BOT = "bot"
     DB = "db"
     MINIAPP = "miniapp"
     CAILA = "caila"
+    GRAFANA = "grafana"
 
 
 class StatusDetail(StrEnum):
@@ -95,60 +105,73 @@ def init_db() -> None:
     typer.echo("PostgreSQL schema is up to date.")
 
 
-@app.command()
-def run(
-    migrate_first: Annotated[
-        bool, typer.Option("--migrate", help="Upgrade the PostgreSQL schema before starting.")
-    ] = False,
-    foreground: Annotated[
-        bool, typer.Option(help="Run in the foreground with the configured database.")
-    ] = False,
-    without_miniapp: Annotated[bool, typer.Option(hidden=True)] = False,
-) -> None:
-    """Start Envoy in the background."""
+def run_foreground(migrate_first: bool, without_miniapp: bool) -> None:
     settings = load_settings()
-    if foreground:
-        if migrate_first and settings.journal_store == "postgres":
-            migrate()
-        if without_miniapp:
-            settings = settings.model_copy(update={"miniapp_port": None})
-        try:
-            start_caila()
-        except (OSError, ValueError) as exc:
-            typer.echo(str(exc), err=True)
-            raise typer.Exit(1) from None
-        asyncio.run(run_application(settings))
-        return
-
-    run_background(settings, migrate_first)
+    if migrate_first and settings.journal_store == "postgres":
+        migrate()
+    if without_miniapp:
+        settings = settings.model_copy(update={"miniapp_port": None})
+    try:
+        start_caila()
+    except (OSError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    asyncio.run(run_application(settings))
 
 
 @app.command()
 def up(
-    service: Annotated[Service, typer.Argument()] = Service.BOT,
+    service: Annotated[Service, typer.Argument()] = Service.ALL,
     migrate_first: Annotated[
         bool, typer.Option("--migrate", help="Upgrade the PostgreSQL schema before starting.")
     ] = False,
+    foreground: Annotated[
+        bool, typer.Option(help="Run the bot or Caila in the foreground.")
+    ] = False,
+    without_miniapp: Annotated[bool, typer.Option(hidden=True)] = False,
 ) -> None:
-    """Start the bot, Caila, local PostgreSQL, or Mini App."""
+    """Start all configured services or a selected service."""
+    if without_miniapp and (not foreground or service != Service.BOT):
+        raise typer.BadParameter("--without-miniapp requires up bot --foreground.")
+    if foreground:
+        if service == Service.CAILA:
+            if migrate_first:
+                raise typer.BadParameter("--migrate applies to PostgreSQL and the bot.")
+            run_caila_foreground()
+            return
+        if service != Service.BOT:
+            raise typer.BadParameter("--foreground applies to up bot and up caila.")
+        run_foreground(migrate_first, without_miniapp)
+        return
     start_service(service, migrate_first)
 
 
 @app.command()
 def restart(
-    service: Annotated[Service, typer.Argument()] = Service.BOT,
+    service: Annotated[Service, typer.Argument()] = Service.ALL,
     migrate_first: Annotated[
         bool, typer.Option("--migrate", help="Upgrade the PostgreSQL schema before starting.")
     ] = False,
 ) -> None:
-    """Restart the bot, Caila, local PostgreSQL, or Mini App."""
+    """Restart all configured services or a selected service."""
     start_service(service, migrate_first, restarting=True)
 
 
 def start_service(service: Service, migrate_first: bool, *, restarting: bool = False) -> None:
+    if migrate_first and service in (Service.CAILA, Service.GRAFANA):
+        raise typer.BadParameter("--migrate applies to PostgreSQL and the bot.")
+    if service == Service.GRAFANA:
+        from envoy.bot_process import bot_lifecycle
+
+        try:
+            with bot_lifecycle():
+                LocalLogs(Path.cwd()).start_grafana(restarting=restarting)
+        except (OSError, ValueError) as exc:
+            typer.echo(f"Grafana startup failed. {exc}", err=True)
+            raise typer.Exit(1) from None
+        typer.echo("Grafana is running.")
+        return
     if service == Service.CAILA:
-        if migrate_first:
-            raise typer.BadParameter("--migrate applies to PostgreSQL and the bot.")
         try:
             start_caila(restarting=restarting)
         except (OSError, ValueError) as exc:
@@ -174,12 +197,24 @@ def start_service(service: Service, migrate_first: bool, *, restarting: bool = F
 
 
 @app.command()
-def down(service: Annotated[Service | None, typer.Argument()] = None) -> None:
-    """Stop Envoy, Caila, and local PostgreSQL, or stop a selected service."""
+def stop(
+    service: Annotated[Service, typer.Argument()] = Service.ALL,
+    volumes: Annotated[
+        bool, typer.Option("--volumes", "-v", help="Remove Docker volumes.")
+    ] = False,
+) -> None:
+    """Stop all local services or a selected service."""
     from envoy.bot_process import bot_lifecycle, bot_state, stop_bot
     from envoy.setup import configured_local_postgres
 
+    if volumes and service not in (Service.ALL, Service.DB, Service.GRAFANA):
+        raise typer.BadParameter("--volumes applies to all, db, and grafana.")
     try:
+        if service == Service.GRAFANA:
+            with bot_lifecycle():
+                LocalLogs(Path.cwd()).stop(grafana=True, volumes=volumes)
+            typer.echo("Grafana is stopped.")
+            return
         if service == Service.CAILA:
             if not stop_caila():
                 raise ValueError("Caila is managed externally.")
@@ -200,15 +235,16 @@ def down(service: Annotated[Service | None, typer.Argument()] = None) -> None:
                 typer.echo("Bot is stopped.")
             if service == Service.BOT:
                 return
-            if service is None:
+            if service == Service.ALL:
                 typer.echo("Caila is stopped." if stop_caila() else "Caila is managed externally.")
-                manage_local_logs(start=False)
             postgres = configured_local_postgres()
             if postgres is not None:
-                postgres.stop()
+                postgres.stop(volumes=volumes)
                 typer.echo("Local PostgreSQL is stopped.")
             elif service == Service.DB:
                 typer.echo("No local PostgreSQL is configured.")
+            if service == Service.ALL:
+                stop_monitoring(volumes=volumes)
     except (OSError, ValueError) as exc:
         typer.echo(f"Envoy shutdown failed. {exc}", err=True)
         raise typer.Exit(1) from None
@@ -230,6 +266,7 @@ def run_background(
     service: Service = Service.BOT,
     restarting: bool = False,
 ) -> None:
+    from envoy.app.settings import DatabaseSettings
     from envoy.bot_process import bot_lifecycle, bot_state, stop_bot
 
     if service == Service.MINIAPP:
@@ -245,41 +282,89 @@ def run_background(
 
     try:
         with bot_lifecycle():
-            running = bot_state() if service == Service.MINIAPP else None
-            if restarting or (running is not None and running.miniapp is not True):
+            running = bot_state()
+            all_services = service == Service.ALL
+            enable_miniapp = service == Service.MINIAPP or (
+                all_services
+                and settings.miniapp_port is not None
+                and settings.bot_token is not None
+            )
+            relaunch = restarting or (
+                enable_miniapp and running is not None and running.miniapp is not True
+            )
+            if relaunch:
                 stop_bot()
-            launch_bot(settings, migrate_first)
-            manage_local_logs(start=True)
+            if all_services:
+                prepare_bot(settings, migrate_first, all_services=True, restarting=restarting)
+                if running is not None and not relaunch and settings.journal_store == "postgres":
+                    if DatabaseSettings().database_url != settings.database_url:
+                        stop_bot()
+            launch_bot(settings, migrate_first, prepare_dependencies=not all_services)
+            start_monitoring(all_services=all_services, restarting=restarting)
     except (OSError, ValueError) as exc:
         action = "restart" if restarting else "startup"
         typer.echo(f"Envoy {action} failed. {exc}", err=True)
         raise typer.Exit(1) from None
 
 
-def manage_local_logs(*, start: bool) -> None:
-    from envoy.observability.local_logs import LocalLogs
-
+def start_monitoring(*, all_services: bool, restarting: bool) -> None:
+    logs = LocalLogs(Path.cwd())
+    if all_services and restarting:
+        stop_monitoring(volumes=False)
     try:
-        logs = LocalLogs(Path.cwd())
-        if start:
-            logs.start()
+        if all_services and logs.grafana_configured:
+            logs.start_grafana()
         else:
-            logs.stop()
+            logs.start()
     except (OSError, ValueError) as exc:
-        typer.echo(f"Log collection {'startup' if start else 'shutdown'} failed: {exc}", err=True)
+        typer.echo(f"Monitoring startup failed. {exc}", err=True)
+        if all_services and logs.grafana_configured:
+            raise typer.Exit(1) from None
 
 
-def launch_bot(settings: Settings, migrate_first: bool, *, disable_miniapp: bool = False) -> None:
-    from envoy.app.settings import MiniAppConfig
-    from envoy.bot_process import start_bot
+def stop_monitoring(*, volumes: bool) -> None:
+    logs = LocalLogs(Path.cwd())
+    failed = False
+    for service, grafana in (("Grafana", True), ("Log collection", False)):
+        try:
+            logs.stop(volumes=volumes, grafana=grafana)
+        except (OSError, ValueError) as exc:
+            typer.echo(f"{service} shutdown failed. {exc}", err=True)
+            failed = True
+    if volumes and failed:
+        raise typer.Exit(1)
+
+
+def prepare_bot(
+    settings: Settings,
+    migrate_first: bool,
+    *,
+    all_services: bool = False,
+    restarting: bool = False,
+) -> None:
     from envoy.setup import configure_database
 
+    if all_services or settings.journal_store == "postgres":
+        configure_database(initialize=False, restart=restarting)
+        if migrate_first and settings.journal_store == "postgres":
+            migrate()
+    if restarting:
+        stop_caila()
+    start_caila()
+
+
+def launch_bot(
+    settings: Settings,
+    migrate_first: bool,
+    *,
+    disable_miniapp: bool = False,
+    prepare_dependencies: bool = True,
+) -> None:
+    from envoy.app.settings import MiniAppConfig
+    from envoy.bot_process import start_bot
+
     def prepare() -> None:
-        if settings.journal_store == "postgres":
-            configure_database(initialize=False)
-            if migrate_first:
-                migrate()
-        start_caila()
+        prepare_bot(settings, migrate_first)
 
     miniapp = MiniAppConfig(
         miniapp_host=settings.miniapp_host,
@@ -287,7 +372,7 @@ def launch_bot(settings: Settings, migrate_first: bool, *, disable_miniapp: bool
         miniapp_url=settings.miniapp_url,
     )
     pid = start_bot(
-        prepare,
+        prepare if prepare_dependencies else None,
         miniapp=miniapp,
         miniapp_enabled=not disable_miniapp
         and settings.miniapp_port is not None
@@ -302,7 +387,7 @@ def launch_bot(settings: Settings, migrate_first: bool, *, disable_miniapp: bool
 
 @app.command()
 def status(
-    service: Annotated[Service | None, typer.Argument()] = None,
+    service: Annotated[Service, typer.Argument()] = Service.ALL,
     detail: Annotated[StatusDetail | None, typer.Argument()] = None,
     telegram: Annotated[
         bool, typer.Option(help="Read and compare the bot's default Telegram menu URL.")
@@ -316,6 +401,9 @@ def status(
         if service == Service.CAILA:
             typer.echo(f"Caila: {caila_status()}")
             return
+        if service == Service.GRAFANA:
+            typer.echo(f"Grafana: {LocalLogs(Path.cwd()).grafana_status()}")
+            return
         if service == Service.MINIAPP:
             from envoy.miniapp_status import show_miniapp_status
 
@@ -327,8 +415,11 @@ def status(
             typer.echo(f"Bot: {bot_status()}")
         if service != Service.BOT:
             typer.echo(f"DB: {database_status()}")
-        if service is None:
+        if service == Service.ALL:
             typer.echo(f"Caila: {caila_status()}")
+            monitoring = LocalLogs(Path.cwd())
+            if monitoring.grafana_configured:
+                typer.echo(f"Grafana: {monitoring.grafana_status()}")
     except (OSError, ValueError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
@@ -347,13 +438,27 @@ def database_status() -> str:
 
 
 @app.command()
-def logs(service: Service) -> None:
-    """Show the logs for the bot, Caila, local PostgreSQL, or Mini App."""
+def logs(service: Annotated[Service, typer.Argument()] = Service.ALL) -> None:
+    """Show logs from all configured services or a selected service."""
+    if service == Service.ALL:
+        services = [Service.BOT, Service.CAILA, Service.DB]
+        if LocalLogs(Path.cwd()).grafana_configured:
+            services.append(Service.GRAFANA)
+        for selected in services:
+            typer.echo(f"--- {selected} ---")
+            show_logs(selected)
+        return
+    show_logs(service)
+
+
+def show_logs(service: Service) -> None:
     from envoy.bot_process import BOT_LOG
     from envoy.setup import configured_local_postgres
 
     try:
-        if service == Service.DB:
+        if service == Service.GRAFANA:
+            typer.echo(LocalLogs(Path.cwd()).grafana_logs(), nl=False)
+        elif service == Service.DB:
             postgres = configured_local_postgres()
             if postgres is None:
                 typer.echo("DB logs are available only for local PostgreSQL.")

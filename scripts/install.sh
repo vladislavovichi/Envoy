@@ -17,4 +17,4 @@ mkdir -p -- "$deployment_dir"
 cd -- "$deployment_dir"
 "$envoy_bin" init bot --no-input
 
-printf '\ncd %q\n%q init db\n%q init bot\n%q run\n' "$PWD" "$envoy_bin" "$envoy_bin" "$envoy_bin"
+printf '\ncd %q\n%q init db\n%q init bot\n%q up all\n' "$PWD" "$envoy_bin" "$envoy_bin" "$envoy_bin"

@@ -199,6 +199,9 @@ def test_cli_manages_background_bot_and_local_db(tmp_path, monkeypatch):
     log_commands = []
 
     def docker(command, *, env, **kwargs):
+        if command[7].endswith("/grafana.compose.yaml"):
+            assert command[8:] == ["stop"]
+            return subprocess.CompletedProcess(command, 0, stdout="")
         if command[7].endswith("/logging.compose.yaml"):
             assert env["ENVOY_LOG_DIR"] == str(tmp_path.resolve() / ".envoy")
             log_commands.append(command[8:])
@@ -225,9 +228,9 @@ def test_cli_manages_background_bot_and_local_db(tmp_path, monkeypatch):
         commands.append("migrate")
 
     def run_bot(command, **kwargs):
-        if command[-2:] == ["caila", "serve"]:
+        if command[-3:] == ["up", "caila", "--foreground"]:
             return popen(command, **kwargs)
-        assert command == [sys.executable, "-u", "-m", "envoy", "run", "--foreground"]
+        assert command == [sys.executable, "-u", "-m", "envoy", "up", "bot", "--foreground"]
         assert kwargs["start_new_session"] is True
         assert kwargs["stdin"] == subprocess.DEVNULL
         os.write(kwargs["stdout"].fileno(), b"bot started\n")
@@ -243,9 +246,9 @@ def test_cli_manages_background_bot_and_local_db(tmp_path, monkeypatch):
     monkeypatch.setattr("envoy.cli.migrate", migrate)
     runner = CliRunner()
     try:
-        result = runner.invoke(app, ["run", "--migrate"])
+        result = runner.invoke(app, ["up", "all", "--migrate"])
         assert result.exit_code == 0, result.output
-        result = runner.invoke(app, ["run", "--migrate"])
+        result = runner.invoke(app, ["up", "all", "--migrate"])
         assert result.exit_code == 0, result.output
         assert len(children) == 1
 
@@ -258,22 +261,35 @@ def test_cli_manages_background_bot_and_local_db(tmp_path, monkeypatch):
         assert result.exit_code == 0, result.output
         assert "ready to accept connections" in result.output
 
-        result = runner.invoke(app, ["restart", "--migrate"])
+        result = runner.invoke(app, ["restart", "bot", "--migrate"])
         assert result.exit_code == 0, result.output
         assert len(children) == 2
         assert children[0].wait(timeout=5) == -15
         assert children[1].poll() is None
 
-        result = runner.invoke(app, ["down"])
+        result = runner.invoke(app, ["stop", "all"])
         assert result.exit_code == 0, result.output
         assert children[1].wait(timeout=5) == -15
     finally:
         for child in children:
             child.terminate()
             child.wait(timeout=5)
-        runner.invoke(app, ["down", "caila"])
+        runner.invoke(app, ["stop", "caila"])
 
-    assert commands == ["up", "port", "migrate", "ps", "logs", "up", "port", "migrate", "stop"]
+    assert commands == [
+        "up",
+        "port",
+        "migrate",
+        "up",
+        "port",
+        "migrate",
+        "ps",
+        "logs",
+        "up",
+        "port",
+        "migrate",
+        "stop",
+    ]
     assert log_commands == [["up", "-d", "--remove-orphans"]] * 3 + [["stop"]]
     result = runner.invoke(app, ["status"])
     assert result.exit_code == 0, result.output
@@ -292,7 +308,7 @@ def test_status_with_external_database_does_not_use_docker(tmp_path):
     assert "DB: external PostgreSQL" in result.stdout
 
 
-def test_down_ignores_stale_pid_and_external_database(tmp_path, monkeypatch):
+def test_stop_ignores_stale_pid_and_external_database(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("ENVOY_DATABASE_URL", "postgresql://envoy@db.example/envoy")
     (tmp_path / ".env").write_text("ENVOY_LOCAL_POSTGRES_PASSWORD=local-password\n")
@@ -300,7 +316,7 @@ def test_down_ignores_stale_pid_and_external_database(tmp_path, monkeypatch):
     state.mkdir()
 
     def docker(command, **kwargs):
-        assert command[7].endswith("/logging.compose.yaml")
+        assert command[7].endswith(("/logging.compose.yaml", "/grafana.compose.yaml"))
         assert command[8:] == ["stop"]
         return subprocess.CompletedProcess(command, 0, stdout="")
 
@@ -309,7 +325,7 @@ def test_down_ignores_stale_pid_and_external_database(tmp_path, monkeypatch):
         try:
             (state / "bot.pid").write_text(f"{unrelated.pid}\n")
             for _ in range(2):
-                result = CliRunner().invoke(app, ["down"])
+                result = CliRunner().invoke(app, ["stop"])
                 assert result.exit_code == 0, result.output
                 assert unrelated.poll() is None
         finally:
@@ -350,7 +366,7 @@ def test_database_commands_use_the_local_database_only(tmp_path, monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", docker)
     runner = CliRunner()
-    for action in ("up", "status", "restart", "down"):
+    for action in ("up", "status", "restart", "stop"):
         result = runner.invoke(app, [action, "db"])
         assert result.exit_code == 0, result.output
         assert "Bot:" not in result.output
@@ -358,7 +374,7 @@ def test_database_commands_use_the_local_database_only(tmp_path, monkeypatch):
     assert actions == ["up", "port", "ps", "stop", "up", "port", "stop"]
 
 
-def test_down_stops_local_database_when_caila_is_supervised(tmp_path, monkeypatch):
+def test_stop_stops_local_database_when_caila_is_supervised(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("ENVOY_DATABASE_URL", raising=False)
     monkeypatch.setattr("envoy.caila_service.caila_ready", lambda: True)
@@ -370,8 +386,90 @@ def test_down_stops_local_database_when_caila_is_supervised(tmp_path, monkeypatc
         return subprocess.CompletedProcess(command, 0, stdout="")
 
     monkeypatch.setattr(subprocess, "run", docker)
-    result = CliRunner().invoke(app, ["down"])
+    result = CliRunner().invoke(app, ["stop"])
 
     assert result.exit_code == 0, result.output
     assert "Caila is managed externally." in result.output
-    assert stopped == [["stop"], ["stop", "postgres"]]
+    assert stopped == [["stop", "postgres"], ["stop"], ["stop"]]
+
+
+def test_stop_removes_only_selected_docker_volumes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ENVOY_DATABASE_URL", raising=False)
+    (tmp_path / ".env").write_text("ENVOY_LOCAL_POSTGRES_PASSWORD=local-password\n")
+    commands = []
+
+    def docker(command, **kwargs):
+        assert command[8:] == ["down", "--volumes"]
+        commands.append(command[5])
+        return subprocess.CompletedProcess(command, 0, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    runner = CliRunner()
+    result = runner.invoke(app, ["stop", "miniapp", "-v"])
+    assert result.exit_code == 2, result.output
+    assert commands == []
+
+    result = runner.invoke(app, ["stop", "db", "-v"])
+    assert result.exit_code == 0, result.output
+    (database,) = commands
+    assert database.startswith("envoy-db-")
+
+    commands.clear()
+    result = runner.invoke(app, ["stop", "all", "--volumes"])
+    assert result.exit_code == 0, result.output
+    assert commands[0] == database
+    assert commands[1] == f"{commands[2]}-grafana"
+
+
+def test_grafana_lifecycle_uses_installation_loki_and_its_own_volume(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GRAFANA_ADMIN_PASSWORD", raising=False)
+    monkeypatch.delenv("GRAFANA_ROOT_URL", raising=False)
+    monkeypatch.delenv("GRAFANA_PORT", raising=False)
+    commands = []
+
+    def docker(command, *, env, **kwargs):
+        project = command[5]
+        action = command[8:]
+        if project.endswith("-grafana"):
+            assert env["ENVOY_LOKI_NETWORK"] == f"{project.removesuffix('-grafana')}_default"
+            assert env["GRAFANA_ADMIN_PASSWORD"] == "example-grafana-password"
+            assert env["GRAFANA_ROOT_URL"] == "http://localhost:8081/"
+            assert env["GRAFANA_COOKIE_SECURE"] == "false"
+        commands.append((project, action))
+        output = {"ps": "Up (healthy)", "logs": "Grafana ready\n"}.get(action[0], "")
+        return subprocess.CompletedProcess(command, 0, stdout=output)
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    runner = CliRunner()
+    result = runner.invoke(app, ["up", "grafana"])
+    assert result.exit_code == 1
+    assert "GRAFANA_ADMIN_PASSWORD" in result.output
+    assert commands == []
+
+    (tmp_path / ".env").write_text("GRAFANA_ADMIN_PASSWORD=example-grafana-password\n")
+    for args, expected in (
+        (["up", "grafana"], "Grafana is running."),
+        (["status", "grafana"], "Grafana: Up (healthy)"),
+        (["logs", "grafana"], "Grafana ready"),
+        (["restart", "grafana"], "Grafana is running."),
+        (["stop", "grafana", "-v"], "Grafana is stopped."),
+    ):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        assert expected in result.output
+        assert "example-grafana-password" not in result.output
+
+    loki = commands[0][0]
+    grafana = f"{loki}-grafana"
+    assert commands == [
+        (loki, ["up", "-d", "--remove-orphans"]),
+        (grafana, ["up", "--wait", "--wait-timeout", "90"]),
+        (grafana, ["ps", "--all", "--format", "{{.Status}}"]),
+        (grafana, ["logs", "--no-color", "--tail", "100"]),
+        (grafana, ["stop"]),
+        (loki, ["up", "-d", "--remove-orphans"]),
+        (grafana, ["up", "--wait", "--wait-timeout", "90"]),
+        (grafana, ["down", "--volumes"]),
+    ]
