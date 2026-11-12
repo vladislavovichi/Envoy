@@ -8,7 +8,6 @@
 
 [![CI](https://github.com/vladislavovichi/Envoy/actions/workflows/ci.yml/badge.svg)](https://github.com/vladislavovichi/Envoy/actions/workflows/ci.yml)
 [![Python 3.15](https://img.shields.io/badge/Python-3.15-3776AB?logo=python&logoColor=white)](pyproject.toml)
-[![Лицензия Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue)](LICENSE)
 
 [Установка](#установка) · [Быстрый старт](#быстрый-старт) · [Документация](#документация) · [Релизы](https://github.com/vladislavovichi/Envoy/releases)
 
@@ -55,6 +54,6 @@ envoy up all
 | [Статус реализации](docs/status.md) | Фазы, отчёты и ручные проверки |
 | [Спецификация](docs/superpowers/specs/2026-11-10-envoy-design.md) | Проектные решения и запланированные возможности |
 
-## Лицензия
+## Авторские права
 
-[Apache License 2.0](LICENSE)
+All rights reserved.
