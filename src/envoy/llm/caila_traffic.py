@@ -4,8 +4,14 @@ import sqlite3
 from base64 import b64encode
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+_RETENTION = timedelta(days=15)
+
+
+def _cutoff() -> str:
+    return (datetime.now(UTC) - _RETENTION).isoformat()
 
 
 class CailaTraffic:
@@ -35,6 +41,14 @@ class CailaTraffic:
                        request BLOB NOT NULL,
                        response BLOB
                    )""")
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS exchanges_started_at ON exchanges (started_at)"
+            )
+        self.prune()
+
+    def prune(self) -> None:
+        with self._transaction() as connection:
+            connection.execute("DELETE FROM exchanges WHERE started_at < ?", (_cutoff(),))
 
     def start(self, body: bytes) -> int:
         with self._transaction() as connection:
@@ -66,7 +80,9 @@ class CailaTraffic:
         uri = self.path.resolve().as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as connection:
             connection.row_factory = sqlite3.Row
-            for row in connection.execute("SELECT * FROM exchanges ORDER BY id"):
+            for row in connection.execute(
+                "SELECT * FROM exchanges WHERE started_at >= ? ORDER BY id", (_cutoff(),)
+            ):
                 exchange = dict(row)
                 exchange["request"] = _payload(row["request"])
                 exchange["response"] = _payload(row["response"])
