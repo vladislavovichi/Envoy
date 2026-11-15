@@ -25,6 +25,8 @@ services:
         target: /etc/grafana/provisioning/dashboards/envoy.yaml
       - source: grafana-envoy-logs
         target: /etc/grafana/dashboards/envoy-logs.json
+      - source: grafana-envoy-caila
+        target: /etc/grafana/dashboards/envoy-caila.json
 
 networks:
   default:
@@ -41,3 +43,5 @@ configs:
     file: ./grafana/envoy-dashboards.yaml
   grafana-envoy-logs:
     file: ./grafana/envoy-logs.json
+  grafana-envoy-caila:
+    file: ./grafana/envoy-caila.json

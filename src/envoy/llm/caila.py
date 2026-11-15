@@ -1,4 +1,6 @@
+import asyncio
 import json
+from time import perf_counter
 from typing import Literal
 
 import aiohttp
@@ -6,16 +8,18 @@ import structlog
 from pydantic import BaseModel, ValidationError
 
 from envoy.llm.ports import LanguageModelError, StructuredRequest
+from envoy.observability.metrics import record_operation
 
 _FUNCTION = "parse"
 CAILA_ROUTE = "/chat/completions"
+CAILA_ERROR_HEADER = "X-Envoy-Caila-Error"
 logger = structlog.get_logger()
 
 
 def _json_or_text(value: str) -> object:
     try:
         return json.loads(value)
-    except ValueError:
+    except ValueError, RecursionError:
         return value
 
 
@@ -27,6 +31,35 @@ def _model_arguments(response: object) -> object:
         return _json_or_text(arguments) if isinstance(arguments, str) else arguments
     except KeyError, IndexError, TypeError:
         return None
+
+
+def token_counts(response: object) -> dict[str, int | None]:
+    usage = response.get("usage") if isinstance(response, dict) else None
+    usage = usage if isinstance(usage, dict) else {}
+
+    def count(value: object) -> int | None:
+        return value if type(value) is int and 0 <= value < 2**53 else None
+
+    prompt = count(usage.get("prompt_tokens"))
+    completion = count(usage.get("completion_tokens"))
+    total = count(usage.get("total_tokens"))
+    if total is None and prompt is not None and completion is not None:
+        total = prompt + completion
+    prompt_details = usage.get("prompt_tokens_details")
+    completion_details = usage.get("completion_tokens_details")
+    return {
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "total_tokens": total,
+        "cached_prompt_tokens": (
+            count(prompt_details.get("cached_tokens")) if isinstance(prompt_details, dict) else None
+        ),
+        "reasoning_tokens": (
+            count(completion_details.get("reasoning_tokens"))
+            if isinstance(completion_details, dict)
+            else None
+        ),
+    }
 
 
 class _Function(BaseModel):
@@ -103,39 +136,82 @@ class CailaLanguageModel:
             ],
             "tool_choice": {"type": "function", "function": {"name": _FUNCTION}},
         }
+        data = _json_or_text(request.data)
+        started = perf_counter()
+        status = None
+        response_data = None
+        request_bytes = None
+        response_bytes = None
+        outcome = "error"
+        error = None
         try:
+            payload = aiohttp.payload.JsonPayload(body)
+            request_bytes = payload.size
             async with self._session.post(
-                self._endpoint, headers=self._headers, json=body, allow_redirects=False
+                self._endpoint, headers=self._headers, data=payload, allow_redirects=False
             ) as response:
+                status = response.status
                 raw_response = await response.read()
-                data = _json_or_text(request.data)
+                response_bytes = len(raw_response)
                 response_data = _json_or_text(raw_response.decode("utf-8", errors="replace"))
-                logger.info(
-                    "model_exchange",
-                    user_message=(
-                        data.get("message", data.get("text")) if isinstance(data, dict) else None
-                    ),
-                    model_request=body,
-                    response_status=response.status,
-                    model_response=response_data,
-                    extracted=_model_arguments(response_data),
+                if self._socket_path is not None:
+                    error = response.headers.get(CAILA_ERROR_HEADER)
+            if status != 200:
+                if error is None:
+                    outcome = "http_error"
+                else:
+                    outcome = "timeout" if error == "timeout" else "transport_error"
+                raise LanguageModelError(f"Caila returned HTTP {status}")
+            outcome = "invalid_response"
+            completion = _Completion.model_validate_json(raw_response)
+            if len(completion.choices) != 1:
+                raise LanguageModelError("Caila returned an unexpected number of choices")
+            calls = completion.choices[0].message.tool_calls
+            if len(calls) != 1 or calls[0].function.name != _FUNCTION:
+                raise LanguageModelError("Caila did not return the expected function")
+            try:
+                parsed = request.schema.model_validate_json(
+                    calls[0].function.arguments, strict=True, extra="forbid"
                 )
-                if response.status != 200:
-                    raise LanguageModelError(f"Caila returned HTTP {response.status}")
-                completion = _Completion.model_validate_json(raw_response)
-        except aiohttp.ClientError, TimeoutError:
+            except ValidationError:
+                raise LanguageModelError("Caila model output failed validation") from None
+            outcome = "ok"
+            return parsed
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            outcome = "timeout" if isinstance(exc, TimeoutError) else "transport_error"
+            error = type(exc).__name__
             raise LanguageModelError("Caila request failed") from None
         except ValidationError:
-            raise LanguageModelError("Caila returned an invalid or incomplete response") from None
-
-        if len(completion.choices) != 1:
-            raise LanguageModelError("Caila returned an unexpected number of choices")
-        calls = completion.choices[0].message.tool_calls
-        if len(calls) != 1 or calls[0].function.name != _FUNCTION:
-            raise LanguageModelError("Caila did not return the expected function")
-        try:
-            return request.schema.model_validate_json(
-                calls[0].function.arguments, strict=True, extra="forbid"
+            error = "Caila returned an invalid or incomplete response"
+            raise LanguageModelError(error) from None
+        except LanguageModelError as exc:
+            if error is None:
+                error = str(exc)
+            raise
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        except Exception as exc:
+            error = type(exc).__name__
+            raise
+        finally:
+            duration = perf_counter() - started
+            record_operation("llm", "caila_exchange", outcome, duration)
+            logger.info(
+                "model_exchange",
+                model=self._model,
+                operation=request.schema.__name__,
+                outcome=outcome,
+                error=error,
+                duration_ms=round(duration * 1000, 3),
+                user_message=(
+                    data.get("message", data.get("text")) if isinstance(data, dict) else None
+                ),
+                model_request=body,
+                request_bytes=request_bytes,
+                response_status=status,
+                response_bytes=response_bytes,
+                model_response=response_data,
+                extracted=_model_arguments(response_data),
+                **token_counts(response_data),
             )
-        except ValidationError:
-            raise LanguageModelError("Caila model output failed validation") from None

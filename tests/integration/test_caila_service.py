@@ -8,6 +8,7 @@ from stat import S_IMODE
 
 import pytest
 from aiohttp import web
+from structlog.testing import capture_logs
 
 from envoy.llm.caila import CailaLanguageModel
 from envoy.llm.ports import LanguageModelError, StructuredRequest
@@ -31,6 +32,8 @@ async def test_caila_cli_records_complete_upstream_exchanges(tmp_path, monkeypat
         requests.append((request.headers["Authorization"], await request.text()))
         if len(requests) == 1:
             return web.json_response(accepted)
+        if len(requests) == 3:
+            request.transport.close()
         return web.Response(text=rejected, status=429, content_type="application/json")
 
     app = web.Application(client_max_size=0)
@@ -67,12 +70,14 @@ async def test_caila_cli_records_complete_upstream_exchanges(tmp_path, monkeypat
             await cli("restart", "caila")
             with pytest.raises(LanguageModelError, match="HTTP 429"):
                 await model.complete(StructuredRequest("system", large_text, IntentWire, 256))
+            with capture_logs() as logs, pytest.raises(LanguageModelError, match="HTTP 502"):
+                await model.complete(request)
         finally:
             await model.close()
 
         exported = await cli("caila", "export")
         assert "example-upstream-key" not in exported
-        first, second = map(json.loads, exported.splitlines())
+        first, second, third = map(json.loads, exported.splitlines())
         assert first["request"] == requests[0][1]
         assert json.loads(first["request"])["messages"][1]["content"] == "Да, согласен"
         assert json.loads(first["response"]) == accepted
@@ -81,6 +86,12 @@ async def test_caila_cli_records_complete_upstream_exchanges(tmp_path, monkeypat
         assert second["request"] == requests[1][1]
         assert second["response"] == rejected
         assert second["status"] == 429
+        assert third["status"] is None
+        assert third["error"]
+        [exchange] = logs
+        assert exchange["outcome"] == "transport_error"
+        assert exchange["response_status"] == 502
+        assert exchange["error"] == third["error"]
         assert {key for key, _ in requests} == {"example-upstream-key"}
         assert (
             S_IMODE((await asyncio.to_thread(Path(".envoy/caila.sqlite3").stat)).st_mode) == 0o600

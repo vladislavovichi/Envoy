@@ -1,0 +1,469 @@
+{
+  "uid": "envoy-caila",
+  "title": "Envoy · Caila",
+  "description": "Доступность вызовов модели со стороны бота, задержки, токены, трафик и журнал запросов.",
+  "tags": ["Envoy", "Caila", "LLM"],
+  "schemaVersion": 39,
+  "timezone": "browser",
+  "time": {"from": "now-1h", "to": "now"},
+  "refresh": "30s",
+  "timepicker": {
+    "refresh_intervals": ["15s", "30s", "1m", "5m", "15m", "30m", "1h"]
+  },
+  "templating": {
+    "list": [
+      {"name": "prometheus", "label": "Prometheus", "type": "datasource", "query": "prometheus", "refresh": 1},
+      {
+        "name": "log_outcome",
+        "label": "Исход в журнале",
+        "type": "custom",
+        "query": "Все : .*,Сбои : http_error|timeout|transport_error|invalid_response|cancelled|error,Успешные : ok",
+        "options": [
+          {"text": "Все", "value": ".*", "selected": true},
+          {"text": "Сбои", "value": "http_error|timeout|transport_error|invalid_response|cancelled|error", "selected": false},
+          {"text": "Успешные", "value": "ok", "selected": false}
+        ],
+        "current": {"text": "Все", "value": ".*"}
+      },
+      {
+        "name": "log_search",
+        "label": "Поиск по журналу",
+        "description": "Введите trace_id или точный фрагмент исходной строки. Регистр учитывается.",
+        "type": "textbox",
+        "query": "",
+        "current": {"text": "", "value": ""}
+      }
+    ]
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "Журналы Envoy",
+      "url": "/d/envoy-logs?${log_search:queryparam}",
+      "tooltip": "События бота и прокси Caila",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Вызовы",
+      "description": "Завершённые попытки обращения бота к Caila за выбранный период.",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {"defaults": {"unit": "short", "noValue": "—", "color": {"mode": "fixed", "fixedColor": "blue"}, "decimals": 0}, "overrides": []},
+      "links": [],
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum(increase(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\"}[$__range]))", "instant": true, "range": false}
+      ]
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Доля сбоев",
+      "description": "Доля всех исходов, кроме ok, среди завершённых вызовов за выбранный период.",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "—",
+          "color": {"mode": "thresholds"},
+          "decimals": 2,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1e-06}]}
+        },
+        "overrides": []
+      },
+      "links": [],
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "100 * (sum(increase(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\",outcome!=\"ok\"}[$__range])) or (sum(increase(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\"}[$__range])) * 0)) / (sum(increase(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\"}[$__range])) > 0)", "instant": true, "range": false}
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "p95 успешных",
+      "description": "95-й перцентиль времени успешного вызова со стороны бота, включая проверку ответа.",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {"defaults": {"unit": "s", "noValue": "—", "color": {"mode": "fixed", "fixedColor": "orange"}, "decimals": 2}, "overrides": []},
+      "links": [],
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "histogram_quantile(0.95, sum by (le) (rate(envoy_operation_duration_seconds_bucket{component=\"llm\",operation=\"caila_exchange\",outcome=\"ok\"}[$__range])))", "instant": true, "range": false}
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Сбои",
+      "description": "Неуспешные попытки за выбранный период, включая отмены.",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—",
+          "color": {"mode": "thresholds"},
+          "decimals": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1e-06}]}
+        },
+        "overrides": []
+      },
+      "links": [
+        {
+          "title": "Открыть сбои Caila",
+          "url": "/d/envoy-caila?viewPanel=11&${prometheus:queryparam}&var-log_outcome=http_error%7Ctimeout%7Ctransport_error%7Cinvalid_response%7Ccancelled%7Cerror&from=${__from}&to=${__to}&${log_search:queryparam}",
+          "targetBlank": false
+        }
+      ],
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum(increase(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\",outcome!=\"ok\"}[$__range])) or (sum(increase(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\"}[$__range])) * 0)", "instant": true, "range": false}
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Вызовы в минуту",
+      "description": "Скользящая скорость завершения вызовов со стороны бота.",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "—",
+          "color": {"mode": "palette-classic-by-name"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 12, "showPoints": "auto", "spanNulls": false}
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Успешные"},
+            "properties": [
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}
+            ]
+          },
+          {"matcher": {"id": "byName", "options": "Сбои"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]}
+        ]
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "links": [],
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum(rate(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\",outcome=\"ok\"}[$__rate_interval])) * 60", "legendFormat": "Успешные", "instant": false, "range": true},
+        {"refId": "B", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum(rate(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\",outcome!=\"ok\"}[$__rate_interval])) * 60", "legendFormat": "Сбои", "instant": false, "range": true}
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Задержка успешных вызовов",
+      "description": "p50, p95 и p99 длительности вызовов бота с исходом ok. При малом числе вызовов перцентили нестабильны.",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "—",
+          "color": {"mode": "palette-classic-by-name"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 12, "showPoints": "auto", "spanNulls": false}
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "p50"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]},
+          {"matcher": {"id": "byName", "options": "p95"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]},
+          {"matcher": {"id": "byName", "options": "p99"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]}
+        ]
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "links": [],
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "histogram_quantile(0.5, sum by (le) (rate(envoy_operation_duration_seconds_bucket{component=\"llm\",operation=\"caila_exchange\",outcome=\"ok\"}[$__rate_interval])))", "legendFormat": "p50", "instant": false, "range": true},
+        {"refId": "B", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "histogram_quantile(0.95, sum by (le) (rate(envoy_operation_duration_seconds_bucket{component=\"llm\",operation=\"caila_exchange\",outcome=\"ok\"}[$__rate_interval])))", "legendFormat": "p95", "instant": false, "range": true},
+        {"refId": "C", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "histogram_quantile(0.99, sum by (le) (rate(envoy_operation_duration_seconds_bucket{component=\"llm\",operation=\"caila_exchange\",outcome=\"ok\"}[$__rate_interval])))", "legendFormat": "p99", "instant": false, "range": true}
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Сбои по причинам",
+      "description": "Число вызовов в минуту по неуспешным исходам. Показаны причины, встречавшиеся в выбранном периоде. Чтобы открыть журнал сбоев, нажмите ссылку у названия панели.",
+      "gridPos": {"x": 0, "y": 12, "w": 9, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "—",
+          "color": {"mode": "palette-classic-by-name"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 12, "showPoints": "auto", "spanNulls": false}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "links": [
+        {
+          "title": "Открыть сбои Caila",
+          "url": "/d/envoy-caila?viewPanel=11&${prometheus:queryparam}&var-log_outcome=http_error%7Ctimeout%7Ctransport_error%7Cinvalid_response%7Ccancelled%7Cerror&from=${__from}&to=${__to}&${log_search:queryparam}",
+          "targetBlank": false
+        }
+      ],
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum by (outcome) (rate(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\",outcome!=\"ok\"}[$__rate_interval])) * 60 and on (outcome) (sum by (outcome) (increase(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\",outcome!=\"ok\"}[$__range] @ end())) > 0)", "legendFormat": "{{outcome}}", "instant": false, "range": true}
+      ]
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Доля сбоев, %",
+      "description": "Доля неуспешных вызовов в скользящем окне. При отсутствии трафика значение отсутствует.",
+      "gridPos": {"x": 9, "y": 12, "w": 7, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "noValue": "—",
+          "color": {"mode": "palette-classic-by-name"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 12, "showPoints": "auto", "spanNulls": false}
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Сбои"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]}
+        ]
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "links": [],
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "100 * ((sum(rate(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\",outcome!=\"ok\"}[$__rate_interval])) or (sum(rate(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\"}[$__rate_interval])) * 0))) / (sum(rate(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\"}[$__rate_interval])) > 0)", "legendFormat": "Сбои", "instant": false, "range": true}
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "p95 бота и прокси",
+      "description": "Бот измеряет успешные вызовы, включая проверку ответа. Прокси измеряет свои HTTP 2xx, включая обмен с провайдером.",
+      "gridPos": {"x": 16, "y": 12, "w": 8, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "—",
+          "color": {"mode": "palette-classic-by-name"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 12, "showPoints": "auto", "spanNulls": false}
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Бот"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]},
+          {
+            "matcher": {"id": "byName", "options": "Прокси Caila"},
+            "properties": [
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "links": [],
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "histogram_quantile(0.95, sum by (le) (rate(envoy_operation_duration_seconds_bucket{component=\"llm\",operation=\"caila_exchange\",outcome=\"ok\"}[$__rate_interval])))", "legendFormat": "Бот", "instant": false, "range": true},
+        {"refId": "B", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "histogram_quantile(0.95, sum by (le) (rate(envoy_operation_duration_seconds_bucket{component=\"caila\",operation=\"completion\",outcome=\"2xx\"}[$__rate_interval])))", "legendFormat": "Прокси Caila", "instant": false, "range": true}
+      ]
+    },
+    {
+      "id": 15,
+      "type": "row",
+      "title": "Токены и трафик",
+      "gridPos": {"x": 0, "y": 21, "w": 24, "h": 1},
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Входные токены",
+      "description": "Число входных токенов по отчётам Caila за выбранный период.",
+      "gridPos": {"x": 0, "y": 22, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {"defaults": {"unit": "short", "noValue": "—", "color": {"mode": "fixed", "fixedColor": "blue"}, "decimals": 0}, "overrides": []},
+      "links": [],
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum(increase(envoy_caila_tokens_total{kind=\"prompt\"}[$__range]))", "instant": true, "range": false}
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Выходные токены",
+      "description": "Число токенов генерации по отчётам Caila за выбранный период.",
+      "gridPos": {"x": 6, "y": 22, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {"defaults": {"unit": "short", "noValue": "—", "color": {"mode": "fixed", "fixedColor": "purple"}, "decimals": 0}, "overrides": []},
+      "links": [],
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum(increase(envoy_caila_tokens_total{kind=\"completion\"}[$__range]))", "instant": true, "range": false}
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Всего токенов",
+      "description": "total_tokens из отчётов Caila или сумма входных и выходных, когда провайдер вернул обе части.",
+      "gridPos": {"x": 12, "y": 22, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {"defaults": {"unit": "short", "noValue": "—", "color": {"mode": "fixed", "fixedColor": "blue"}, "decimals": 0}, "overrides": []},
+      "links": [],
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum(increase(envoy_caila_tokens_total{kind=\"total\"}[$__range]))", "instant": true, "range": false}
+      ]
+    },
+    {
+      "id": 16,
+      "type": "stat",
+      "title": "Входные из кеша",
+      "description": "Доля учтённых кешированных токенов среди всех входных. Если Caila сообщает кеш только в части ответов, доля будет занижена.",
+      "gridPos": {"x": 18, "y": 22, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {"defaults": {"unit": "percent", "noValue": "—", "color": {"mode": "fixed", "fixedColor": "green"}, "decimals": 1}, "overrides": []},
+      "links": [],
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "100 * (sum(increase(envoy_caila_tokens_total{kind=\"cached_prompt\"}[$__range]))) / (sum(increase(envoy_caila_tokens_total{kind=\"prompt\"}[$__range])) > 0)", "instant": true, "range": false}
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Расход токенов в минуту",
+      "description": "Входные и выходные токены включают кеш и рассуждение соответственно, когда Caila их сообщает.",
+      "gridPos": {"x": 0, "y": 26, "w": 12, "h": 10},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "—",
+          "color": {"mode": "palette-classic-by-name"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 12, "showPoints": "auto", "spanNulls": false}
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Входные"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]},
+          {
+            "matcher": {"id": "byName", "options": "Выходные"},
+            "properties": [
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}
+            ]
+          },
+          {"matcher": {"id": "byName", "options": "Из кеша"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]},
+          {
+            "matcher": {"id": "byName", "options": "Рассуждение"},
+            "properties": [
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "links": [],
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum(rate(envoy_caila_tokens_total{kind=\"prompt\"}[$__rate_interval])) * 60", "legendFormat": "Входные", "instant": false, "range": true},
+        {"refId": "B", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum(rate(envoy_caila_tokens_total{kind=\"completion\"}[$__rate_interval])) * 60", "legendFormat": "Выходные", "instant": false, "range": true},
+        {"refId": "C", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum(rate(envoy_caila_tokens_total{kind=\"cached_prompt\"}[$__rate_interval])) * 60", "legendFormat": "Из кеша", "instant": false, "range": true},
+        {"refId": "D", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum(rate(envoy_caila_tokens_total{kind=\"reasoning\"}[$__rate_interval])) * 60", "legendFormat": "Рассуждение", "instant": false, "range": true}
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Трафик прокси Caila",
+      "description": "Скорость передачи тел запросов и ответов на прокси Caila.",
+      "gridPos": {"x": 12, "y": 26, "w": 12, "h": 10},
+      "datasource": {"type": "prometheus", "uid": "${prometheus}"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "min": 0,
+          "noValue": "—",
+          "color": {"mode": "palette-classic-by-name"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 12, "showPoints": "auto", "spanNulls": false}
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Запросы"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]},
+          {"matcher": {"id": "byName", "options": "Ответы"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]}
+        ]
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "links": [],
+      "targets": [
+        {"refId": "A", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum(rate(envoy_caila_payload_bytes_total{direction=\"request\"}[$__rate_interval]))", "legendFormat": "Запросы", "instant": false, "range": true},
+        {"refId": "B", "datasource": {"type": "prometheus", "uid": "${prometheus}"}, "editorMode": "code", "expr": "sum(rate(envoy_caila_payload_bytes_total{direction=\"response\"}[$__rate_interval]))", "legendFormat": "Ответы", "instant": false, "range": true}
+      ]
+    },
+    {
+      "id": 17,
+      "type": "row",
+      "title": "Диагностика вызовов",
+      "gridPos": {"x": 0, "y": 36, "w": 24, "h": 1},
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 11,
+      "type": "logs",
+      "title": "Журнал вызовов модели",
+      "description": "До 150 вызовов с учётом фильтров. Раскройте запись для промпта, ответа, HTTP-статуса, токенов и trace_id. Журнал может содержать переписку.",
+      "gridPos": {"x": 0, "y": 37, "w": 24, "h": 16},
+      "datasource": {"type": "loki", "uid": "envoy-loki"},
+      "options": {
+        "showTime": true,
+        "showLevel": false,
+        "showLabels": false,
+        "wrapLogMessage": false,
+        "displayedFields": ["operation", "outcome", "response_status", "duration_ms", "trace_id"],
+        "unwrappedColumns": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      },
+      "links": [
+        {
+          "title": "Найти связанные события",
+          "url": "/d/envoy-logs?var-service=app&from=${__from}&to=${__to}&${log_search:queryparam}",
+          "targetBlank": false
+        }
+      ],
+      "targets": [
+        {"refId": "A", "datasource": {"type": "loki", "uid": "envoy-loki"}, "editorMode": "code", "expr": "{job=\"envoy\", service_name=\"app\"} |= \"model_exchange\" | label_format search_match=`{{ $search := urldecode \"${log_search:percentencode}\" }}{{ or (eq $search \"\") (contains $search (__line__)) }}` | search_match=\"true\" | drop search_match | json event=\"event\", outcome=\"outcome\", operation=\"operation\", response_status=\"response_status\", duration_ms=\"duration_ms\", trace_id=\"trace_id\" | event=\"model_exchange\" | outcome=~${log_outcome:doublequote}", "queryType": "range", "maxLines": 150}
+      ]
+    }
+  ]
+}
