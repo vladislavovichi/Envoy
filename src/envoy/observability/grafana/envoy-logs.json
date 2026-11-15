@@ -1,49 +1,270 @@
 {
   "uid": "envoy-logs",
-  "title": "Envoy Logs",
+  "title": "Envoy · Журналы",
+  "description": "Журналы бота и прокси Caila, признаки сбоев и цепочка обработки сообщений.",
+  "tags": ["Envoy", "Loki"],
   "schemaVersion": 39,
+  "timezone": "browser",
   "time": {"from": "now-1h", "to": "now"},
   "refresh": "30s",
+  "timepicker": {
+    "refresh_intervals": ["15s", "30s", "1m", "5m", "15m", "30m", "1h"]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Сервис",
+        "type": "custom",
+        "query": "Все : app|caila,Бот : app,Прокси Caila : caila",
+        "options": [
+          {"text": "Все", "value": "app|caila", "selected": true},
+          {"text": "Бот", "value": "app", "selected": false},
+          {"text": "Прокси Caila", "value": "caila", "selected": false}
+        ],
+        "current": {"text": "Все", "value": "app|caila"}
+      },
+      {
+        "name": "log_search",
+        "label": "Поиск по журналу",
+        "description": "Введите trace_id или точный фрагмент исходной строки. Регистр учитывается.",
+        "type": "textbox",
+        "query": "",
+        "current": {"text": "", "value": ""}
+      }
+    ]
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "Метрики Caila",
+      "url": "/d/envoy-caila?${log_search:queryparam}",
+      "tooltip": "Запросы, задержки и расход токенов Caila",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    }
+  ],
   "panels": [
     {
-      "id": 2,
-      "title": "Обработка сообщений",
-      "type": "logs",
-      "gridPos": {"h": 18, "w": 24, "x": 0, "y": 0},
+      "id": 3,
+      "type": "stat",
+      "title": "Записи",
+      "description": "Количество записей Loki за выбранный период с учётом фильтров.",
+      "gridPos": {"x": 0, "y": 0, "w": 5, "h": 5},
       "datasource": {"type": "loki", "uid": "envoy-loki"},
-      "options": {
-        "showTime": true,
-        "wrapLogMessage": true,
-        "prettifyLogMessage": true
-      },
+      "fieldConfig": {"defaults": {"unit": "short", "noValue": "—", "color": {"mode": "fixed", "fixedColor": "blue"}, "decimals": 0}, "overrides": []},
+      "links": [],
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"]}},
       "targets": [
+        {"refId": "A", "datasource": {"type": "loki", "uid": "envoy-loki"}, "editorMode": "code", "expr": "sum (count_over_time({job=\"envoy\", service_name=~${service:doublequote}} | label_format search_match=`{{ $search := urldecode \"${log_search:percentencode}\" }}{{ or (eq $search \"\") (contains $search (__line__)) }}` | search_match=\"true\" | drop search_match [$__range]))", "queryType": "instant"}
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Признаки сбоя",
+      "description": "JSON-записи с исключением, типовым именем проблемного события или неуспешным исходом model_exchange.",
+      "gridPos": {"x": 0, "y": 5, "w": 5, "h": 5},
+      "datasource": {"type": "loki", "uid": "envoy-loki"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "—",
+          "color": {"mode": "thresholds"},
+          "decimals": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1e-06}]}
+        },
+        "overrides": []
+      },
+      "links": [],
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "textMode": "value", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [
+        {"refId": "A", "datasource": {"type": "loki", "uid": "envoy-loki"}, "editorMode": "code", "expr": "sum (count_over_time({job=\"envoy\", service_name=~${service:doublequote}} | label_format search_match=`{{ $search := urldecode \"${log_search:percentencode}\" }}{{ or (eq $search \"\") (contains $search (__line__)) }}` | search_match=\"true\" | drop search_match | json event=\"event\", outcome=\"outcome\", exception=\"exception\" | __error__=\"\" | exception!=\"\" or event=~\".*_(failed|error|rejected|expired|not_delivered)\" or (event=\"model_exchange\" and outcome!=\"\" and outcome!=\"ok\") | keep service_name [$__range])) or (sum (count_over_time({job=\"envoy\", service_name=~${service:doublequote}} | label_format search_match=`{{ $search := urldecode \"${log_search:percentencode}\" }}{{ or (eq $search \"\") (contains $search (__line__)) }}` | search_match=\"true\" | drop search_match [$__range])) * 0)", "queryType": "instant"}
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Поток журнала",
+      "description": "Количество записей за шаг графика по сервисам.",
+      "gridPos": {"x": 5, "y": 0, "w": 10, "h": 10},
+      "datasource": {"type": "loki", "uid": "envoy-loki"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "—",
+          "color": {"mode": "palette-classic-by-name"},
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 65,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {"mode": "normal", "group": "logs"}
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "app"},
+            "properties": [
+              {"id": "displayName", "value": "Бот"},
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "caila"},
+            "properties": [
+              {"id": "displayName", "value": "Прокси Caila"},
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "links": [],
+      "interval": "1m",
+      "targets": [
+        {"refId": "A", "datasource": {"type": "loki", "uid": "envoy-loki"}, "editorMode": "code", "expr": "sum by (service_name) (count_over_time({job=\"envoy\", service_name=~${service:doublequote}} | label_format search_match=`{{ $search := urldecode \"${log_search:percentencode}\" }}{{ or (eq $search \"\") (contains $search (__line__)) }}` | search_match=\"true\" | drop search_match [$__auto]))", "legendFormat": "{{service_name}}", "queryType": "range"}
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Признаки сбоев по времени",
+      "description": "Количество проблемных JSON-записей за шаг графика. Поток журнала помогает проверить наличие данных.",
+      "gridPos": {"x": 15, "y": 0, "w": 9, "h": 10},
+      "datasource": {"type": "loki", "uid": "envoy-loki"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "—",
+          "color": {"mode": "palette-classic-by-name"},
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 65,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {"mode": "normal", "group": "logs"}
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "app"},
+            "properties": [
+              {"id": "displayName", "value": "Бот"},
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "caila"},
+            "properties": [
+              {"id": "displayName", "value": "Прокси Caila"},
+              {"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "links": [
         {
-          "refId": "A",
-          "datasource": {"type": "loki", "uid": "envoy-loki"},
-          "editorMode": "code",
-          "expr": "{job=\"envoy\", service_name=\"app\"} | json event=\"event\" | event=~\"user_message_received|model_exchange|intent_translated|meeting_draft_extracted|bot_message_sent|intent_translation_failed|update_failed\"",
-          "queryType": "range"
+          "title": "Открыть проблемные записи",
+          "url": "/d/envoy-logs?viewPanel=6&${service:queryparam}&from=${__from}&to=${__to}&${log_search:queryparam}",
+          "targetBlank": false
         }
+      ],
+      "interval": "1m",
+      "targets": [
+        {"refId": "A", "datasource": {"type": "loki", "uid": "envoy-loki"}, "editorMode": "code", "expr": "sum by (service_name) (count_over_time({job=\"envoy\", service_name=~${service:doublequote}} | label_format search_match=`{{ $search := urldecode \"${log_search:percentencode}\" }}{{ or (eq $search \"\") (contains $search (__line__)) }}` | search_match=\"true\" | drop search_match | json event=\"event\", outcome=\"outcome\", exception=\"exception\" | __error__=\"\" | exception!=\"\" or event=~\".*_(failed|error|rejected|expired|not_delivered)\" or (event=\"model_exchange\" and outcome!=\"\" and outcome!=\"ok\") | keep service_name [$__auto]))", "legendFormat": "{{service_name}}", "queryType": "range"}
       ]
     },
     {
       "id": 1,
-      "title": "Логи бота и Caila",
       "type": "logs",
-      "gridPos": {"h": 24, "w": 24, "x": 0, "y": 18},
+      "title": "Журнал бота и прокси",
+      "description": "До 300 последних записей. Раскройте строку для полей JSON или скопируйте trace_id в поле поиска.",
+      "gridPos": {"x": 0, "y": 10, "w": 24, "h": 15},
       "datasource": {"type": "loki", "uid": "envoy-loki"},
       "options": {
         "showTime": true,
-        "wrapLogMessage": true,
-        "prettifyLogMessage": true
+        "showLevel": false,
+        "showLabels": false,
+        "wrapLogMessage": false,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
       },
+      "links": [],
       "targets": [
+        {"refId": "A", "datasource": {"type": "loki", "uid": "envoy-loki"}, "editorMode": "code", "expr": "{job=\"envoy\", service_name=~${service:doublequote}} | label_format search_match=`{{ $search := urldecode \"${log_search:percentencode}\" }}{{ or (eq $search \"\") (contains $search (__line__)) }}` | search_match=\"true\" | drop search_match", "queryType": "range", "maxLines": 300}
+      ]
+    },
+    {
+      "id": 6,
+      "type": "logs",
+      "title": "Проблемные записи",
+      "description": "До 150 записей, которые учитывает счётчик признаков сбоев: исключения, проблемные события и сбои вызовов модели.",
+      "gridPos": {"x": 0, "y": 25, "w": 24, "h": 12},
+      "datasource": {"type": "loki", "uid": "envoy-loki"},
+      "options": {
+        "showTime": true,
+        "showLevel": false,
+        "showLabels": false,
+        "wrapLogMessage": false,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      },
+      "links": [
         {
-          "refId": "A",
+          "title": "Открыть вызовы Caila",
+          "url": "/d/envoy-caila?viewPanel=11&from=${__from}&to=${__to}&${log_search:queryparam}",
+          "targetBlank": false
+        }
+      ],
+      "targets": [
+        {"refId": "A", "datasource": {"type": "loki", "uid": "envoy-loki"}, "editorMode": "code", "expr": "{job=\"envoy\", service_name=~${service:doublequote}} | label_format search_match=`{{ $search := urldecode \"${log_search:percentencode}\" }}{{ or (eq $search \"\") (contains $search (__line__)) }}` | search_match=\"true\" | drop search_match | json event=\"event\", outcome=\"outcome\", exception=\"exception\" | __error__=\"\" | exception!=\"\" or event=~\".*_(failed|error|rejected|expired|not_delivered)\" or (event=\"model_exchange\" and outcome!=\"\" and outcome!=\"ok\")", "queryType": "range", "maxLines": 150}
+      ]
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "Цепочка обработки сообщений",
+      "gridPos": {"x": 0, "y": 37, "w": 24, "h": 1},
+      "collapsed": true,
+      "panels": [
+        {
+          "id": 2,
+          "type": "logs",
+          "title": "События обработки сообщения",
+          "description": "Входящее сообщение, вызов модели, распознанное намерение, черновик встречи и ответ. Вставьте trace_id для поиска по диалогу.",
+          "gridPos": {"x": 0, "y": 38, "w": 24, "h": 14},
           "datasource": {"type": "loki", "uid": "envoy-loki"},
-          "editorMode": "code",
-          "expr": "{job=\"envoy\", service_name=~\"app|caila\"}",
-          "queryType": "range"
+          "options": {
+            "showTime": true,
+            "showLevel": false,
+            "showLabels": false,
+            "wrapLogMessage": false,
+            "prettifyLogMessage": false,
+            "enableLogDetails": true,
+            "dedupStrategy": "none",
+            "sortOrder": "Descending"
+          },
+          "links": [],
+          "targets": [
+            {"refId": "A", "datasource": {"type": "loki", "uid": "envoy-loki"}, "editorMode": "code", "expr": "{job=\"envoy\", service_name=~${service:doublequote}} | label_format search_match=`{{ $search := urldecode \"${log_search:percentencode}\" }}{{ or (eq $search \"\") (contains $search (__line__)) }}` | search_match=\"true\" | drop search_match | json event=\"event\" | event=~\"user_message_received|model_exchange|intent_translated|meeting_draft_extracted|bot_message_sent|intent_translation_failed|update_failed\"", "queryType": "range", "maxLines": 150}
+          ]
         }
       ]
     }

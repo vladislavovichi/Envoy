@@ -6,3 +6,5 @@ datasources:
     access: proxy
     url: $ENVOY_PROMETHEUS_URL
     editable: false
+    jsonData:
+      timeInterval: 15s
