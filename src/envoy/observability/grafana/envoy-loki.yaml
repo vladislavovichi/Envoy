@@ -4,5 +4,5 @@ datasources:
     uid: envoy-loki
     type: loki
     access: proxy
-    url: http://loki:3100
+    url: $ENVOY_LOKI_URL
     editable: false
