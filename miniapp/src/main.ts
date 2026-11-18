@@ -1,5 +1,6 @@
 import { ApiClient, ApiError, type ActiveStatus } from "./api";
 import { adminPanels } from "./admin";
+import { adminAccess } from "./admin-access";
 import { MiniApp, SIGNING_UNAVAILABLE, type PendingConfirmation } from "./app";
 import { showCalendar } from "./calendar";
 import { OwnerKey } from "./crypto";
@@ -143,7 +144,9 @@ async function start(root: HTMLElement): Promise<void> {
   root.replaceChildren(editor);
   const adminEntry = new URLSearchParams(location.search).get("view") === "admin";
   let editorLoad: Promise<void> | undefined;
-  const openEditor = () => editorLoad ??= showEditor(editor, api, telegram);
+  const access = adminAccess(api, accessLost);
+  access.hidden = true;
+  const openEditor = () => editorLoad ??= showEditor(editor, api, telegram, access);
   if (adminEntry) {
     editor.append(element("p", "Загружаем настройки…", { class: "content notice", role: "status" }));
   } else {
@@ -157,12 +160,17 @@ async function start(root: HTMLElement): Promise<void> {
   }
 
   const tabs = element("nav", undefined, { class: "admin-tabs app-tabs", "aria-label": "Разделы Envoy" });
-  const panels = adminPanels(api, admin, () => {
+  const panels = adminPanels(api, admin, accessLost);
+  access.hidden = false;
+  panels.settings.append(adminAccess(api, accessLost));
+
+  function accessLost(): void {
+    access.hidden = true;
     select(editor);
     tabs.remove();
     panels.settings.remove();
     panels.metrics.remove();
-  });
+  }
   const views = [
     { label: "Встреча", panel: editor },
     { label: "Настройки", panel: panels.settings },
@@ -199,7 +207,7 @@ function page(root: HTMLElement, title: string, message: string) {
   return { content, header, loading };
 }
 
-async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramWebApp): Promise<void> {
+async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramWebApp, adminSection: HTMLElement): Promise<void> {
   const { content, header, loading } = page(root, "Условия встречи", "Загружаем условия…");
   const { secure, device } = stores(telegram);
   const key = new OwnerKey(secure);
@@ -255,7 +263,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
     if (feedback.textContent) announce("");
   });
 
-  const agent = disclosure("Доступ агента");
+  const agent = disclosure("Переговоры между агентами");
   const agentContent = element("div", undefined, { class: "disclosure-content" });
   agent.append(agentContent);
   const dialog = element("dialog", undefined, { "aria-labelledby": "dialog-title", class: "confirmation" });
@@ -428,7 +436,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
       agentContent.append(copy);
     }
     if (status.mandate?.attestation === "owner" && !valid) {
-      const grant = button("Выдать доступ");
+      const grant = button("Разрешить переговоры");
       operation(grant, () => withKey(async () => {
         confirm(await app.prepare("delegate"), "Подписать доступ", "Доступ выдан.", [
           element("p", `Агент сможет вести переговоры по версии ${status.mandate!.version}.`),
@@ -437,7 +445,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
       agentContent.append(grant);
     }
     if (access) {
-      const revoke = button("Отозвать доступ");
+      const revoke = button("Отозвать разрешение");
       operation(revoke, () => withKey(async () => {
         confirm(await app.prepare("revoke_key"), "Подписать отзыв", "Доступ отозван.", [
           element("p", "Агент потеряет выданный ему доступ к переговорам."),
@@ -486,7 +494,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
     });
   }
   renderStatus(initial);
-  content.prepend(editor.node, active, activeDetails, agent);
+  content.prepend(editor.node, active, activeDetails, adminSection, agent);
   root.append(controls, dialog);
 }
 

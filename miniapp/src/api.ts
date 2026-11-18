@@ -16,6 +16,12 @@ export interface AdminSettings extends SummarySettings {
   grafana_url: string | null;
 }
 
+export interface DirectoryUser {
+  user_id: number;
+  name: string | null;
+  username: string | null;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -50,6 +56,19 @@ export class ApiClient {
 
   adminSettings(): Promise<AdminSettings> {
     return this.request("/miniapp/admin/settings");
+  }
+
+  adminUsers(admins: boolean, query: string, after: number): Promise<{ users: DirectoryUser[]; more: boolean }> {
+    const params = new URLSearchParams({ admins: admins ? "1" : "0", q: query, after: String(after) });
+    return this.request(`/miniapp/admin/users?${params}`);
+  }
+
+  resetInvites(): Promise<{ reset: boolean }> {
+    return this.request("/miniapp/admin/invites", { method: "DELETE" });
+  }
+
+  setAdmin(userId: number, enabled: boolean): Promise<{ admin: boolean }> {
+    return this.request(`/miniapp/admin/users/${userId}`, { method: enabled ? "PUT" : "DELETE" });
   }
 
   updateAdminSettings(changes: Partial<SummarySettings>): Promise<AdminSettings> {

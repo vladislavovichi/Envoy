@@ -2,7 +2,7 @@ import base64
 import hmac
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -14,6 +14,7 @@ import structlog
 from aiohttp import web
 from pydantic import TypeAdapter, ValidationError
 
+from envoy.app.admin_invites import PAGE_SIZE
 from envoy.app.owner_signing import (
     ActivateMandate,
     CancelMandate,
@@ -446,6 +447,11 @@ class OwnerApi:
         if self._access is not None and self._summary_settings is not None:
             app.router.add_get("/miniapp/admin/settings", self._http_admin_settings)
             app.router.add_patch("/miniapp/admin/settings", self._http_admin_settings)
+            app.router.add_delete("/miniapp/admin/invites", self._http_reset_invites)
+            app.router.add_get("/miniapp/admin/users", self._http_admin_users)
+            path = r"/miniapp/admin/users/{user_id:[1-9][0-9]{0,15}}"
+            app.router.add_put(path, self._http_admin_users)
+            app.router.add_delete(path, self._http_admin_users)
         app.router.add_get("/miniapp/mandates/schema", self._http_schema)
         app.router.add_get("/miniapp/mandates/active", self._http_active)
         app.router.add_post("/miniapp/challenges", self._http_challenge)
@@ -473,6 +479,44 @@ class OwnerApi:
         elif owner not in self._owners:
             raise web.HTTPUnauthorized()
         return owner
+
+    async def _http_reset_invites(self, request: web.Request) -> web.Response:
+        actor = self._user(request).id
+        access = self._access
+        assert access is not None
+        if not await access.is_admin(actor):
+            raise web.HTTPForbidden()
+        await access.admin_invites.reset_invites()
+        logger.info("admin_invites_reset", actor=actor)
+        return web.json_response({"reset": True}, headers={"Cache-Control": "no-store"})
+
+    async def _http_admin_users(self, request: web.Request) -> web.Response:
+        actor = self._user(request).id
+        access = self._access
+        assert access is not None
+        if not await access.is_admin(actor):
+            raise web.HTTPForbidden()
+        protected = access.admins | {actor}
+        store = access.admin_invites
+        headers = {"Cache-Control": "no-store"}
+        if "user_id" in request.match_info:
+            target = int(request.match_info["user_id"])
+            if target in protected:
+                raise web.HTTPForbidden()
+            enabled = request.method == "PUT"
+            if not await store.set_admin(target, enabled):
+                raise web.HTTPNotFound()
+            logger.info("admin_access_updated", actor=actor, target=target, granted=enabled)
+            return web.json_response({"admin": enabled}, headers=headers)
+        query = request.query.get("q", "").strip().removeprefix("@")
+        after = request.query.get("after", "0")
+        if len(query) > 160 or len(after) > 16 or not after.isascii() or not after.isdecimal():
+            raise web.HTTPBadRequest()
+        users = await store.users(request.query.get("admins") == "1", query, protected, int(after))
+        return web.json_response(
+            {"users": [asdict(user) for user in users[:PAGE_SIZE]], "more": len(users) > PAGE_SIZE},
+            headers=headers,
+        )
 
     async def _http_admin_settings(self, request: web.Request) -> web.Response:
         user = self._user(request)

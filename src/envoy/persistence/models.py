@@ -342,6 +342,14 @@ class AdminInviteRow(Base):
     __tablename__ = "admin_invites"
     digest: Mapped[bytes] = mapped_column(LargeBinary, primary_key=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    issuer_id: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class PersonalUserRow(Base):
+    __tablename__ = "personal_users"
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    name: Mapped[str | None] = mapped_column(String(160))
+    username: Mapped[str | None] = mapped_column(String(64))
 
 
 class SummarySettingsRow(Base):

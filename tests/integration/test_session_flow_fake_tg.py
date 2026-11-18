@@ -387,3 +387,41 @@ async def test_journal_entries_verify(place: str) -> None:
     assert OWNER_USER == record.owner_chat_id
     assert not any(isinstance(event, ChecklistOpened) for event in await harness.events())
     assert ((await harness.view()).agreed is not None) == (place == "office")
+
+
+@pytest.mark.parametrize("stop", [True, False])
+async def test_business_text_only_during_negotiation(stop):
+    from structlog.testing import capture_logs
+
+    from envoy.app.runtime import Runtime
+
+    harness = build_harness()
+    await harness.connect()
+    await harness.activate()
+    offer = "в офисе в девять"
+    harness.llm.add(message_is(offer), propose(SLOTS[0].isoformat(), "office"))
+
+    class Source:
+        async def updates(self):
+            for _ in range(25):
+                yield harness.business(COUNTERPART, "до начала")
+                yield harness.business(OWNER_USER, "личная переписка")
+            yield harness.business(OWNER_USER, "/envoy")
+            yield harness.business(COUNTERPART, "другой чат", chat_id=99999)
+            if stop:
+                yield harness.business(OWNER_USER, "/stop")
+            else:
+                yield harness.business(COUNTERPART, offer)
+            yield harness.business(COUNTERPART, "после завершения")
+
+    runtime = Runtime(Source(), harness.pipeline.processor, None, None, harness.clock)
+    with capture_logs() as logs:
+        await runtime._updates()
+    assert not any(row["event"] == "update_failed" for row in logs)
+    messages = [row["message"] for row in logs if row["event"] == "user_message_received"]
+    assert messages == ([] if stop else [offer])
+    assert len(harness.llm.requests) == (0 if stop else 1)
+    for private in ("до начала", "личная переписка", "другой чат", "после завершения"):
+        assert private not in str(logs)
+        assert all(private not in request.data for request in harness.llm.requests)
+    assert ((await harness.view()).agreed is not None) == (not stop)
