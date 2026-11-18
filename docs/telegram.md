@@ -87,13 +87,18 @@ Grafana и управление доступом к ней настраиваю�
 
 Чтобы запустить Grafana через CLI, задайте `GRAFANA_ADMIN_PASSWORD` в `.env`
 каталога установки или в окружении и выполните `envoy up grafana`. Команда
-запустит Loki и Alloy, а Grafana автоматически получит источник Loki и дашборды
-**Envoy · Журналы** и **Envoy · Caila**. Откройте `http://localhost:8081/` на хосте и войдите как `admin`.
+запустит Loki, Alloy, Prometheus и Grafana. Grafana автоматически получит оба
+источника данных и дашборды **Envoy · Журналы** и **Envoy · Caila**. Откройте
+`http://localhost:8081/` на хосте и войдите как `admin`. На Docker Desktop
+для CLI требуется включить [host networking](https://docs.docker.com/engine/network/drivers/host/#docker-desktop).
+Если бот и прокси уже запущены, после обновления выполните `envoy restart all`,
+чтобы они начали отдавать метрики на настроенных портах.
 Для публикации через HTTPS-прокси на том же хосте задайте `GRAFANA_ROOT_URL`,
 например `https://grafana.example.org/`, и выполните `envoy restart grafana`.
 Используйте `envoy status grafana`, `envoy logs grafana` и `envoy stop grafana`
-для управления. Если локальные порты заняты, задайте `GRAFANA_PORT` и
-`ENVOY_LOKI_PORT` в `.env`.
+для управления. Если локальные порты заняты, задайте `GRAFANA_PORT`,
+`ENVOY_LOKI_PORT` или `ENVOY_PROMETHEUS_PORT` в `.env` (по умолчанию 8081,
+3100 и 9091 соответственно).
 
 В **Envoy · Журналы** (`/d/envoy-logs`) выберите бота или прокси Caila и сузьте
 период на графике. **Проблемные записи** показывают исключения, события с
@@ -101,12 +106,11 @@ Grafana и управление доступом к ней настраиваю�
 записи в **Поиск по журналу**, чтобы увидеть события того же диалога. Ссылка
 рядом с **Признаки сбоев по времени** открывает эти записи за выбранный период.
 
-В **Envoy · Caila** (`/d/envoy-caila`) выберите источник **Prometheus**. Сверху
+В **Envoy · Caila** (`/d/envoy-caila`) по умолчанию выбран **Envoy Prometheus**. Сверху
 показаны вызовы, доля сбоев и p95 успешных вызовов. Ссылки на панелях **Сбои**
 и **Сбои по причинам** открывают журнал с фильтром по неуспешным исходам. В разделе
 **Токены и трафик** видны данные прокси. Кеш и токены рассуждения появляются,
-если их сообщает провайдер. При запуске через CLI добавьте существующий
-Prometheus в источники Grafana, если его там ещё нет. Compose-оверлей
+если их сообщает провайдер. Compose-оверлей
 `docker/compose.grafana.logs.yaml` добавляет **Envoy Prometheus** автоматически с
 адресом `http://prometheus:9090`. Для отдельного сервера задайте
 `ENVOY_PROMETHEUS_URL` с адресом, доступным из Grafana.
@@ -140,9 +144,10 @@ SQLite через `envoy caila export`.
 `make up` запускает Prometheus вместе с ботом. Его интерфейс доступен на
 `127.0.0.1:9090`. Конфигурация сбора находится в
 [файле Prometheus](../docker/prometheus.yml). История хранится в Docker volume
-до 15 дней. При запуске без Compose можно задать `metrics_port` для бота и
-`caila_metrics_port` для Caila. Оба сервера предоставляют `/metrics` на
-`metrics_host`, по умолчанию `127.0.0.1`.
+до 15 дней. При CLI-установке с `GRAFANA_ADMIN_PASSWORD` бот и Caila по
+умолчанию отдают метрики на портах 9108 и 9109. Настройки `metrics_port` и
+`caila_metrics_port` в `envoy.toml` переопределяют эти порты. Оба сервера
+предоставляют `/metrics` на `metrics_host`, по умолчанию `127.0.0.1`.
 
 `envoy_operations_total` и `envoy_operation_duration_seconds` показывают
 число, исход и задержки операций Telegram, Mini App, Caila, PostgreSQL и фоновых задач.
