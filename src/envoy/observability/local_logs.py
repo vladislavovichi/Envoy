@@ -4,17 +4,22 @@ from hashlib import sha256
 from pathlib import Path
 
 from dotenv import dotenv_values
+from pydantic_settings import TomlConfigSettingsSource
+
+from envoy.app.settings import GRAFANA_METRICS_PORTS, CailaSettings, MetricsConfig
 
 
 class LocalLogs:
     def __init__(self, directory: Path) -> None:
         directory = directory.resolve()
         self._project = f"envoy-logs-{sha256(os.fsencode(directory)).hexdigest()[:16]}"
+        self._settings_file = directory / "envoy.toml"
         self._log_dir = directory / ".envoy"
         settings = dotenv_values(directory / ".env", interpolate=False) | os.environ
         self._loki_port = settings.get("ENVOY_LOKI_PORT") or "3100"
         self._grafana_port = settings.get("GRAFANA_PORT") or "8081"
         self._grafana_password = settings.get("GRAFANA_ADMIN_PASSWORD") or ""
+        self._prometheus_port = settings.get("ENVOY_PROMETHEUS_PORT") or "9091"
         self._grafana_url = (
             settings.get("GRAFANA_ROOT_URL") or f"http://localhost:{self._grafana_port}/"
         )
@@ -23,7 +28,7 @@ class LocalLogs:
     def grafana_configured(self) -> bool:
         return bool(self._grafana_password)
 
-    def _run(self, *args: str, grafana: bool = False) -> str:
+    def _run(self, *args: str, grafana: bool = False, targets: dict[str, str] | None = None) -> str:
         project = f"{self._project}-grafana" if grafana else self._project
         filename = "grafana.compose.yaml" if grafana else "logging.compose.yaml"
         command = [
@@ -43,12 +48,14 @@ class LocalLogs:
         }
         if grafana:
             env |= {
-                "ENVOY_LOKI_NETWORK": f"{self._project}_default",
+                "ENVOY_PROMETHEUS_PORT": self._prometheus_port,
                 "GRAFANA_ADMIN_PASSWORD": self._grafana_password,
                 "GRAFANA_PORT": self._grafana_port,
                 "GRAFANA_ROOT_URL": self._grafana_url,
                 "GRAFANA_COOKIE_SECURE": str(self._grafana_url.startswith("https://")).lower(),
             }
+        if targets is not None:
+            env |= targets
         try:
             return subprocess.run(
                 command,
@@ -72,20 +79,37 @@ class LocalLogs:
         self._log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._run("up", "-d", "--remove-orphans")
 
+    def _prometheus_targets(self) -> dict[str, str]:
+        config = TomlConfigSettingsSource(CailaSettings, toml_file=self._settings_file).toml_data
+        metrics = MetricsConfig.model_validate(
+            GRAFANA_METRICS_PORTS
+            | {key: config[key] for key in MetricsConfig.model_fields if key in config}
+        )
+        host = {"0.0.0.0": "127.0.0.1", "::": "::1", "": "127.0.0.1"}.get(
+            metrics.metrics_host, metrics.metrics_host
+        )
+        if ":" in host:
+            host = f"[{host}]"
+        return {
+            "ENVOY_BOT_METRICS_TARGET": f"{host}:{metrics.metrics_port}",
+            "ENVOY_CAILA_METRICS_TARGET": f"{host}:{metrics.caila_metrics_port}",
+        }
+
     def start_grafana(self, *, restarting: bool = False) -> None:
         if not self.grafana_configured:
             raise ValueError("Set GRAFANA_ADMIN_PASSWORD in .env or in the environment.")
+        targets = self._prometheus_targets()
         if restarting:
             self.stop(grafana=True)
         self.start()
-        self._run("up", "--wait", "--wait-timeout", "90", grafana=True)
+        self._run("up", "--wait", "--wait-timeout", "90", grafana=True, targets=targets)
 
     def stop(self, *, volumes: bool = False, grafana: bool = False) -> None:
         self._run(*(("down", "--volumes") if volumes else ("stop",)), grafana=grafana)
 
     def grafana_status(self) -> str:
-        status = self._run("ps", "--all", "--format", "{{.Status}}", grafana=True)
+        status = self._run("ps", "--all", "--format", "{{.Status}}", "grafana", grafana=True)
         return status.strip() or "stopped (no container)"
 
     def grafana_logs(self) -> str:
-        return self._run("logs", "--no-color", "--tail", "100", grafana=True)
+        return self._run("logs", "--no-color", "--tail", "100", "grafana", grafana=True)

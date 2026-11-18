@@ -12,7 +12,14 @@
   },
   "templating": {
     "list": [
-      {"name": "prometheus", "label": "Prometheus", "type": "datasource", "query": "prometheus", "refresh": 1},
+      {
+        "name": "prometheus",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "refresh": 1,
+        "current": {"text": "Envoy Prometheus", "value": "envoy-prometheus"}
+      },
       {
         "name": "log_outcome",
         "label": "Исход в журнале",

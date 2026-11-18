@@ -422,18 +422,24 @@ def test_stop_removes_only_selected_docker_volumes(tmp_path, monkeypatch):
     assert commands[1] == f"{commands[2]}-grafana"
 
 
-def test_grafana_lifecycle_uses_installation_loki_and_its_own_volume(tmp_path, monkeypatch):
+def test_grafana_lifecycle_uses_installation_logs_and_metrics(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("GRAFANA_ADMIN_PASSWORD", raising=False)
     monkeypatch.delenv("GRAFANA_ROOT_URL", raising=False)
     monkeypatch.delenv("GRAFANA_PORT", raising=False)
+    monkeypatch.delenv("ENVOY_LOKI_PORT", raising=False)
+    monkeypatch.delenv("ENVOY_PROMETHEUS_PORT", raising=False)
     commands = []
 
     def docker(command, *, env, **kwargs):
         project = command[5]
         action = command[8:]
         if project.endswith("-grafana"):
-            assert env["ENVOY_LOKI_NETWORK"] == f"{project.removesuffix('-grafana')}_default"
+            assert env["ENVOY_LOKI_PORT"] == "13100"
+            assert env["ENVOY_PROMETHEUS_PORT"] == "19091"
+            if action[0] == "up":
+                assert env["ENVOY_BOT_METRICS_TARGET"] == "[::1]:19108"
+                assert env["ENVOY_CAILA_METRICS_TARGET"] == "[::1]:9109"
             assert env["GRAFANA_ADMIN_PASSWORD"] == "example-grafana-password"
             assert env["GRAFANA_ROOT_URL"] == "http://localhost:8081/"
             assert env["GRAFANA_COOKIE_SECURE"] == "false"
@@ -448,7 +454,11 @@ def test_grafana_lifecycle_uses_installation_loki_and_its_own_volume(tmp_path, m
     assert "GRAFANA_ADMIN_PASSWORD" in result.output
     assert commands == []
 
-    (tmp_path / ".env").write_text("GRAFANA_ADMIN_PASSWORD=example-grafana-password\n")
+    (tmp_path / ".env").write_text(
+        "GRAFANA_ADMIN_PASSWORD=example-grafana-password\n"
+        "ENVOY_LOKI_PORT=13100\nENVOY_PROMETHEUS_PORT=19091\n"
+    )
+    (tmp_path / "envoy.toml").write_text('metrics_host = "::"\nmetrics_port = 19108\n')
     for args, expected in (
         (["up", "grafana"], "Grafana is running."),
         (["status", "grafana"], "Grafana: Up (healthy)"),
@@ -466,8 +476,8 @@ def test_grafana_lifecycle_uses_installation_loki_and_its_own_volume(tmp_path, m
     assert commands == [
         (loki, ["up", "-d", "--remove-orphans"]),
         (grafana, ["up", "--wait", "--wait-timeout", "90"]),
-        (grafana, ["ps", "--all", "--format", "{{.Status}}"]),
-        (grafana, ["logs", "--no-color", "--tail", "100"]),
+        (grafana, ["ps", "--all", "--format", "{{.Status}}", "grafana"]),
+        (grafana, ["logs", "--no-color", "--tail", "100", "grafana"]),
         (grafana, ["stop"]),
         (loki, ["up", "-d", "--remove-orphans"]),
         (grafana, ["up", "--wait", "--wait-timeout", "90"]),
