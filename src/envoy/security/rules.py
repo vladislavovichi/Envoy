@@ -2,6 +2,7 @@ from collections.abc import Mapping
 
 from envoy.domain.events import ActionKind
 from envoy.domain.session import SessionState
+from envoy.execution.deposit_terms import deposit_is_mandatory
 from envoy.security.authorizer import Action, Allow, AuthContext, Deny, Escalate, Verdict
 
 ALLOWED_ACTIONS: Mapping[SessionState, frozenset[ActionKind]] = {
@@ -69,6 +70,42 @@ class EscalationRule:
             and "accept_deal" in ctx.mandate.escalation.always
             and (action.offer is None or action.offer.hash() not in ctx.approved)
         ):
+            return Escalate("confirm_action")
+        return None
+
+
+class DepositRequiredRule:
+    def evaluate(self, action: Action, ctx: AuthContext) -> Verdict | None:
+        if action.kind != "accept_offer" or ctx.deposit is not None:
+            return None
+        if deposit_is_mandatory(ctx.mandate.deposit):
+            return Deny("deposit_unavailable")
+        return None
+
+
+class DepositWithinLimit:
+    def evaluate(self, action: Action, ctx: AuthContext) -> Verdict | None:
+        if action.kind != "accept_offer" or ctx.deposit is None:
+            return None
+        if ctx.deposit.amount > ctx.mandate.limits.max_deposit:
+            return Deny("deposit_over_limit")
+        return None
+
+
+class ProviderMatchesGoods:
+    def evaluate(self, action: Action, ctx: AuthContext) -> Verdict | None:
+        if action.kind != "accept_offer" or ctx.deposit is None:
+            return None
+        if ctx.provider is None or ctx.deposit.goods not in ctx.provider.goods:
+            return Deny("provider_goods_mismatch")
+        return None
+
+
+class DepositRequiresOwner:
+    def evaluate(self, action: Action, ctx: AuthContext) -> Verdict | None:
+        if action.kind != "accept_offer" or ctx.deposit is None:
+            return None
+        if action.offer is None or action.offer.hash() not in ctx.approved:
             return Escalate("confirm_action")
         return None
 

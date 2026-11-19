@@ -8,7 +8,8 @@ Coordinator == "A"
 Participant == "B"
 TieWinner == "A"
 Other(p) == IF p = "A" THEN "B" ELSE "A"
-Settled == {"EXEC", "ABORTED", "REVOKED", "DISPUTED", "CLOSED"}
+Settled == {"EXEC", "ABORTED", "REVOKED", "DISPUTED", "RESOLVED", "CLOSED"}
+Bargaining == {"PRIV", "NEG"}
 
 VARIABLES phase, lastSent, lastRecv, answered, agreed, myReady, peerReady,
           decision, msgs, used, checklist, accepts
@@ -19,7 +20,7 @@ vars == <<phase, lastSent, lastRecv, answered, agreed, myReady, peerReady,
 Msg(t, to, h, pv, d) == [type |-> t, to |-> to, hash |-> h, prev |-> pv, d |-> d]
 
 Init ==
-    /\ phase = [p \in Sides |-> "NEG"]
+    /\ phase \in [Sides -> Bargaining]
     /\ lastSent = [p \in Sides |-> None]
     /\ lastRecv = [p \in Sides |-> None]
     /\ answered = [p \in Sides |-> {}]
@@ -34,6 +35,15 @@ Init ==
 
 Send(m) == msgs' = msgs \cup {m}
 
+EndPrivacy(p) ==
+    /\ phase[p] = "PRIV"
+    /\ phase' = [phase EXCEPT ![p] = "NEG"]
+    /\ UNCHANGED <<lastSent, lastRecv, answered, agreed, myReady, peerReady, decision, msgs,
+                   used, checklist, accepts>>
+
+NoOfferWhilePrivate ==
+    \A p \in Sides : phase[p] = "PRIV" => used[p] = {} /\ agreed[p] = None
+
 Offer(p, o) ==
     /\ phase[p] = "NEG"
     /\ o \notin used[p]
@@ -47,12 +57,13 @@ Offer(p, o) ==
     /\ UNCHANGED <<phase, agreed, myReady, peerReady, decision, checklist, accepts>>
 
 RecvOffer(p, m) ==
-    /\ m.type = "offer" /\ m.to = p /\ phase[p] = "NEG"
+    /\ m.type = "offer" /\ m.to = p /\ phase[p] \in Bargaining
     /\ m.hash \notin answered[p] /\ m.hash # lastRecv[p]
     /\ ~(lastSent[p] # None /\ m.prev # lastSent[p] /\ p = TieWinner)
     /\ lastSent' = [lastSent EXCEPT ![p] = None]
     /\ lastRecv' = [lastRecv EXCEPT ![p] = m.hash]
-    /\ UNCHANGED <<phase, answered, agreed, myReady, peerReady, decision, msgs, used,
+    /\ phase' = [phase EXCEPT ![p] = "NEG"]
+    /\ UNCHANGED <<answered, agreed, myReady, peerReady, decision, msgs, used,
                    checklist, accepts>>
 
 Accept(p) ==
@@ -74,14 +85,14 @@ RecvAccept(p, m) ==
                    checklist, accepts>>
 
 Reject(p) ==
-    /\ phase[p] = "NEG"
+    /\ phase[p] \in Bargaining
     /\ phase' = [phase EXCEPT ![p] = "CLOSED"]
     /\ Send(Msg("reject", Other(p), None, None, None))
     /\ UNCHANGED <<lastSent, lastRecv, answered, agreed, myReady, peerReady, decision, used,
                    checklist, accepts>>
 
 RecvRejectWhileNegotiating(p, m) ==
-    /\ m.type = "reject" /\ m.to = p /\ phase[p] = "NEG"
+    /\ m.type = "reject" /\ m.to = p /\ phase[p] \in Bargaining
     /\ phase' = [phase EXCEPT ![p] = "CLOSED"]
     /\ UNCHANGED <<lastSent, lastRecv, answered, agreed, myReady, peerReady, decision, msgs,
                    used, checklist, accepts>>
@@ -184,6 +195,15 @@ RecvDispute(p, m) ==
     /\ UNCHANGED <<lastSent, lastRecv, answered, agreed, myReady, peerReady, decision, msgs,
                    used, checklist, accepts>>
 
+Resolve(p) ==
+    /\ phase[p] = "DISPUTED"
+    /\ phase' = [phase EXCEPT ![p] = "RESOLVED"]
+    /\ UNCHANGED <<lastSent, lastRecv, answered, agreed, myReady, peerReady, decision, msgs,
+                   used, checklist, accepts>>
+
+DisputeNeedsAgreement ==
+    \A p \in Sides : phase[p] \in {"DISPUTED", "RESOLVED"} => agreed[p] # None
+
 Drop(m) ==
     /\ msgs' = msgs \ {m}
     /\ UNCHANGED <<phase, lastSent, lastRecv, answered, agreed, myReady, peerReady, decision,
@@ -196,7 +216,7 @@ Quiescent ==
 
 Next ==
     \/ \E p \in Sides, o \in Offers : Offer(p, o)
-    \/ \E p \in Sides : Accept(p) \/ Reject(p) \/ Dispute(p)
+    \/ \E p \in Sides : Accept(p) \/ Reject(p) \/ Dispute(p) \/ EndPrivacy(p) \/ Resolve(p)
     \/ \E p \in Sides, m \in msgs :
           RecvOffer(p, m) \/ RecvAccept(p, m) \/ RecvRejectWhileNegotiating(p, m)
           \/ RecvDispute(p, m)

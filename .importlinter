@@ -11,6 +11,8 @@ source_modules =
     envoy.domain
     envoy.ports
     envoy.protocol
+    envoy.privacy
+    envoy.payments
     envoy.crypto
     envoy.mandate
     envoy.engine
@@ -45,6 +47,13 @@ source_modules =
     envoy.app.locks
     envoy.app.agent_flow
     envoy.app.agent_ports
+    envoy.app.psi_flow
+    envoy.app.deposit_flow
+    envoy.app.deposit_ports
+    envoy.app.payment_updates
+    envoy.app.dispute_flow
+    envoy.app.dispute_ports
+    envoy.app.reputation
     envoy.app.miniapp
     envoy.app.owner_signing
     envoy.app.invitations
@@ -92,6 +101,8 @@ source_modules =
     envoy.execution
     envoy.journal
     envoy.protocol
+    envoy.privacy
+    envoy.payments
 forbidden_modules =
     envoy.telegram
     envoy.persistence
@@ -107,3 +118,16 @@ type = independence
 modules =
     envoy
     tg_fake_api
+
+[importlinter:contract:payments]
+name = Core depends on payment ports only
+type = forbidden
+source_modules =
+    envoy.execution
+    envoy.security
+    envoy.payments.ports
+forbidden_modules =
+    envoy.payments.fake
+    envoy.payments.disabled
+    envoy.payments.registry
+    envoy.payments.stars

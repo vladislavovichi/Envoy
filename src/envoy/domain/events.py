@@ -21,6 +21,9 @@ class JournalEntryType(StrEnum):
     checklist_opened = "checklist_opened"
     commitment_done = "commitment_done"
     closed = "closed"
+    deposit_changed = "deposit_changed"
+    dispute_opened = "dispute_opened"
+    arbiter_decided = "arbiter_decided"
     peer_message = "peer_message"
 
 
@@ -109,6 +112,22 @@ class Closed(_Event):
     reason: str
 
 
+class DepositChanged(_Event):
+    payer: int
+    state: str
+    amount: int
+
+
+class DisputeOpened(_Event):
+    by: PartyRole
+
+
+class ArbiterDecided(_Event):
+    outcome: Literal["favor_owner", "favor_counterpart", "refund_both"]
+    decided_by: int
+    attestation: Literal["arbiter"] = "arbiter"
+
+
 class PeerMessage(_Event):
     direction: Literal["in", "out"]
     text: str
@@ -127,6 +146,9 @@ type SessionEvent = (
     | CommitmentDone
     | Closed
     | PeerMessage
+    | DepositChanged
+    | DisputeOpened
+    | ArbiterDecided
 )
 
 EVENT_TYPES: dict[JournalEntryType, type[_Event]] = {
@@ -142,6 +164,9 @@ EVENT_TYPES: dict[JournalEntryType, type[_Event]] = {
     JournalEntryType.commitment_done: CommitmentDone,
     JournalEntryType.closed: Closed,
     JournalEntryType.peer_message: PeerMessage,
+    JournalEntryType.deposit_changed: DepositChanged,
+    JournalEntryType.dispute_opened: DisputeOpened,
+    JournalEntryType.arbiter_decided: ArbiterDecided,
 }
 ENTRY_TYPES: dict[type[_Event], JournalEntryType] = {
     model: entry_type for entry_type, model in EVENT_TYPES.items()
