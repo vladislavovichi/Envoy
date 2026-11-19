@@ -297,22 +297,74 @@ class Reservation(FrozenModel):
     constraints: tuple[Predicate, ...] = ()
 
 
+STRATEGY_PARAMS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "time_dependent": frozenset({"beta"}),
+        "tit_for_tat": frozenset({"delta", "floor_margin"}),
+        "zeuthen": frozenset({"step"}),
+    }
+)
+POSITIVE_PARAMS = frozenset({"beta", "step"})
+
+
 class StrategySpec(FrozenModel):
-    kind: Literal["time_dependent"] = "time_dependent"
+    kind: Literal["time_dependent", "tit_for_tat", "zeuthen"] = "time_dependent"
     params: Mapping[str, float] = Field(default_factory=lambda: {"beta": 0.5})
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_params(cls, data: Any) -> Any:
+        if isinstance(data, Mapping) and data.get("kind", "time_dependent") != "time_dependent":
+            return {"params": {}, **data}
+        return data
+
+    @model_validator(mode="after")
+    def known_params(self) -> Self:
+        if not set(self.params) <= STRATEGY_PARAMS[self.kind]:
+            raise ValueError(f"Unknown parameters for strategy {self.kind}")
+        for name, value in self.params.items():
+            if value < 0 or (name in POSITIVE_PARAMS and value == 0):
+                raise ValueError(f"{name} is out of range")
+        return self
 
     @field_validator("params")
     @classmethod
     def freeze_params(cls, value: Mapping[str, float]) -> Mapping[str, float]:
         if any(not isfinite(item) for item in value.values()):
             raise ValueError("Strategy parameters must be finite")
-        if value.get("beta", 1.0) <= 0:
-            raise ValueError("beta must be positive")
         return MappingProxyType(dict(value))
 
     @field_serializer("params")
     def serialize_params(self, value: Mapping[str, float]) -> dict[str, float]:
         return dict(value)
+
+
+class OpponentSpec(FrozenModel):
+    kind: Literal["proximity", "frequency", "bayesian"] = "proximity"
+
+
+class BlindPrice(FrozenModel):
+    issue: str
+    minimum: Decimal
+    step: Decimal = Field(gt=0)
+    bins: int = Field(ge=1, le=4095)
+
+
+class PrivacySpec(FrozenModel):
+    psi_slots: bool = False
+    on_no_slot: Literal["fallback", "reject"] = "fallback"
+    blind_price: BlindPrice | None = None
+
+
+class DepositPolicy(FrozenModel):
+    required: Literal["never", "always"] = "never"
+    amount: int = Field(ge=1, le=10_000)
+    provider: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    fallback: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    payment_window: timedelta = Field(
+        default=timedelta(minutes=15), gt=timedelta(0), le=timedelta(hours=1)
+    )
+    hold_until: Literal["fulfilled", "deadline"] = "fulfilled"
 
 
 class Limits(FrozenModel):
@@ -338,6 +390,10 @@ class Escalation(FrozenModel):
 
 
 MEETING_ISSUES = {"time": "datetime", "place": "place"}
+FREELANCE_ISSUES = {"price": "money", "due": "datetime", "format": "enum"}
+TEMPLATE_ISSUES: Mapping[str, Mapping[str, str]] = MappingProxyType(
+    {"meeting": MEETING_ISSUES, "freelance": FREELANCE_ISSUES}
+)
 
 
 class Mandate(FrozenModel):
@@ -350,6 +406,9 @@ class Mandate(FrozenModel):
     strategy: StrategySpec
     limits: Limits
     escalation: Escalation
+    opponent: OpponentSpec | None = Field(default=None, exclude_if=lambda value: value is None)
+    privacy: PrivacySpec | None = Field(default=None, exclude_if=lambda value: value is None)
+    deposit: DepositPolicy | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def check_issues(self) -> Self:
@@ -362,17 +421,27 @@ class Mandate(FrozenModel):
             if not referenced_issues(predicate) <= ids:
                 raise ValueError("Constraint refers to an unknown issue")
             check_constraint_values(predicate, {issue.id: issue for issue in self.issues})
-        if (
-            self.template == "meeting"
-            and {issue.id: issue.kind for issue in self.issues} != MEETING_ISSUES
-        ):
-            raise ValueError("Meeting template requires issues time:datetime and place:place")
+        required = TEMPLATE_ISSUES.get(self.template)
+        if required is not None and {issue.id: issue.kind for issue in self.issues} != required:
+            listed = ", ".join(f"{name}:{kind}" for name, kind in required.items())
+            raise ValueError(f"Template {self.template} requires issues {listed}")
+        self._check_privacy()
         cells = 1
         for issue in self.issues:
             cells *= issue.size()
             if cells > MAX_GRID_CELLS:
                 raise ValueError(f"Candidate grid exceeds {MAX_GRID_CELLS} cells")
         return self
+
+    def _check_privacy(self) -> None:
+        if self.privacy is None:
+            return
+        kinds = {issue.id: issue.kind for issue in self.issues}
+        if self.privacy.psi_slots and "datetime" not in kinds.values():
+            raise ValueError("Private calendar matching requires a datetime issue")
+        blind = self.privacy.blind_price
+        if blind is not None and kinds.get(blind.issue) not in ("money", "integer"):
+            raise ValueError("Blind price check requires a money or integer issue")
 
     @classmethod
     def json_schema(cls) -> dict[str, Any]:

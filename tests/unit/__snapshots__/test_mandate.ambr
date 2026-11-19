@@ -26,6 +26,52 @@
         'title': 'And',
         'type': 'object',
       }),
+      'BlindPrice': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'bins': dict({
+            'maximum': 4095,
+            'minimum': 1,
+            'title': 'Bins',
+            'type': 'integer',
+          }),
+          'issue': dict({
+            'title': 'Issue',
+            'type': 'string',
+          }),
+          'minimum': dict({
+            'anyOf': list([
+              dict({
+                'type': 'number',
+              }),
+              dict({
+                'type': 'string',
+              }),
+            ]),
+            'title': 'Minimum',
+          }),
+          'step': dict({
+            'anyOf': list([
+              dict({
+                'exclusiveMinimum': 0.0,
+                'type': 'number',
+              }),
+              dict({
+                'type': 'string',
+              }),
+            ]),
+            'title': 'Step',
+          }),
+        }),
+        'required': list([
+          'issue',
+          'minimum',
+          'step',
+          'bins',
+        ]),
+        'title': 'BlindPrice',
+        'type': 'object',
+      }),
       'Cmp': dict({
         'additionalProperties': False,
         'properties': dict({
@@ -92,6 +138,65 @@
           'choices',
         ]),
         'title': 'DatetimeIssue',
+        'type': 'object',
+      }),
+      'DepositPolicy': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'amount': dict({
+            'maximum': 10000,
+            'minimum': 1,
+            'title': 'Amount',
+            'type': 'integer',
+          }),
+          'fallback': dict({
+            'anyOf': list([
+              dict({
+                'pattern': '^[a-z][a-z0-9_]{0,31}$',
+                'type': 'string',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+            'title': 'Fallback',
+          }),
+          'hold_until': dict({
+            'default': 'fulfilled',
+            'enum': list([
+              'fulfilled',
+              'deadline',
+            ]),
+            'title': 'Hold Until',
+            'type': 'string',
+          }),
+          'payment_window': dict({
+            'default': 'PT15M',
+            'format': 'duration',
+            'title': 'Payment Window',
+            'type': 'string',
+          }),
+          'provider': dict({
+            'pattern': '^[a-z][a-z0-9_]{0,31}$',
+            'title': 'Provider',
+            'type': 'string',
+          }),
+          'required': dict({
+            'default': 'never',
+            'enum': list([
+              'never',
+              'always',
+            ]),
+            'title': 'Required',
+            'type': 'string',
+          }),
+        }),
+        'required': list([
+          'amount',
+          'provider',
+        ]),
+        'title': 'DepositPolicy',
         'type': 'object',
       }),
       'DurationIssue': dict({
@@ -402,6 +507,23 @@
         'title': 'Not',
         'type': 'object',
       }),
+      'OpponentSpec': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'kind': dict({
+            'default': 'proximity',
+            'enum': list([
+              'proximity',
+              'frequency',
+              'bayesian',
+            ]),
+            'title': 'Kind',
+            'type': 'string',
+          }),
+        }),
+        'title': 'OpponentSpec',
+        'type': 'object',
+      }),
       'Or': dict({
         'additionalProperties': False,
         'properties': dict({
@@ -514,6 +636,38 @@
           }),
         ]),
       }),
+      'PrivacySpec': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'blind_price': dict({
+            'anyOf': list([
+              dict({
+                '$ref': '#/$defs/BlindPrice',
+              }),
+              dict({
+                'type': 'null',
+              }),
+            ]),
+            'default': None,
+          }),
+          'on_no_slot': dict({
+            'default': 'fallback',
+            'enum': list([
+              'fallback',
+              'reject',
+            ]),
+            'title': 'On No Slot',
+            'type': 'string',
+          }),
+          'psi_slots': dict({
+            'default': False,
+            'title': 'Psi Slots',
+            'type': 'boolean',
+          }),
+        }),
+        'title': 'PrivacySpec',
+        'type': 'object',
+      }),
       'Requires': dict({
         'additionalProperties': False,
         'properties': dict({
@@ -566,8 +720,12 @@
         'additionalProperties': False,
         'properties': dict({
           'kind': dict({
-            'const': 'time_dependent',
             'default': 'time_dependent',
+            'enum': list([
+              'time_dependent',
+              'tit_for_tat',
+              'zeuthen',
+            ]),
             'title': 'Kind',
             'type': 'string',
           }),
@@ -610,6 +768,17 @@
     }),
     'additionalProperties': False,
     'properties': dict({
+      'deposit': dict({
+        'anyOf': list([
+          dict({
+            '$ref': '#/$defs/DepositPolicy',
+          }),
+          dict({
+            'type': 'null',
+          }),
+        ]),
+        'default': None,
+      }),
       'escalation': dict({
         '$ref': '#/$defs/Escalation',
       }),
@@ -632,6 +801,28 @@
       }),
       'limits': dict({
         '$ref': '#/$defs/Limits',
+      }),
+      'opponent': dict({
+        'anyOf': list([
+          dict({
+            '$ref': '#/$defs/OpponentSpec',
+          }),
+          dict({
+            'type': 'null',
+          }),
+        ]),
+        'default': None,
+      }),
+      'privacy': dict({
+        'anyOf': list([
+          dict({
+            '$ref': '#/$defs/PrivacySpec',
+          }),
+          dict({
+            'type': 'null',
+          }),
+        ]),
+        'default': None,
       }),
       'reservation': dict({
         '$ref': '#/$defs/Reservation',

@@ -26,6 +26,12 @@ from envoy.domain.telegram import (
     SurfaceCapabilities,
     Update,
 )
+from envoy.payments.stars_api import (
+    Gift,
+    StarsRejected,
+    StarsUnavailable,
+    StarTransaction,
+)
 from envoy.telegram.mapping import ALLOWED_UPDATES, map_update
 from envoy.telegram.outbound import RetryAfter, TransientSendError, bounded_retry_wait
 from envoy.telegram.ports import QueryExpired, SendRejected, TopicUnavailable, WidgetRejected
@@ -43,6 +49,22 @@ class BotApiError(SendRejected):
 class RawMethod(TelegramMethod[Any]):
     __api_method__: ClassVar[str] = ""
     __returning__: ClassVar[Any] = Any
+
+
+def _star_transaction(raw: Mapping[str, Any]) -> StarTransaction:
+    incoming = "source" in raw
+    partner = raw.get("source") or raw.get("receiver") or {}
+    gift = partner.get("gift") or {}
+    return StarTransaction(
+        id=str(raw["id"]),
+        amount=int(raw["amount"]),
+        direction="incoming" if incoming else "outgoing",
+        kind=str(partner.get("transaction_type", "")),
+        user_id=int((partner.get("user") or {}).get("id", 0)),
+        at=datetime.fromtimestamp(int(raw["date"]), UTC),
+        payload=partner.get("invoice_payload"),
+        gift_id=gift.get("id"),
+    )
 
 
 class AiogramAdapter:
@@ -134,6 +156,65 @@ class AiogramAdapter:
             },
         )
         return SentMessage(int(response["message_id"]), int(response["chat"]["id"]), title)
+
+    async def _stars_call(self, method: str, **params: Any) -> Any:
+        try:
+            return await self.call_raw(method, **params)
+        except BotApiError as exc:
+            raise StarsRejected(exc.description) from None
+        except RetryAfter, TransientSendError:
+            raise StarsUnavailable("Telegram is temporarily unavailable") from None
+
+    async def send_invoice(
+        self, chat_id: int, title: str, description: str, payload: str, amount: int
+    ) -> None:
+        await self._stars_call(
+            "sendInvoice",
+            chat_id=chat_id,
+            title=title,
+            description=description,
+            payload=payload,
+            provider_token="",
+            currency="XTR",
+            prices=[{"label": title, "amount": amount}],
+        )
+
+    async def answer_pre_checkout(
+        self, query_id: str, ok: bool, error_message: str | None = None
+    ) -> None:
+        params: dict[str, Any] = {"pre_checkout_query_id": query_id, "ok": ok}
+        if error_message is not None:
+            params["error_message"] = error_message
+        await self._stars_call("answerPreCheckoutQuery", **params)
+
+    async def refund_star_payment(self, user_id: int, telegram_charge_id: str) -> None:
+        await self._stars_call(
+            "refundStarPayment",
+            user_id=user_id,
+            telegram_payment_charge_id=telegram_charge_id,
+        )
+
+    async def star_transactions(self, offset: int, limit: int) -> list[StarTransaction]:
+        response = await self._stars_call("getStarTransactions", offset=offset, limit=limit)
+        return [_star_transaction(item) for item in response["transactions"]]
+
+    async def available_gifts(self) -> list[Gift]:
+        response = await self._stars_call("getAvailableGifts")
+        return [
+            Gift(
+                str(item["id"]),
+                int(item["star_count"]),
+                bool(item.get("is_premium", False)),
+                item.get("remaining_count"),
+                item.get("personal_remaining_count"),
+            )
+            for item in response["gifts"]
+        ]
+
+    async def send_gift(self, user_id: int, gift_id: str, text: str) -> None:
+        await self._stars_call(
+            "sendGift", user_id=user_id, gift_id=gift_id, text=text, pay_for_upgrade=False
+        )
 
     async def answer_callback(self, callback_id: str, text: str | None = None) -> None:
         params: dict[str, Any] = {"callback_query_id": callback_id}
