@@ -202,6 +202,9 @@ async def test_repository_round_trip_and_queries(repo) -> None:
     bound = replace(second, status="configured", bot_id=BOT, username="b", token=b"x", trusted=(5,))
     await repo.put(bound)
     assert await repo.by_bot(BOT) == bound
+    changed = replace(bound, trusted=(7, 3))
+    await repo.put(changed)
+    assert await repo.by_bot(BOT) == changed
     assert (await repo.pending(owner)).request_id == 10
     assert await repo.pending(owner_for_user(OTHER)) is None
     assert {record.request_id for record in await repo.all()} == {10, 11}

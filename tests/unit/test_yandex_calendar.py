@@ -65,3 +65,29 @@ async def test_calendars_without_free_busy_return_only_presence(mocker) -> None:
     assert await calendar.busy((busy, free)) == {busy}
     assert len(bodies) == 3
     assert all("calendar-data" not in request for request in bodies)
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+async def test_busy_event_after_meeting_start_blocks_whole_interval(mocker, fallback) -> None:
+    async def report(_client, body: str) -> tuple[int, str]:
+        if "free-busy-query" in body:
+            return (403, "") if fallback else (200, RAW_REPORT)
+        assert any(
+            f'start="20270101T050000Z" end="20270101T{hour:02d}0000Z"' in body for hour in (6, 7)
+        )
+        if 'end="20270101T070000Z"' in body:
+            return 207, (
+                '<d:multistatus xmlns:d="DAV:"><d:response>'
+                "<d:status>HTTP/1.1 200 OK</d:status></d:response></d:multistatus>"
+            )
+        return 207, '<d:multistatus xmlns:d="DAV:"/>'
+
+    calendar = YandexCalendar(
+        "https://caldav.yandex.ru/calendars/user%40yandex.ru/events-default/",
+        "user@yandex.ru",
+        "app-password",
+    )
+    mocker.patch.object(YandexCalendar, "_report", side_effect=report)
+    start = datetime(2027, 1, 1, 5, tzinfo=UTC)
+    assert await calendar.busy((start,), {start: start.replace(hour=7)}) == {start}
+    assert await calendar.busy((start,), {start: start.replace(hour=6)}) == set()

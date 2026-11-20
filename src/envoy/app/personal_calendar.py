@@ -9,7 +9,8 @@ from xml.etree import ElementTree
 import aiohttp
 from pydantic import TypeAdapter
 
-from envoy.domain.ids import OwnerId
+from envoy.app.meeting_bookings import Interval, MeetingBookings, overlaps
+from envoy.domain.ids import OwnerId, SessionId
 from envoy.mandate.compiler import CompiledMandate, Constraints
 from envoy.mandate.schema import Cmp, DatetimeIssue, Mandate
 
@@ -43,8 +44,13 @@ class YandexCalendar:
         ):
             raise ValueError("Invalid Yandex Calendar credentials")
 
-    async def busy(self, slots: tuple[datetime, ...]) -> frozenset[datetime]:
-        start, end = min(slots), max(slots) + _SECOND
+    async def busy(
+        self, slots: tuple[datetime, ...], ends: dict[datetime, datetime] | None = None
+    ) -> frozenset[datetime]:
+        if not slots:
+            return frozenset()
+        intervals = {slot: (slot, (ends or {}).get(slot, slot + _SECOND)) for slot in slots}
+        start, end = min(slots), max(finish for _, finish in intervals.values())
         timeout = aiohttp.ClientTimeout(total=8)
         try:
             async with aiohttp.ClientSession(timeout=timeout) as client:
@@ -54,13 +60,15 @@ class YandexCalendar:
                 )
                 status, result = await self._report(client, body)
                 if status == 200:
-                    intervals = parse_busy(result)
+                    occupied = parse_busy(result)
                     return frozenset(
-                        slot for slot in slots if any(a <= slot < b for a, b in intervals)
+                        slot
+                        for slot, interval in intervals.items()
+                        if any(overlaps(interval, event) for event in occupied)
                     )
                 if status in (400, 403, 405, 501):
                     async with asyncio.timeout(12):
-                        return await self._busy_by_slot(client, slots)
+                        return await self._busy_by_slot(client, intervals)
         except aiohttp.ClientError, TimeoutError, UnicodeError:
             raise CalendarUnavailable from None
         raise CalendarUnavailable
@@ -84,16 +92,16 @@ class YandexCalendar:
             return response.status, data.decode("utf-8-sig")
 
     async def _busy_by_slot(
-        self, client: aiohttp.ClientSession, slots: tuple[datetime, ...]
+        self, client: aiohttp.ClientSession, intervals: dict[datetime, Interval]
     ) -> frozenset[datetime]:
         limit = asyncio.Semaphore(4)
 
-        async def occupied(slot: datetime) -> bool:
+        async def occupied(interval: Interval) -> bool:
             body = (
                 '<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
                 "<d:prop><d:getetag/></d:prop><c:filter>"
                 '<c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">'
-                f"{_range(slot, slot + _SECOND)}</c:comp-filter></c:comp-filter>"
+                f"{_range(*interval)}</c:comp-filter></c:comp-filter>"
                 "</c:filter></c:calendar-query>"
             )
             async with limit:
@@ -102,14 +110,14 @@ class YandexCalendar:
                 raise CalendarUnavailable
             return has_calendar_matches(result)
 
-        pending = [asyncio.create_task(occupied(slot)) for slot in slots]
+        pending = [asyncio.create_task(occupied(interval)) for interval in intervals.values()]
         try:
             matches = await asyncio.gather(*pending)
         finally:
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
-        return frozenset(slot for slot, match in zip(slots, matches, strict=True) if match)
+        return frozenset(slot for slot, match in zip(intervals, matches, strict=True) if match)
 
 
 def _range(start: datetime, end: datetime) -> str:
@@ -205,16 +213,32 @@ async def with_calendar(
     compiled: CompiledMandate,
     *,
     now: datetime | None = None,
+    bookings: MeetingBookings | None = None,
+    session: SessionId | None = None,
 ) -> CompiledMandate:
     time = next((issue for issue in compiled.grid.issues if isinstance(issue, DatetimeIssue)), None)
     if compiled.template != "meeting" or time is None:
         return compiled
     busy = {slot for slot in time.choices if now is not None and slot <= now}
-    remaining = tuple(slot for slot in time.choices if slot not in busy)
+    ends = {slot: end for slot, end in time.end_times().items() if end is not None}
+    intervals = {
+        slot: (slot, ends.get(slot, slot + _SECOND)) for slot in time.choices if slot not in busy
+    }
+    if bookings is not None and intervals:
+        window = min(intervals), max(end for _, end in intervals.values())
+        reserved = await bookings.busy(owner, window, session)
+        busy.update(
+            slot
+            for slot, interval in intervals.items()
+            if any(overlaps(interval, item) for item in reserved)
+        )
+    remaining = tuple(slot for slot in intervals if slot not in busy)
     if links is not None and remaining:
         calendar = await links.get(owner)
         if calendar is not None:
-            busy.update(await calendar.busy(remaining))
+            busy.update(
+                await calendar.busy(remaining, ends) if ends else await calendar.busy(remaining)
+            )
     if not busy:
         return compiled
     predicate = Cmp(

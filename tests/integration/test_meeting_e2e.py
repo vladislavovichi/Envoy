@@ -18,7 +18,7 @@ from envoy.domain.telegram import (
     MessageUpdate,
     WidgetQueryUpdate,
 )
-from envoy.llm.translator import IntentWire, MandateDraftWire, WireValue
+from envoy.llm.translator import IntentWire, MandateDraftWire, WireValue, build_meeting_mandate
 from envoy.ports.clock import FixedClock
 from envoy.ports.registry import Registry
 from envoy.telegram.memory import FakeTransport
@@ -300,5 +300,57 @@ async def test_widget_state_and_caption_exclude_mandate_canaries() -> None:
         assert "Подтверждение встречи" in dumped
         for canary in (str(RESERVATION), str(WEIGHT_TIME), str(WEIGHT_PLACE), "minimum_utility"):
             assert canary not in dumped
+    finally:
+        await driver.app.close()
+
+
+async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> None:
+    llm = ScriptedLanguageModel()
+    driver = build(start=MEETING_START, model=llm)
+    start = "2026-12-03T10:00:00+00:00"
+    end = "2026-12-03T11:00:00+00:00"
+    connection = BusinessConnection(CONNECTION, OWNER, OWNER)
+    llm.add(
+        message_is("Подходит с 10 до 11 в офисе"),
+        IntentWire(
+            kind="propose",
+            values=[
+                WireValue(issue="time", value=start),
+                WireValue(issue="end", value=end),
+                WireValue(issue="place", value="офис"),
+            ],
+        ),
+    )
+    try:
+        pipeline = driver.app.pipeline
+        owner = owner_for_user(OWNER)
+
+        async def publish(interval: str) -> None:
+            mandate = build_meeting_mandate(
+                MandateDraftWire(
+                    template="meeting",
+                    time_slots=[interval],
+                    places=["офис"],
+                    confirm_before_agreeing=False,
+                ),
+                "UTC",
+            )
+            draft = await pipeline.stores.mandates.save_draft(owner, mandate, b"m" * 32)
+            await pipeline.stores.mandates.activate(draft.id, b"signature")
+
+        await publish(f"{start}/{end}")
+        await driver.feed(BusinessConnectionUpdate(driver.next_id(), connection))
+        await driver.business(COUNTERPART, "Здравствуйте")
+        await driver.business(OWNER, "/envoy")
+        await driver.business(COUNTERPART, "Подходит с 10 до 11 в офисе")
+        assert "Окончание — 03.12.2026 11:00" in driver.counterpart_texts()[-1]
+        assert driver.counterpart_texts()[-1].startswith("Договорились")
+
+        await publish("2026-12-03T10:30:00+00:00/2026-12-03T11:30:00+00:00")
+        assert await pipeline.session_flow.open(connection, 3, driver.next_id()) is None
+        assert "Нет свободных вариантов" in driver.transport.sent[-1].message.text
+
+        await publish(f"{end}/2026-12-03T11:30:00+00:00")
+        assert await pipeline.session_flow.open(connection, 3, driver.next_id()) is not None
     finally:
         await driver.app.close()

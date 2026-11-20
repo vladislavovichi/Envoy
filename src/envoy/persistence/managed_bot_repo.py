@@ -1,12 +1,12 @@
 from typing import cast
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from envoy.app.managed_bot_flow import ManagedBotRecord, ManagedStatus
 from envoy.domain.ids import OwnerId
-from envoy.persistence.models import ManagedBotRow
+from envoy.persistence.models import ManagedBotRow, ManagedBotTrustedUserRow
 
 type Sessions = async_sessionmaker[AsyncSession]
 
@@ -21,7 +21,7 @@ def _record(row: ManagedBotRow) -> ManagedBotRecord:
         bot_id=row.bot_id,
         username=row.username,
         token=row.token,
-        trusted=tuple(int(user) for user in row.trusted),
+        trusted=tuple(user.user_id for user in row.trusted_users),
     )
 
 
@@ -39,7 +39,6 @@ class PgManagedBotRepository:
             "bot_id": record.bot_id,
             "username": record.username,
             "token": record.token,
-            "trusted": list(record.trusted),
         }
         statement = insert(ManagedBotRow).values(**values)
         async with self._sessions.begin() as db:
@@ -52,6 +51,24 @@ class PgManagedBotRepository:
                         if key not in ("owner_id", "request_id")
                     },
                 )
+            )
+
+            await db.execute(
+                delete(ManagedBotTrustedUserRow).where(
+                    ManagedBotTrustedUserRow.owner_id == record.owner,
+                    ManagedBotTrustedUserRow.request_id == record.request_id,
+                )
+            )
+            db.add_all(
+                [
+                    ManagedBotTrustedUserRow(
+                        owner_id=record.owner,
+                        request_id=record.request_id,
+                        user_id=user_id,
+                        position=position,
+                    )
+                    for position, user_id in enumerate(dict.fromkeys(record.trusted))
+                ]
             )
 
     async def pending(self, owner: OwnerId) -> ManagedBotRecord | None:
@@ -71,4 +88,4 @@ class PgManagedBotRepository:
 
     async def all(self) -> list[ManagedBotRecord]:
         async with self._sessions() as db:
-            return [_record(row) for row in await db.scalars(select(ManagedBotRow))]
+            return [_record(row) for row in (await db.scalars(select(ManagedBotRow))).unique()]

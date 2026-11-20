@@ -18,6 +18,7 @@ from envoy.widgets.projection import (
     apply_request,
     parse_request,
     project,
+    slot_label,
     state,
 )
 from envoy.widgets.resources import load_widget
@@ -38,6 +39,7 @@ class MandateCard:
     slots: tuple[datetime, ...]
     selected: tuple[bool, ...]
     issues: tuple[str, ...]
+    ends: tuple[datetime | None, ...] = ()
 
 
 class MandateCardStore(Protocol):
@@ -122,6 +124,7 @@ class MandateWidgetFlow:
         except SendRejected:
             await self._text(user_id, self._fallback())
             return
+        ends = tuple(slot.end for slot in view.slots)
         await self._cards.put(
             MandateCard(
                 owner,
@@ -133,6 +136,7 @@ class MandateWidgetFlow:
                 tuple(slot.value for slot in view.slots),
                 tuple(slot.selected for slot in view.slots),
                 view.adjustable_issues,
+                ends if any(ends) else (),
             )
         )
 
@@ -177,8 +181,10 @@ class MandateWidgetFlow:
         view = WidgetMandateView(
             card.revision,
             tuple(
-                SlotOption(value, self._label(value), selected)
-                for value, selected in zip(card.slots, card.selected, strict=True)
+                SlotOption(value, slot_label(value, end, self._label), selected, end)
+                for value, end, selected in zip(
+                    card.slots, card.ends or (None,) * len(card.slots), card.selected, strict=True
+                )
             ),
             card.issues,
         )

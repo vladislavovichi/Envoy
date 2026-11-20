@@ -1,17 +1,25 @@
 from collections.abc import Hashable, Sequence
+from datetime import datetime
 from decimal import Decimal
 
 import numpy as np
 from numpy.typing import NDArray
 
 from envoy.domain.offer import IssueValue, Offer
-from envoy.mandate.schema import Issue
+from envoy.mandate.schema import DatetimeIssue, Issue
 
 
 class CandidateGrid:
     def __init__(self, issues: Sequence[Issue]) -> None:
         self.issues: tuple[Issue, ...] = tuple(issues)
         self.ids: tuple[str, ...] = tuple(issue.id for issue in self.issues)
+        self._ends: dict[IssueValue | None, datetime] = {
+            start: end
+            for issue in self.issues
+            if isinstance(issue, DatetimeIssue) and issue.ends
+            for start, end in issue.end_times().items()
+            if end is not None
+        }
         self._values = [issue.values() for issue in self.issues]
         self._lookup: list[dict[Hashable, int]] = [
             {value: index for index, value in enumerate(values)} for values in self._values
@@ -33,12 +41,14 @@ class CandidateGrid:
         return self._values[axis][position]
 
     def offer_at(self, index: tuple[int, ...]) -> Offer:
-        return Offer(
-            values={
-                issue_id: self._values[axis][position]
-                for axis, (issue_id, position) in enumerate(zip(self.ids, index, strict=True))
-            }
-        )
+        values = {
+            issue_id: self._values[axis][position]
+            for axis, (issue_id, position) in enumerate(zip(self.ids, index, strict=True))
+        }
+        end = self._ends.get(values.get("time"))
+        if end is not None:
+            values["end"] = end
+        return Offer(values=values)
 
     def offer_at_flat(self, flat: int) -> Offer:
         return self.offer_at(self.unravel(flat))
@@ -53,7 +63,13 @@ class CandidateGrid:
         return position
 
     def index_of(self, offer: Offer) -> tuple[int, ...] | None:
-        if set(offer.values) != set(self.ids):
+        expected = set(self.ids)
+        end = self._ends.get(offer.values.get("time"))
+        if end is not None:
+            expected.add("end")
+            if offer.values.get("end") != end:
+                return None
+        if set(offer.values) != expected:
             return None
         index: list[int] = []
         for axis, issue_id in enumerate(self.ids):

@@ -18,18 +18,32 @@ export function weekStart(day: string): string {
   return calendarDay(day, -((weekday + 6) % 7));
 }
 
-export function splitSlot(value: string): [string, string] {
-  const [day = "", clock = ""] = value.split("T");
-  return [day, /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(clock) ? clock.padStart(5, "0") : ""];
+export function splitSlot(value: string): [string, string, string] {
+  const [start = "", end = ""] = value.split("/");
+  const [day = "", clock = ""] = start.split("T");
+  const normalize = (raw: string) => /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(raw) ? raw.padStart(5, "0") : "";
+  return [day, normalize(clock), normalize(end.split("T").at(-1) ?? "")];
+}
+
+export function slotLabel(value: string): string {
+  const [, start, end] = splitSlot(value);
+  const followingDay = value.split("/")[1]?.includes("T");
+  return end ? `${start}–${end}${followingDay ? " (+1 день)" : ""}` : start;
 }
 
 export function slotError(value: string, timezone: string, now = Date.now()): string {
-  const [day, clock] = splitSlot(value);
+  const [day, clock, end] = splitSlot(value);
   if (!day) return "Выберите дату встречи.";
   if (!clock) return "Выберите время встречи.";
   try {
     const instant = Date.parse(zonedIso(day + "T" + clock, timezone));
-    return instant <= now ? "Это время уже прошло. Выберите другое." : "";
+    if (instant <= now) return "Это время уже прошло. Выберите другое.";
+    if (value.includes("/") && !end) return "Укажите время окончания.";
+    const finish = value.split("/")[1];
+    if (end && Date.parse(zonedIso(finish?.includes("T") ? finish : day + "T" + end, timezone)) <= instant) {
+      return "Время окончания должно быть позже начала.";
+    }
+    return "";
   } catch (error) {
     return error instanceof Error ? error.message : "Проверьте время встречи.";
   }
@@ -38,9 +52,10 @@ export function slotError(value: string, timezone: string, now = Date.now()): st
 export function slotIssue(slots: string[], timezone: string): { index: number; message: string } | undefined {
   const seen = new Set<string>();
   for (const [index, slot] of slots.entries()) {
-    const message = seen.has(slot) ? "Это время уже добавлено." : slotError(slot, timezone);
+    const start = slot.split("/")[0]!;
+    const message = seen.has(start) ? "Это время начала уже добавлено." : slotError(slot, timezone);
     if (message) return { index, message };
-    seen.add(slot);
+    seen.add(start);
   }
 }
 
