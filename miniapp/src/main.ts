@@ -72,7 +72,10 @@ function review(state: MeetingState): HTMLElement {
     }
     node.append(details);
   };
-  row("Когда", state.slots.map((slot) => formatDate(`${slot}Z`, DATE)));
+  row("Когда", state.slots.map((slot) => {
+    const [start, end] = slot.split("/");
+    return end ? `${formatDate(`${start}Z`, DATE)} — ${end.includes("T") ? formatDate(`${end}Z`, DATE) : end}` : formatDate(`${start}Z`, DATE);
+  }));
   row("Часовой пояс", [state.timezone]);
   row("Где", state.places);
   row("Срок действия", [state.keep_across_weeks ? "До отмены или новой публикации" : "До понедельника, 00:00 по часовому поясу встречи"]);
@@ -98,15 +101,22 @@ function activeChoices(mandate: NonNullable<ActiveStatus["mandate"]>): HTMLEleme
   if (!Array.isArray(issues)) return null;
   const node = element("div", undefined, { class: "active-choices" });
   for (const [id, label] of [["time", "Когда"], ["place", "Где"]]) {
-    const choices: unknown = issues.find((issue: unknown) =>
+    const issue = issues.find((issue: unknown) =>
       issue && typeof issue === "object" && "id" in issue && issue.id === id && "choices" in issue,
-    )?.choices;
+    );
+    const choices: unknown = issue?.choices;
     if (!Array.isArray(choices)) continue;
-    const values = choices.filter((choice): choice is string => typeof choice === "string");
+    const values = choices.flatMap((choice, index) => {
+      if (typeof choice !== "string") return [];
+      if (id !== "time") return [choice];
+      const end: unknown = Array.isArray(issue.ends) ? issue.ends[index] : undefined;
+      const start = formatDate(choice, LOCAL_DATE);
+      return [typeof end === "string" ? `${start} — ${formatDate(end, LOCAL_DATE)}` : start];
+    });
     if (!values.length) continue;
     const group = element("div");
     const list = element("ul");
-    list.append(...values.map((value) => element("li", id === "time" ? formatDate(value, LOCAL_DATE) : value)));
+    list.append(...values.map((value) => element("li", value)));
     group.append(element("strong", label), list);
     node.append(group);
   }

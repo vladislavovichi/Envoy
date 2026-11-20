@@ -124,7 +124,7 @@ export function validate(state: MeetingState): string[] {
   const errors: string[] = [];
   const bounds = formBounds();
   if (state.slots.length === 0) errors.push("Добавьте хотя бы один вариант времени.");
-  if (new Set(state.slots).size !== state.slots.length) errors.push("Удалите повторяющиеся варианты времени.");
+  if (new Set(state.slots.map(slot => slot.split("/")[0])).size !== state.slots.length) errors.push("Удалите повторяющиеся варианты времени.");
   if (state.places.length === 0) errors.push("Добавьте хотя бы одно место.");
   if (new Set(state.places).size !== state.places.length) errors.push("Удалите повторяющиеся места.");
   if (!Number.isInteger(state.time_weight) || state.time_weight < 0 || state.time_weight > 100) {
@@ -147,14 +147,23 @@ export function buildMandate(state: MeetingState): Record<string, unknown> {
   const errors = validate(state);
   if (errors.length > 0) throw new Error(errors.join("\n"));
   const formatter = zoneFormatter(state.timezone);
-  const isoSlots = state.slots.map((slot) => formatSlot(slot, formatter));
-  const chronological = [...isoSlots].sort((left, right) => Date.parse(left) - Date.parse(right));
+  const intervals = state.slots.map((slot) => {
+    const [local = "", finish] = slot.split("/");
+    const start = formatSlot(local, formatter);
+    const end = finish === undefined ? null : formatSlot(finish.includes("T") ? finish : `${local.slice(0, 10)}T${finish}`, formatter);
+    if (end && Date.parse(end) <= Date.parse(start)) throw new Error("Время окончания должно быть позже начала.");
+    return { start, end };
+  });
+  const chronological = [...intervals].sort((left, right) => Date.parse(left.start) - Date.parse(right.start));
   const timeWeight = state.time_weight / 100;
   const mandate: Record<string, unknown> = {
     template: "meeting",
     meeting_timezone: state.timezone,
     issues: [
-      { id: "time", kind: "datetime", choices: chronological },
+      {
+        id: "time", kind: "datetime", choices: chronological.map(slot => slot.start),
+        ...(chronological.some(slot => slot.end) ? { ends: chronological.map(slot => slot.end) } : {}),
+      },
       { id: "place", kind: "place", choices: [...state.places] },
     ],
     utility: {
@@ -162,7 +171,7 @@ export function buildMandate(state: MeetingState): Record<string, unknown> {
       value_functions: {
         time: {
           points: points(
-            isoSlots.map((slot, rank) => [Date.parse(slot) / 1000, rankValue(rank, isoSlots.length)]),
+            intervals.map(({ start }, rank) => [Date.parse(start) / 1000, rankValue(rank, intervals.length)]),
           ),
         },
         place: {

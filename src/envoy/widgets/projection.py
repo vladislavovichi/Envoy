@@ -24,6 +24,7 @@ class SlotOption:
     value: datetime
     label: str
     selected: bool
+    end: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -91,10 +92,15 @@ def project(mandate: Mandate, revision: int, label: Any) -> WidgetMandateView:
     time = next(issue for issue in mandate.issues if issue.id == "time")
     assert isinstance(time, DatetimeIssue)
     slots = tuple(
-        SlotOption(value, str(label(value)), True) for value in sorted(time.choices)[:MAX_SLOTS]
+        SlotOption(value, slot_label(value, end, label), True, end)
+        for value, end in sorted(time.end_times().items())[:MAX_SLOTS]
     )
     issues = tuple(sorted(mandate.utility.weights))[:MAX_ADJUSTABLE]
     return WidgetMandateView(revision, slots, issues)
+
+
+def slot_label(value: datetime, end: datetime | None, label: Any) -> str:
+    return str(label(value)) if end is None else f"{label(value)} — {label(end)}"
 
 
 def apply_request(mandate: Mandate, view: WidgetMandateView, request: MandateRequest) -> Mandate:
@@ -118,11 +124,17 @@ def apply_request(mandate: Mandate, view: WidgetMandateView, request: MandateReq
     drift = 1.0 - sum(normalized.values())
     last = sorted(normalized)[-1]
     normalized[last] = normalized[last] + drift
-    chosen = [view.slots[index].value for index in sorted(request.selected)]
+    chosen = [view.slots[index] for index in sorted(request.selected)]
     data = mandate.model_dump(mode="json")
     for issue in data["issues"]:
         if issue["id"] == "time":
-            issue["choices"] = [value.isoformat() for value in chosen]
+            issue["choices"] = [slot.value.isoformat() for slot in chosen]
+            if any(slot.end is not None for slot in chosen):
+                issue["ends"] = [
+                    slot.end.isoformat() if slot.end is not None else None for slot in chosen
+                ]
+            else:
+                issue.pop("ends", None)
     data["utility"]["weights"] = normalized
     try:
         return Mandate.model_validate(data)

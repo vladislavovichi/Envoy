@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import structlog
@@ -54,7 +54,9 @@ class ExecutionFlow:
                 Job(f"{record.id}:reminder", "commitment_reminder", record.id, time - REMINDER_LEAD)
             )
         # Older sessions with a Telegram checklist still allow participants to mark tasks.
-        deadline = time + EXECUTION_GRACE if ctx.view.state is SessionState.EXECUTING else time
+        end = offer.values.get("end") if offer is not None else None
+        finish = end if isinstance(end, datetime) else time
+        deadline = finish + EXECUTION_GRACE if ctx.view.state is SessionState.EXECUTING else finish
         await self._steps.scheduler.schedule(
             Job(
                 f"{record.id}:execution_deadline",

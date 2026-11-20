@@ -31,6 +31,7 @@ from envoy.app.invitations import (
     sid_of,
 )
 from envoy.app.journal import SessionJournal
+from envoy.app.meeting_bookings import MeetingBookings, meeting_interval
 from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
 from envoy.app.ports import SessionRepository
 from envoy.app.psi_flow import PrivacyNegotiation, PsiVerdict, free_slots, slot_issue
@@ -246,6 +247,7 @@ class AgentFlow:
         bot_username: Callable[[], Awaitable[str | None]] | None = None,
         reputation: ReputationBook | None = None,
         calendar_links: CalendarLinks | None = None,
+        meeting_bookings: MeetingBookings | None = None,
     ) -> None:
         self._repo = repo
         self._registry = registry
@@ -274,6 +276,7 @@ class AgentFlow:
         self._bot_username = bot_username
         self._reputation = reputation
         self._calendar_links = calendar_links
+        self._meeting_bookings = meeting_bookings
         self._locks: dict[SessionId, asyncio.Lock] = {}
         self._compiled: dict[MandateId, CompiledMandate] = {}
         self._key_alerts: set[tuple[int, bytes]] = set()
@@ -431,6 +434,8 @@ class AgentFlow:
         saved = await self._repo.save(step.session, inbound=inbound)
         if step.expectation is not None and self._disputes is not None:
             await self._disputes.expect(saved.id, step.expectation)
+        if self._meeting_bookings is not None and saved.phase in (Phase.ABORTED, Phase.REVOKED):
+            await self._meeting_bookings.release(saved.owner_id, saved.id)
         await self._release_failed_deal(saved)
         await self._transmit(saved, step)
         return saved
@@ -1025,13 +1030,14 @@ class AgentFlow:
         await self._persist(step, base, inbound)
 
     async def _refresh_calendar(self, step: Step) -> None:
-        if self._calendar_links is not None:
-            step.compiled = await with_calendar(
-                self._calendar_links,
-                step.session.owner_id,
-                step.stored.mandate,
-                self._compile(step.stored),
-            )
+        step.compiled = await with_calendar(
+            self._calendar_links,
+            step.session.owner_id,
+            step.stored.mandate,
+            self._compile(step.stored),
+            bookings=self._meeting_bookings,
+            session=step.session.id,
+        )
 
     async def _dispatch(self, step: Step, decoded: DecodedEnvelope) -> None:
         envelope = decoded.envelope
@@ -1249,7 +1255,11 @@ class AgentFlow:
     async def _peer_offer(self, step: Step, body: OfferBody, cause: int) -> None:
         offer = body.public_offer()
         hash = offer.hash()
-        utility = step.compiled.utility.value(offer)
+        utility = (
+            step.compiled.utility.value(offer)
+            if step.compiled.grid.index_of(offer) is not None
+            else 0.0
+        )
         history = (*step.session.peer_history, (hash, utility))
         if stalled(history, self._limits.stall_rounds):
             step.session = replace(step.session, peer_history=history)
@@ -1321,6 +1331,9 @@ class AgentFlow:
         )
         match verdict:
             case Allow():
+                if not await self._reserve_meeting(step, offer):
+                    self._apply(step, LocalReject("no_feasible_offer"))
+                    return
                 decided = self._decided(step, cause, "accept_offer", offer, "allow")
                 self._apply(step, LocalAccept(offer.hash()))
                 await self._ready(step, offer, cause, decided)
@@ -1340,12 +1353,25 @@ class AgentFlow:
         )
         match verdict:
             case Allow():
+                if not await self._reserve_meeting(step, offer):
+                    self._apply(step, LocalRevoke(hash))
+                    return
                 decided = self._decided(step, cause, "accept_offer", offer, "allow")
                 await self._ready(step, offer, cause, decided)
             case Deny():
                 self._apply(step, LocalRevoke(hash))
             case _:
                 self._escalate(step, offer, cause, "confirm_accept")
+
+    async def _reserve_meeting(self, step: Step, offer: Offer) -> bool:
+        interval = meeting_interval(offer) if step.compiled.template == "meeting" else None
+        return (
+            interval is None
+            or self._meeting_bookings is None
+            or await self._meeting_bookings.reserve(
+                step.session.owner_id, step.session.id, interval
+            )
+        )
 
     async def _ready(self, step: Step, offer: Offer, cause: int, decided: bool) -> None:
         if decided:

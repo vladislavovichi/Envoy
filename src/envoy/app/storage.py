@@ -13,6 +13,7 @@ from envoy.app.managed_bot_flow import (
     ManagedBotRepository,
 )
 from envoy.app.mandate_widget import InMemoryMandateCardStore, MandateCardStore
+from envoy.app.meeting_bookings import InMemoryMeetingBookings, MeetingBookings
 from envoy.app.memory import (
     InMemoryBusinessConnectionRepository,
     InMemoryOwnerViewStore,
@@ -52,6 +53,7 @@ from envoy.persistence.journal_store import PgJournalStore
 from envoy.persistence.key_registry import PgKeyRegistry
 from envoy.persistence.key_vault import PgKeyVault
 from envoy.persistence.managed_bot_repo import PgManagedBotRepository
+from envoy.persistence.meeting_bookings import PgMeetingBookings
 from envoy.persistence.owner_signing import PgOwnerSigningStore
 from envoy.persistence.owner_views import PgMandateCardStore, PgOwnerViewStore
 from envoy.persistence.payment_repo import PgDepositRepository
@@ -100,6 +102,7 @@ class Storage:
     reputation: ReputationRepository
     subscriptions: Subscriptions
     calendar_links: CalendarLinks
+    meeting_bookings: MeetingBookings
     admin_invites: AdminInvites
     summary_settings: SummarySettingsStore
 
@@ -134,6 +137,7 @@ def stores_registry() -> Registry[Storage]:
             reputation=InMemoryReputationRepository(),
             subscriptions=InMemorySubscriptions(),
             calendar_links=InMemoryCalendarLinks(),
+            meeting_bookings=InMemoryMeetingBookings(),
             admin_invites=InMemoryAdminInvites(),
             summary_settings=InMemorySummarySettings(),
         )
@@ -178,6 +182,7 @@ def stores_registry() -> Registry[Storage]:
             reputation=PgReputationRepository(sessions),
             subscriptions=PgSubscriptions(sessions),
             calendar_links=PgCalendarLinks(sessions, cipher, master_key),
+            meeting_bookings=PgMeetingBookings(sessions),
             admin_invites=PgAdminInvites(sessions),
             summary_settings=PgSummarySettings(sessions),
         )

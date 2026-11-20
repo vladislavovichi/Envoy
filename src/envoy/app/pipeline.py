@@ -21,6 +21,7 @@ from envoy.app.mandate_widget import (
     MandateCardStore,
     MandateWidgetFlow,
 )
+from envoy.app.meeting_bookings import InMemoryMeetingBookings, MeetingBookings
 from envoy.app.memory import InMemoryOwnerViewStore
 from envoy.app.owner_flow import OwnerFlow
 from envoy.app.owner_view import OwnerPresenter, OwnerView, TextOwnerView
@@ -113,6 +114,7 @@ class Stores:
     invitations: InvitationRepository = field(default_factory=InMemoryInvitationRepository)
     mandate_cards: MandateCardStore = field(default_factory=InMemoryMandateCardStore)
     admin_invites: AdminInvites = field(default_factory=InMemoryAdminInvites)
+    meeting_bookings: MeetingBookings = field(default_factory=InMemoryMeetingBookings)
 
 
 type OwnerViewFactory = Callable[[TextOwnerView], OwnerView]
@@ -205,6 +207,7 @@ def assemble_pipeline(
         clock,
         authorizer,
         window,
+        meeting_bookings=stores.meeting_bookings,
     )
     execution = ExecutionFlow(steps, renderer, config.timezone)
     text_view = TextOwnerView(sender, renderer, stores.owner_views)
@@ -224,6 +227,7 @@ def assemble_pipeline(
         config.timezone,
         config.agent_name,
         calendar_links=config.calendar_links,
+        meeting_bookings=stores.meeting_bookings,
     )
     owner_flow = OwnerFlow(
         translator,
@@ -319,6 +323,7 @@ def assemble_pipeline(
             bot_username=getattr(channel, "bot_username", agent.bot_username),
             reputation=agent.reputation,
             calendar_links=config.calendar_links,
+            meeting_bookings=stores.meeting_bookings,
         )
         if agent.disputes is not None:
             agent.disputes.subscribe(bot_id, flow.on_verdict)
