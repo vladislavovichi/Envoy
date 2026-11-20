@@ -61,6 +61,8 @@ class MessageUpdate:
     entities: tuple[TextEntity, ...] = ()
     content_kind: ContentKind = "text"
     edited: bool = False
+    sender_name: str | None = None
+    username: str | None = None
 
 
 @dataclass(frozen=True)

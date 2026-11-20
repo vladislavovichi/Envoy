@@ -165,7 +165,17 @@ def _map(raw: dict[str, Any], received_at: datetime) -> Update:
                 text=text,
                 received_at=received_at,
             )
-        return MessageUpdate(update_id=update_id, **_message_fields(message))
+        name = " ".join(
+            part
+            for part in (sender.get("first_name"), sender.get("last_name"))
+            if isinstance(part, str)
+        ).strip()
+        return MessageUpdate(
+            update_id=update_id,
+            sender_name=name[:160] or None,
+            username=sender.get("username"),
+            **_message_fields(message),
+        )
     for key, edited in (("business_message", False), ("edited_business_message", True)):
         message = raw.get(key)
         if isinstance(message, dict):

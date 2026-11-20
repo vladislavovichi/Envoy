@@ -25,7 +25,14 @@ type SenderClass = Literal[
     "owner", "personal", "counterpart", "owner_in_business_chat", "personal_in_business_chat"
 ]
 type DropReason = Literal[
-    "not_text", "too_long", "bot_sender", "rate_limited", "unknown_sender", "edited", "wrong_chat"
+    "not_text",
+    "too_long",
+    "bot_sender",
+    "rate_limited",
+    "unknown_sender",
+    "edited",
+    "wrong_chat",
+    "not_command",
 ]
 PERSONAL_ACTIONS = frozenset(
     {
@@ -78,7 +85,7 @@ class InboundFilter:
         await limiter.acquire()
         return True
 
-    async def check(self, update: Update) -> Passed | Dropped:
+    async def check(self, update: Update, *, defer_business_text: bool = False) -> Passed | Dropped:
         sender: SenderClass
         match update:
             case UnsupportedUpdate():
@@ -129,7 +136,7 @@ class InboundFilter:
                 return Passed(update, "counterpart")
             case MessageUpdate():
                 if await self._owners.is_owner(update.user_id):
-                    return await self._text(update, "owner")
+                    return await self.filter_text(update, "owner")
                 return await self._personal_message(update)
             case BotMessageUpdate() | PreCheckoutUpdate() | PaymentUpdate():
                 return Passed(update, "counterpart")
@@ -146,7 +153,9 @@ class InboundFilter:
                     )
                 if update.done_task_ids and not update.edited:
                     return Passed(update, sender)
-                return await self._text(update, sender)
+                return await self.filter_text(
+                    update, sender, defer_business_text=defer_business_text
+                )
 
     async def _personal_message(self, update: MessageUpdate) -> Passed | Dropped:
         if update.chat_id != update.user_id:
@@ -154,7 +163,7 @@ class InboundFilter:
         parts = (update.text or "").split()
         command = parts[0] if parts else ""
         if command in ("/menu", "/draft") and len(parts) == 1:
-            return await self._text(update, "personal")
+            return await self.filter_text(update, "personal")
         if command == "/start" and (
             len(parts) == 1
             or (
@@ -163,17 +172,21 @@ class InboundFilter:
                 and parts[1][7:].lstrip("-").isdigit()
             )
         ):
-            return await self._text(update, "personal")
+            return await self.filter_text(update, "personal")
         if len(parts) == 2 and command in ("/start", "/authorize"):
-            return await self._text(update, "counterpart")
+            return await self.filter_text(update, "counterpart")
         if (
             not command.startswith("/") or command == "/cancel"
         ) and await self._owners.is_connected(update.user_id):
-            return await self._text(update, "personal")
+            return await self.filter_text(update, "personal")
         return Dropped("unknown_sender")
 
-    async def _text(
-        self, update: MessageUpdate | BusinessMessageUpdate, sender: SenderClass
+    async def filter_text(
+        self,
+        update: MessageUpdate | BusinessMessageUpdate,
+        sender: SenderClass,
+        *,
+        defer_business_text: bool = False,
     ) -> Passed | Dropped:
         if update.edited:
             return Dropped("edited")
@@ -181,6 +194,13 @@ class InboundFilter:
             return Dropped("bot_sender")
         if update.content_kind != "text" or update.text is None:
             return Dropped("not_text")
+        if defer_business_text:
+            if sender == "counterpart":
+                # Wait for the chat lock and an active session before inspecting the text.
+                return Passed(update, sender)
+            command = update.text.split(maxsplit=1)
+            if not command or command[0].lower() not in {"/envoy", "/stop", "/invite"}:
+                return Dropped("not_command")
         if len(update.text) > self._max_text_length:
             return Dropped("too_long")
         if not await self._admit(update.user_id):
