@@ -3,7 +3,7 @@ import { adminPanels } from "./admin";
 import { adminAccess } from "./admin-access";
 import { MiniApp, SIGNING_UNAVAILABLE, type PendingConfirmation } from "./app";
 import { showCalendar } from "./calendar";
-import { OwnerKey } from "./crypto";
+import { createRecovery, OwnerKey } from "./crypto";
 import { DraftStore } from "./draft";
 import { button, disclosure, element, meetingEditor } from "./editor";
 import { buildMandate, type MeetingState } from "./mandate";
@@ -39,6 +39,9 @@ function explain(error: unknown): string {
       return "Откройте Mini App заново из чата с ботом владельца.";
     }
     const messages: Record<string, string> = {
+      bad_recovery: "Резервный код неверен или уже использован. Обновите статус.",
+      recovery_exists: "Код уже создан. Обновите статус.",
+      stale_key: "Ключ изменился. Откройте приложение заново.",
       already_enrolled: "Ключ владельца уже зарегистрирован. Используйте устройство, на котором он был создан.",
       invalid_mandate: "Проверьте время, места и ограничения, затем попробуйте ещё раз.",
       challenge_expired: "Время на подпись истекло. Закройте окно и запустите проверку снова.",
@@ -269,6 +272,9 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
   const dialog = element("dialog", undefined, { "aria-labelledby": "dialog-title", class: "confirmation" });
   const dialogContent = element("div", undefined, { class: "dialog-content" });
   dialog.append(dialogContent);
+  dialog.addEventListener("close", () => {
+    if (!dialog.open) dialogContent.replaceChildren();
+  });
   let busy = false;
   dialog.addEventListener("cancel", (event) => {
     if (busy) event.preventDefault();
@@ -386,7 +392,73 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
     announce("Статус обновлён.");
   });
 
+  const security = disclosure("Ключ владельца");
+  const securityBody = element("div", undefined, { class: "disclosure-content" });
+  security.append(securityBody);
+
+  async function setupCode(): Promise<void> {
+    if (!await key.exists()) throw new Error("Создайте резервный код на устройстве с действующим ключом.");
+    const backup = await createRecovery();
+    const code = element("code", backup.code, { class: "recovery-code", dir: "ltr" });
+    showDialog("Сохраните резервный код", [
+      element("p", "Сохраните код в менеджере паролей отдельно от Telegram. Он показывается один раз и позволяет заменить ключ владельца."),
+      code,
+      element("p", "Код начнёт действовать после подтверждения.", { class: "muted" }),
+    ], "Я сохранил код", async () => {
+      const challenge = await api.challenge("set_recovery", { public_key: backup.publicKey });
+      await api.confirm(challenge.id, await key.signChallenge(challenge));
+      dialog.close();
+      renderStatus(await app.init());
+      announce("Резервный код активирован.");
+    });
+  }
+
+  function recoverOwner(recoveryKey: string): void {
+    const input = element("input", undefined, {
+      type: "password", autocomplete: "off", autocapitalize: "none", spellcheck: "false",
+      placeholder: "Резервный код", "aria-label": "Резервный код",
+    });
+    showDialog("Отозвать ключ владельца?", [
+      element("p", "Старый ключ перестанет работать. Новый ключ сохранится на этом устройстве. Разрешения агента и ожидающие подписи будут отозваны. Условия встреч сохранятся."),
+      input,
+    ], "Отозвать и заменить", async () => {
+      const replacement = await key.stageRecovery(input.value, recoveryKey);
+      input.value = "";
+      const challenge = await api.challenge("recover_owner", { public_key: replacement.publicKey });
+      try {
+        await api.confirm(challenge.id, await replacement.sign(challenge.bytes_to_sign));
+      } catch (error) {
+        if (error instanceof ApiError) throw error;
+        dialog.close();
+        markStale("Ответ потерян. Обновите статус ключа перед повтором.");
+        return;
+      }
+      dialog.close();
+      const updated = await app.init();
+      renderStatus(updated);
+      announce("Старый ключ отозван. Создайте новый резервный код.");
+      security.open = true;
+    });
+  }
+
+  function renderSecurity(status: ActiveStatus): void {
+    security.hidden = !status.enrolled || app.mode !== "sign";
+    securityBody.replaceChildren();
+    if (security.hidden) return;
+    if (status.recovery_key) {
+      const recoveryKey = status.recovery_key;
+      const revoke = button("Отозвать ключ по коду", "secondary error");
+      revoke.onclick = () => recoverOwner(recoveryKey);
+      securityBody.append(element("p", "Резервный код активен.", { class: "muted" }), revoke);
+    } else {
+      const setup = button("Создать резервный код");
+      operation(setup, setupCode);
+      securityBody.append(element("p", "Создайте код заранее на устройстве с ключом, чтобы при его потере восстановить доступ к подписи."), setup);
+    }
+  }
+
   function renderStatus(status: ActiveStatus): void {
+    renderSecurity(status);
     refresh.hidden = true;
     publish.disabled = false;
     const { mandate } = status;
@@ -494,7 +566,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
     });
   }
   renderStatus(initial);
-  content.prepend(editor.node, active, activeDetails, adminSection, agent);
+  content.prepend(editor.node, active, activeDetails, adminSection, security, agent);
   root.append(controls, dialog);
 }
 
