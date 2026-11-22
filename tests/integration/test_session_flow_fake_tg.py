@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -15,6 +16,7 @@ from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState
 from envoy.llm.translator import IntentWire, WireValue
 from envoy.mandate.compiler import compile_mandate
+from envoy.telegram.ports import SendRejected
 from tests.support.harness import COUNTERPART, OWNER_USER, build_harness, message_is, propose
 from tests.support.mandates import PLACES, SLOTS, meeting_mandate
 
@@ -54,6 +56,77 @@ async def test_complete_outside_proposal_receives_a_feasible_counteroffer() -> N
     decision = (await harness.view()).last_decision
     assert decision.kind == "send_offer"
     assert compile_mandate(meeting_mandate()).constraints.is_feasible(decision.offer)
+
+
+async def test_contextual_correction_keeps_details_from_the_delivered_offer() -> None:
+    harness = await started(greet=False)
+    await harness.counterpart("за городом", propose(SLOTS[0].isoformat(), "за городом"))
+    offered = (await harness.view()).last_outgoing
+    assert offered is not None
+    await harness.counterpart(
+        "да, но на час позже",
+        IntentWire(
+            kind="propose",
+            base="active_offer",
+            values=[WireValue(issue="time", value=SLOTS[1].isoformat())],
+        ),
+    )
+    payload = json.loads(harness.llm.requests[-1].data)
+    assert payload["active_offer"] == offered.model_dump(mode="json")["values"]
+    assert payload["last_question"] is None
+    assert payload["history"][-2:] == [
+        {"speaker": "counterpart", "text": "за городом"},
+        {"speaker": "envoy", "text": harness.to_counterpart()[-2]},
+    ]
+    assert (await harness.view()).last_incoming == Offer(
+        values={"time": SLOTS[1], "place": offered.values["place"]}
+    )
+
+
+async def test_acceptance_cannot_target_an_offer_sent_while_processing_the_reply(
+    monkeypatch,
+) -> None:
+    harness = await started(greet=False)
+    send = harness.transport.send_message
+
+    async def unavailable(chat_id, text, **kwargs):
+        if text.startswith("Предлагаю"):
+            raise SendRejected("Temporary failure")
+        return await send(chat_id, text, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(harness.transport, "send_message", unavailable)
+        await harness.counterpart("за городом", propose(SLOTS[0].isoformat(), "за городом"))
+    assert (await harness.view()).undelivered
+
+    await harness.counterpart("да", IntentWire(kind="accept"))
+    payload = json.loads(harness.llm.requests[-1].data)
+    assert payload["active_offer"] is None
+    assert any(text.startswith("Предлагаю") for text in harness.to_counterpart())
+    assert (await harness.view()).agreed is None
+
+
+async def test_history_is_bounded_and_starts_fresh_after_stop() -> None:
+    harness = await started(greet=False)
+    for index in range(5):
+        place = f"кафе {index}"
+        await harness.counterpart(
+            place, IntentWire(kind="propose", values=[WireValue(issue="place", value=place)])
+        )
+    await harness.counterpart("спасибо", IntentWire(kind="off_topic"))
+    payload = json.loads(harness.llm.requests[-1].data)
+    assert payload["partial"] == {"place": "кафе 4"}
+    assert payload["last_question"] == harness.to_counterpart()[-1]
+    assert len(payload["history"]) == 8
+    assert payload["history"][0] == {"speaker": "counterpart", "text": "кафе 1"}
+
+    await harness.owner_in_chat("/stop")
+    await harness.counterpart("вне переговоров")
+    await harness.owner_in_chat("/envoy")
+    await harness.counterpart("привет", IntentWire(kind="unclear"))
+    fresh = json.loads(harness.llm.requests[-1].data)
+    assert fresh["history"] == [{"speaker": "envoy", "text": fresh["last_question"]}]
+    assert "partial" not in fresh
 
 
 async def test_unrelated_message_does_not_repeat_the_meeting_question() -> None:
