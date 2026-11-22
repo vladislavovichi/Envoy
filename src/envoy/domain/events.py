@@ -1,7 +1,7 @@
 from enum import StrEnum
 from typing import Literal, cast
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from envoy.domain.canonical import decode, encode
 from envoy.domain.ids import MandateId, OwnerId
@@ -72,6 +72,7 @@ class Disclosed(_Event):
 class IntentParsed(_Event):
     cause: int
     intent: Intent
+    conversation_text: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Decided(_Event):
@@ -97,6 +98,7 @@ class OwnerResolved(_Event):
 class Delivered(_Event):
     cause: int
     message_id: int
+    conversation_text: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ChecklistOpened(_Event):
