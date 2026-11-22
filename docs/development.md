@@ -48,3 +48,18 @@ git push origin v0.1.0
 ```
 
 После прохождения CI в [GitHub Releases](https://github.com/vladislavovichi/Envoy/releases) появятся wheel, исходный архив и файл `SHA256SUMS`. Проверенный Docker-образ публикуется в GHCR с тегом релиза и `latest`. `latest` указывает на наибольшую опубликованную стабильную версию `vX.Y.Z`.
+
+### Обновление VPS из CI
+
+Для установки через `scripts/install.sh` настройте GitHub Environment `production` в разделе **Settings → Environments**. Используйте SSH-пользователя, от имени которого установлен и запущен Envoy. Его окружению нужны доступ к Docker и команды `uv`, `curl`, `jq`, `flock` и `sha256sum`.
+
+| Где задать | Имя | Значение |
+| --- | --- | --- |
+| Переменная окружения `production` | `VPS_HOST` | DNS-имя или IP VPS с SSH на порту 22 |
+| Переменная окружения `production` | `VPS_USER` | Пользователь с установленным Envoy |
+| Переменная окружения `production` | `VPS_ENVOY_DIR` | Абсолютный путь к каталогу установки, если он отличается от `~/envoy` |
+| Секрет окружения `production` | `VPS_SSH_KEY` | Приватный ключ для CI. Добавьте его публичную часть в `~/.ssh/authorized_keys` пользователя VPS |
+| Секрет окружения `production` | `VPS_KNOWN_HOSTS` | Строка `known_hosts` с адресом из `VPS_HOST` и публичным ключом хоста, проверенным через консоль VPS |
+| Переменная репозитория в **Settings → Secrets and variables → Actions → Variables** | `ENVOY_DEPLOY_ENABLED` | `true` включает деплой после публикации релиза |
+
+После публикации последнего стабильного релиза job **Deploy to VPS** скачает wheel этого тега на сервере и проверит SHA-256. Затем он остановит сервисы, установит пакет и выполнит `envoy up all --migrate`. Envoy будет недоступен на время обновления. При временной ошибке обновления можно повторно запустить упавший job в GitHub Actions.
