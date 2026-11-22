@@ -256,6 +256,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+    outputs:
+      latest: ${{ steps.latest.outputs.tag }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
@@ -337,9 +339,52 @@ jobs:
           gh release edit "$GITHUB_REF_NAME" --tag "$GITHUB_REF_NAME" --verify-tag --draft=false --latest="$is_latest"
 
       - name: Update the latest image tag
+        id: latest
         run: |
           latest="$(gh release view --json tagName --jq .tagName)"
           if [[ "$latest" == "$GITHUB_REF_NAME" ]]; then
             image="ghcr.io/${GH_REPO,,}"
             docker buildx imagetools create --prefer-index=false --tag "$image:latest" "$image:$GITHUB_REF_NAME"
           fi
+          echo "tag=$latest" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy to VPS
+    needs: release
+    if: vars.ENVOY_DEPLOY_ENABLED == 'true' && needs.release.outputs.latest == github.ref_name
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the released revision
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Update Envoy over SSH
+        shell: bash
+        env:
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER }}
+          VPS_ENVOY_DIR: ${{ vars.VPS_ENVOY_DIR }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          : "${VPS_HOST:?Set VPS_HOST in the production environment}"
+          : "${VPS_USER:?Set VPS_USER in the production environment}"
+          : "${VPS_SSH_KEY:?Set VPS_SSH_KEY in the production environment}"
+          : "${VPS_KNOWN_HOSTS:?Set VPS_KNOWN_HOSTS in the production environment}"
+          umask 077
+          ssh_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          {
+            printf 'set -- %q %q %q\n' --update "$GITHUB_REF_NAME" "$VPS_ENVOY_DIR"
+            cat scripts/install.sh
+          } | ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+            -l "$VPS_USER" -- "$VPS_HOST" 'bash -s'
