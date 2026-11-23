@@ -71,6 +71,7 @@ from envoy.journal.memory import InMemoryJournalStore, InMemoryKeyVault
 from envoy.journal.ports import JournalCommitter, JournalStore, KeyVault
 from envoy.journal.verifier import JournalVerifier
 from envoy.llm.budget import InMemoryUsageLedger
+from envoy.llm.caila import CailaLanguageModel
 from envoy.llm.claude import ClaudeLanguageModel
 from envoy.llm.fake import ScriptedLanguageModel
 from envoy.llm.ports import LanguageModel, UsageLedger
@@ -263,6 +264,15 @@ def _models_registry() -> Registry[LanguageModel]:
         return ClaudeLanguageModel(client, settings.llm_model, timeout=60)
 
     models.register("anthropic", anthropic)
+
+    def caila(settings: Settings, resources: Resources) -> LanguageModel:
+        if settings.caila_api_key is None:
+            raise ValueError("ENVOY_CAILA_API_KEY is required")
+        client = CailaLanguageModel(settings.caila_api_key.get_secret_value(), timeout=60)
+        resources.append(client.close)
+        return client
+
+    models.register("caila", caila)
     return models
 
 
