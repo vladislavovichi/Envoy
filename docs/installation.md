@@ -15,11 +15,14 @@ curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/
 ```bash
 cd ~/envoy
 envoy init db
+envoy init redis
 envoy init bot
 envoy up all
 ```
 
 `envoy init db` генерирует пароль, запускает PostgreSQL через локальный Docker Compose и применяет миграции. Затем команда записывает `ENVOY_DATABASE_URL` в `.env`. Docker выбирает свободный порт на `127.0.0.1`. Повторный запуск использует тот же том с данными и пароль `ENVOY_LOCAL_POSTGRES_PASSWORD` из `.env`. Храните этот файл вместе с данными базы.
+
+Для состояния обработки диалогов выполните `envoy init redis`. Команда поднимает локальный Redis с паролем на свободном порту `127.0.0.1` и записывает `ENVOY_REDIS_URL` в `.env`. После настройки `envoy up all` запускает Redis вместе с ботом. Для внешнего сервера задайте `ENVOY_REDIS_URL` вручную. Если URL отсутствует, бот координирует диалоги в памяти процесса.
 
 Для внешнего PostgreSQL передайте `ENVOY_DATABASE_URL` через окружение. В новом каталоге можно также задать адрес в `.env` до запуска `envoy init db`.
 
@@ -32,13 +35,15 @@ envoy up all
 ```bash
 envoy status bot
 envoy status db
+envoy status redis
 envoy logs db
+envoy logs redis
 envoy logs bot
 envoy restart bot
 envoy stop all
 ```
 
-`up`, `stop`, `restart`, `status` и `logs` принимают цель `all`, `bot`, `db`, `caila`, `miniapp` или `grafana`. По умолчанию используется `all`. `envoy logs db` выводит последние 100 строк журнала локальной БД. Для внешней БД используйте её собственные средства просмотра журналов. `envoy logs bot` читает журнал из `.envoy/bot.log`.
+`up`, `stop`, `restart`, `status` и `logs` принимают цель `all`, `bot`, `db`, `redis`, `caila`, `miniapp` или `grafana`. По умолчанию используется `all`. `envoy logs db` выводит последние 100 строк журнала локальной БД. `envoy logs redis` выводит последние 100 строк журнала локального Redis. Для внешней БД используйте её собственные средства просмотра журналов. `envoy logs bot` читает журнал из `.envoy/bot.log`.
 
 `envoy restart bot` перезапускает фонового бота с текущими настройками. `envoy stop all` останавливает локальные сервисы и сохраняет тома. `envoy stop db -v` удаляет том локального PostgreSQL, а `envoy stop grafana -v` удаляет том Grafana. `envoy stop all -v` удаляет также тома Loki и Alloy. Файлы `.env` и журналы в `.envoy` сохраняются. После удаления тома PostgreSQL запустите `envoy init db` или `envoy up all --migrate`, чтобы создать схему заново.
 

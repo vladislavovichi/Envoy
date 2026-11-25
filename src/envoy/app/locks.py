@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Hashable
 
+from envoy.app.dialogs import ChatKey
 from envoy.app.ports import SessionRecord
 
 
@@ -15,5 +16,5 @@ class SessionLocks:
         return lock
 
 
-def session_key(record: SessionRecord) -> Hashable:
+def session_key(record: SessionRecord) -> ChatKey:
     return (record.connection_id, record.counterpart_chat_id)

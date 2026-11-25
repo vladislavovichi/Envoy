@@ -4,8 +4,9 @@ from datetime import timedelta
 
 import structlog
 
+from envoy.app.dialogs import DialogMachine, DialogStopped
 from envoy.app.escalation import Choice, EscalationResolver, ResolveResult
-from envoy.app.locks import SessionLocks, session_key
+from envoy.app.locks import session_key
 from envoy.app.mandate_widget import MandateWidgetFlow
 from envoy.app.owner_view import TEXT_VERSION, TextOwnerView
 from envoy.app.ports import OwnerViewStore, SessionRecord, SessionRepository
@@ -40,7 +41,7 @@ class WidgetQueryFlow:
         sessions: SessionRepository,
         store: OwnerViewStore,
         resolver: EscalationResolver,
-        locks: SessionLocks,
+        dialogs: DialogMachine,
         clock: Clock,
         text: TextOwnerView,
         mandate_cards: MandateWidgetFlow | None = None,
@@ -49,7 +50,7 @@ class WidgetQueryFlow:
         self._sessions = sessions
         self._store = store
         self._resolver = resolver
-        self._locks = locks
+        self._dialogs = dialogs
         self._clock = clock
         self._text = text
         self._linked: set[str] = set()
@@ -132,25 +133,30 @@ class WidgetQueryFlow:
         budget: float,
         answered: asyncio.Future[str],
     ) -> None:
-        lock = self._locks.for_key(session_key(record))
         try:
-            async with asyncio.timeout(budget):
-                await lock.acquire()
+            async with asyncio.timeout(budget) as admission:
+                async with self._dialogs.work(session_key(record)):
+                    admission.reschedule(None)
+                    result: ResolveResult
+                    result, ctx = await self._resolver.record(
+                        session, update.user_id, cause, choice
+                    )
+                    answered.set_result(result)
+                    if ctx is not None:
+                        await self._resolver.proceed(ctx, cause, update.update_id)
+        except DialogStopped:
+            if not answered.done():
+                answered.set_result("stale")
         except TimeoutError:
+            if not admission.expired():
+                if not answered.done():
+                    answered.set_result("failed")
+                raise
             answered.set_result("busy")
-            return
-        try:
-            result: ResolveResult
-            result, ctx = await self._resolver.record(session, update.user_id, cause, choice)
-            answered.set_result(result)
-            if ctx is not None:
-                await self._resolver.proceed(ctx, cause, update.update_id)
         except BaseException:
             if not answered.done():
                 answered.set_result("failed")
             raise
-        finally:
-            lock.release()
 
     async def _link(self, update: WidgetQueryUpdate, revision: int, index: int) -> str:
         if update.chat_id is None or update.message_id is None:

@@ -35,6 +35,8 @@ services:
         target: /etc/grafana/dashboards/envoy-logs.json
       - source: grafana-envoy-caila
         target: /etc/grafana/dashboards/envoy-caila.json
+      - source: grafana-envoy-redis
+        target: /etc/grafana/dashboards/envoy-redis.json
   prometheus:
     image: prom/prometheus:v3.13.7
     network_mode: host
@@ -70,6 +72,8 @@ configs:
     file: ./grafana/envoy-logs.json
   grafana-envoy-caila:
     file: ./grafana/envoy-caila.json
+  grafana-envoy-redis:
+    file: ./grafana/envoy-redis.json
   prometheus:
     content: |
       global:

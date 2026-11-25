@@ -32,6 +32,7 @@ class Service(StrEnum):
     ALL = "all"
     BOT = "bot"
     DB = "db"
+    REDIS = "redis"
     MINIAPP = "miniapp"
     CAILA = "caila"
     GRAFANA = "grafana"
@@ -105,6 +106,19 @@ def init_db() -> None:
     typer.echo("PostgreSQL schema is up to date.")
 
 
+@init_app.command("redis")
+def init_redis() -> None:
+    """Start local Redis and save its connection URL."""
+    from envoy.setup import configure_redis
+
+    try:
+        configure_redis(initialize=True)
+    except (OSError, ValueError) as exc:
+        typer.echo(f"Redis initialization failed. {exc}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo("Local Redis is running.")
+
+
 def run_foreground(migrate_first: bool, without_miniapp: bool) -> None:
     settings = load_settings()
     if migrate_first and settings.journal_store == "postgres":
@@ -158,7 +172,7 @@ def restart(
 
 
 def start_service(service: Service, migrate_first: bool, *, restarting: bool = False) -> None:
-    if migrate_first and service in (Service.CAILA, Service.GRAFANA):
+    if migrate_first and service in (Service.CAILA, Service.GRAFANA, Service.REDIS):
         raise typer.BadParameter("--migrate applies to PostgreSQL and the bot.")
     if service == Service.GRAFANA:
         from envoy.bot_process import bot_lifecycle
@@ -178,6 +192,18 @@ def start_service(service: Service, migrate_first: bool, *, restarting: bool = F
             typer.echo(str(exc), err=True)
             raise typer.Exit(1) from None
         typer.echo("Caila is running.")
+        return
+    if service == Service.REDIS:
+        from envoy.setup import configure_redis, configured_local_redis
+
+        try:
+            if configured_local_redis() is None:
+                raise ValueError("No local Redis is configured. Run envoy init redis.")
+            configure_redis(restart=restarting)
+        except (OSError, ValueError) as exc:
+            typer.echo(f"Redis operation failed. {exc}", err=True)
+            raise typer.Exit(1) from None
+        typer.echo("Local Redis is running.")
         return
     if service != Service.DB:
         run_background(load_settings(), migrate_first, service=service, restarting=restarting)
@@ -205,7 +231,7 @@ def stop(
 ) -> None:
     """Stop all local services or a selected service."""
     from envoy.bot_process import bot_lifecycle, bot_state, stop_bot
-    from envoy.setup import configured_local_postgres
+    from envoy.setup import configured_local_postgres, configured_local_redis
 
     if volumes and service not in (Service.ALL, Service.DB, Service.GRAFANA):
         raise typer.BadParameter("--volumes applies to all, db, and grafana.")
@@ -230,6 +256,15 @@ def stop(
                 typer.echo("Mini App is stopped.")
                 return
 
+            if service == Service.REDIS:
+                redis = configured_local_redis()
+                if redis is None:
+                    typer.echo("No local Redis is configured.")
+                else:
+                    redis.stop()
+                    typer.echo("Local Redis is stopped.")
+                return
+
             if service != Service.DB:
                 stop_bot()
                 typer.echo("Bot is stopped.")
@@ -244,6 +279,10 @@ def stop(
             elif service == Service.DB:
                 typer.echo("No local PostgreSQL is configured.")
             if service == Service.ALL:
+                redis = configured_local_redis()
+                if redis is not None:
+                    redis.stop()
+                    typer.echo("Local Redis is stopped.")
                 stop_monitoring(volumes=volumes)
     except (OSError, ValueError) as exc:
         typer.echo(f"Envoy shutdown failed. {exc}", err=True)
@@ -342,12 +381,13 @@ def prepare_bot(
     all_services: bool = False,
     restarting: bool = False,
 ) -> None:
-    from envoy.setup import configure_database
+    from envoy.setup import configure_database, configure_redis
 
     if all_services or settings.journal_store == "postgres":
         configure_database(initialize=False, restart=restarting)
         if migrate_first and settings.journal_store == "postgres":
             migrate()
+    configure_redis(restart=all_services and restarting)
     if restarting:
         stop_caila()
     start_caila()
@@ -398,6 +438,9 @@ def status(
         raise typer.BadParameter("URL diagnostics are available only for status miniapp.")
 
     try:
+        if service == Service.REDIS:
+            typer.echo(f"Redis: {redis_status()}")
+            return
         if service == Service.CAILA:
             typer.echo(f"Caila: {caila_status()}")
             return
@@ -416,6 +459,7 @@ def status(
         if service != Service.BOT:
             typer.echo(f"DB: {database_status()}")
         if service == Service.ALL:
+            typer.echo(f"Redis: {redis_status()}")
             typer.echo(f"Caila: {caila_status()}")
             monitoring = LocalLogs(Path.cwd())
             if monitoring.grafana_configured:
@@ -437,11 +481,23 @@ def database_status() -> str:
     return "PostgreSQL is not configured"
 
 
+def redis_status() -> str:
+    from envoy.app.settings import RedisSettings
+    from envoy.setup import configured_local_redis
+
+    redis = configured_local_redis()
+    if redis is not None:
+        return redis.status()
+    if RedisSettings().redis_url is not None:
+        return "external Redis"
+    return "Redis is not configured"
+
+
 @app.command()
 def logs(service: Annotated[Service, typer.Argument()] = Service.ALL) -> None:
     """Show logs from all configured services or a selected service."""
     if service == Service.ALL:
-        services = [Service.BOT, Service.CAILA, Service.DB]
+        services = [Service.BOT, Service.CAILA, Service.DB, Service.REDIS]
         if LocalLogs(Path.cwd()).grafana_configured:
             services.append(Service.GRAFANA)
         for selected in services:
@@ -453,11 +509,17 @@ def logs(service: Annotated[Service, typer.Argument()] = Service.ALL) -> None:
 
 def show_logs(service: Service) -> None:
     from envoy.bot_process import BOT_LOG
-    from envoy.setup import configured_local_postgres
+    from envoy.setup import configured_local_postgres, configured_local_redis
 
     try:
         if service == Service.GRAFANA:
             typer.echo(LocalLogs(Path.cwd()).grafana_logs(), nl=False)
+        elif service == Service.REDIS:
+            redis = configured_local_redis()
+            if redis is None:
+                typer.echo("Redis logs are available only for local Redis.")
+            else:
+                typer.echo(redis.logs(), nl=False)
         elif service == Service.DB:
             postgres = configured_local_postgres()
             if postgres is None:

@@ -201,3 +201,13 @@ class SurfaceCapabilities:
     private_context: bool
     ephemeral: bool
     checklist_native: bool
+
+
+def is_stop_command(update: BusinessMessageUpdate) -> bool:
+    return (
+        not update.edited
+        and not update.is_bot
+        and not update.done_task_ids
+        and update.content_kind == "text"
+        and (update.text or "").lower().split(maxsplit=1)[:1] == ["/stop"]
+    )

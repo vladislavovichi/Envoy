@@ -9,9 +9,11 @@ import structlog
 
 from envoy.app.agent_flow import AgentFlow
 from envoy.app.daily_summary import DailySummary
+from envoy.app.dialogs import DialogAdmission
 from envoy.app.jobs import ScheduledJobs
 from envoy.app.processor import UpdateProcessor
 from envoy.app.recovery import Recovery
+from envoy.domain.telegram import Update
 from envoy.observability.metrics import observe
 from envoy.ports.clock import Clock
 from envoy.telegram.ports import UpdateSource
@@ -56,32 +58,54 @@ class Runtime:
                 await hook()
             except Exception:
                 logger.exception("startup_hook_failed")
-        with observe("background", "recovery"):
-            await self._recovery.resume()
         async with asyncio.TaskGroup() as group:
             group.create_task(self._updates())
             group.create_task(self._jobs())
 
     async def _updates(self) -> None:
-        async for update in self._source.updates():
-            chat_id = getattr(update, "chat_id", None)
-            connection_id = getattr(update, "connection_id", "")
-            conversation = f"{connection_id}:{chat_id}" if chat_id is not None else None
-            conversation_id = (
-                sha256(conversation.encode()).hexdigest()[:24] if conversation is not None else None
-            )
-            with structlog.contextvars.bound_contextvars(
-                trace_id=uuid4().hex,
-                update_id=update.update_id,
-                conversation_id=conversation_id,
-                update_kind=update.kind,
-            ):
+        pending: asyncio.Queue[tuple[Update, DialogAdmission | None] | None] = asyncio.Queue()
+        async with asyncio.TaskGroup() as group:
+            group.create_task(self._process_updates(pending))
+            async for update in self._source.updates():
                 try:
-                    logger.info("update_received")
-                    await self._processor.process(update)
-                    logger.info("update_processed")
+                    priority = await self._processor.is_priority_stop(update)
                 except Exception:
-                    logger.exception("update_failed")
+                    logger.exception("stop_routing_failed", update_id=update.update_id)
+                    priority = False
+                if priority:
+                    await self._process_update(update)
+                else:
+                    pending.put_nowait((update, self._processor.admission(update)))
+                    await asyncio.sleep(0)
+            pending.put_nowait(None)
+
+    async def _process_updates(
+        self, pending: asyncio.Queue[tuple[Update, DialogAdmission | None] | None]
+    ) -> None:
+        while (item := await pending.get()) is not None:
+            await self._process_update(*item)
+
+    async def _process_update(
+        self, update: Update, admission: DialogAdmission | None = None
+    ) -> None:
+        chat_id = getattr(update, "chat_id", None)
+        connection_id = getattr(update, "connection_id", "")
+        conversation = f"{connection_id}:{chat_id}" if chat_id is not None else None
+        conversation_id = (
+            sha256(conversation.encode()).hexdigest()[:24] if conversation is not None else None
+        )
+        with structlog.contextvars.bound_contextvars(
+            trace_id=uuid4().hex,
+            update_id=update.update_id,
+            conversation_id=conversation_id,
+            update_kind=update.kind,
+        ):
+            try:
+                logger.info("update_received")
+                await self._processor.process(update, admission)
+                logger.info("update_processed")
+            except Exception:
+                logger.exception("update_failed")
 
     async def run_due_jobs(self) -> None:
         await self._scheduled_jobs.run_due()
@@ -105,6 +129,8 @@ class Runtime:
                 logger.exception("daily_summary_failed")
 
     async def _jobs(self) -> None:
+        with observe("background", "recovery"):
+            await self._recovery.resume()
         while True:
             await self.run_due_jobs()
             await asyncio.sleep(self._job_interval)

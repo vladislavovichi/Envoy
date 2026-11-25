@@ -36,6 +36,7 @@
     'owner_view',
     'payment_provider',
     'per_chat_rate',
+    'redis_url',
     'reputation_half_life_days',
     'summary_enabled',
     'summary_hour',

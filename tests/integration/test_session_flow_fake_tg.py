@@ -497,4 +497,49 @@ async def test_business_text_only_during_negotiation(stop):
     for private in ("до начала", "личная переписка", "другой чат", "после завершения"):
         assert private not in str(logs)
         assert all(private not in request.data for request in harness.llm.requests)
-    assert ((await harness.view()).agreed is not None) == (not stop)
+    if stop:
+        assert not await harness.pipeline.stores.sessions.list_active()
+    else:
+        assert (await harness.view()).agreed is not None
+
+
+async def test_stop_interrupts_model_and_discards_older_queued_messages(monkeypatch):
+    import asyncio
+
+    from envoy.app.runtime import Runtime
+
+    harness = await started()
+    record = await harness.session()
+    before = harness.to_counterpart()
+    model_started = asyncio.Event()
+    model_cancelled = asyncio.Event()
+
+    async def complete(*args, **kwargs):
+        model_started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            model_cancelled.set()
+
+    monkeypatch.setattr(harness.llm, "complete", complete)
+
+    class Source:
+        async def updates(self):
+            yield harness.business(COUNTERPART, "предложение")
+            await model_started.wait()
+            yield harness.business(COUNTERPART, "/stop")
+            yield harness.business(OWNER_USER, "/envoy")
+            yield harness.business(OWNER_USER, "/stop")
+
+    runtime = Runtime(Source(), harness.pipeline.processor, None, None, harness.clock)
+    async with asyncio.timeout(3):
+        await runtime._updates()
+
+    assert model_cancelled.is_set()
+    assert harness.to_counterpart() == before
+    assert (await harness.events())[-1] == Closed(outcome=Outcome.rejected, reason="owner_stopped")
+    assert not await harness.pipeline.stores.scheduler.pending(record.id)
+    assert not await harness.pipeline.stores.sessions.list_active()
+
+    await harness.owner_in_chat("/envoy")
+    assert (await harness.session()).id != record.id

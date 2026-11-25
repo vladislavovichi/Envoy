@@ -16,6 +16,8 @@ services:
         target: /etc/grafana/provisioning/datasources/envoy-prometheus.yaml
       - source: grafana-envoy-caila
         target: /etc/grafana/dashboards/envoy-caila.json
+      - source: grafana-envoy-redis
+        target: /etc/grafana/dashboards/envoy-redis.json
 
 networks:
   loki:
@@ -33,3 +35,5 @@ configs:
     file: ../src/envoy/observability/grafana/envoy-prometheus.yaml
   grafana-envoy-caila:
     file: ../src/envoy/observability/grafana/envoy-caila.json
+  grafana-envoy-redis:
+    file: ../src/envoy/observability/grafana/envoy-redis.json
