@@ -1,9 +1,8 @@
-from collections.abc import Hashable
-
 import structlog
 
 from envoy.app.admin_invites import ADMIN_INVITE_ACTION, admin_invite_code
 from envoy.app.agent_flow import CALLBACK_PREFIX, AgentFlow
+from envoy.app.dialogs import DialogAdmission, DialogMachine, DialogStopped, MemoryDialogState
 from envoy.app.dispute_flow import DisputeFlow
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.invitations import AGENT_PREFIX, InvitationFlow
@@ -37,6 +36,7 @@ from envoy.domain.telegram import (
     PreCheckoutUpdate,
     Update,
     WidgetQueryUpdate,
+    is_stop_command,
 )
 from envoy.observability.metrics import UPDATE_DROPS, observe
 from envoy.security.inbound import PERSONAL_ACTIONS, Dropped, InboundFilter, SenderClass
@@ -94,6 +94,7 @@ class UpdateProcessor:
         access: PersonalAccess | None = None,
         calendar_url: str | None = None,
         admin_url: str | None = None,
+        dialogs: DialogMachine | None = None,
     ) -> None:
         self._ledger = ledger
         self._inbound = inbound
@@ -104,6 +105,7 @@ class UpdateProcessor:
         self._sessions = sessions
         self._window = window
         self._locks = locks
+        self._dialogs = dialogs or DialogMachine(MemoryDialogState())
         self._widgets = widgets
         self._agents = agents
         self._invitations = invitations
@@ -142,9 +144,24 @@ class UpdateProcessor:
             case _:
                 return False
 
-    async def process(self, update: Update) -> None:
+    async def is_priority_stop(self, update: Update) -> bool:
+        if not isinstance(update, BusinessMessageUpdate) or not is_stop_command(update):
+            return False
+        connection = await self._connections.get(update.connection_id)
+        return (
+            connection is not None
+            and connection.enabled
+            and connection.owner_user_id == update.user_id
+        )
+
+    def admission(self, update: Update) -> DialogAdmission | None:
+        if isinstance(update, BusinessMessageUpdate) and not is_stop_command(update):
+            return self._dialogs.admission((update.connection_id, update.chat_id))
+        return None
+
+    async def process(self, update: Update, admission: DialogAdmission | None = None) -> None:
         with observe("telegram_update", update.kind) as result:
-            result.outcome = await self._process(update)
+            result.outcome = await self._process(update, admission or self.admission(update))
 
     @staticmethod
     def _log_drop(update: Update, result: Dropped) -> None:
@@ -156,7 +173,7 @@ class UpdateProcessor:
             reason=result.reason,
         )
 
-    async def _process(self, update: Update) -> str:
+    async def _process(self, update: Update, admission: DialogAdmission | None) -> str:
         if await self._payment(update) or await self._dispute(update):
             return "handled"
         if isinstance(update, BotMessageUpdate):
@@ -174,7 +191,11 @@ class UpdateProcessor:
             return "dropped"
         allowed = await self._subscription_gate(result.update, result.sender)
         if allowed:
-            await self._dispatch(result.update, result.sender)
+            try:
+                await self._dispatch(result.update, result.sender, admission)
+            except DialogStopped:
+                await self._ledger.complete(update.update_id)
+                return "cancelled"
         await self._ledger.complete(update.update_id)
         return "handled" if allowed else "subscription_required"
 
@@ -204,7 +225,7 @@ class UpdateProcessor:
                 return False
             case BusinessMessageUpdate() if sender == "personal_in_business_chat":
                 command = (update.text or "").lower().split(maxsplit=1)[:1]
-                if command == ["/stop"]:
+                if is_stop_command(update):
                     return True
                 if await self._access.allows(update.user_id):
                     return True
@@ -223,7 +244,9 @@ class UpdateProcessor:
         await self._personal_home(update.user_id, action="personal:subscription")
         return False
 
-    async def _dispatch(self, update: Update, sender: SenderClass) -> None:
+    async def _dispatch(
+        self, update: Update, sender: SenderClass, admission: DialogAdmission | None
+    ) -> None:
         if (
             self._access is not None
             and isinstance(update, MessageUpdate)
@@ -248,7 +271,7 @@ class UpdateProcessor:
                     owner = owner_for_user(update.connection.owner_user_id)
                     for session in await self._sessions.list_active(owner):
                         if session.connection_id == update.connection.id:
-                            async with self._locks.for_key(self._chat_key(session)):
+                            async with self._dialogs.work(session_key(session)):
                                 await self._sessions_flow.close_disconnected(session)
             case ManagedBotUpdate():
                 if self.managed is not None:
@@ -314,11 +337,13 @@ class UpdateProcessor:
                     await self._owner_flow.on_callback(owner_for_user(update.user_id), update)
                 else:
                     record = await self._sessions_flow.callback_session(update)
-                    key = ("callback",) if record is None else self._chat_key(record)
-                    async with self._locks.for_key(key):
+                    if record is None:
                         await self._sessions_flow.on_callback(update)
+                    else:
+                        async with self._dialogs.work(session_key(record)):
+                            await self._sessions_flow.on_callback(update)
             case BusinessMessageUpdate():
-                await self._business(update, sender)
+                await self._business(update, sender, admission)
             case WidgetQueryUpdate():
                 if self._widgets is not None:
                     await self._widgets.handle(update)
@@ -373,9 +398,17 @@ class UpdateProcessor:
             admin_invite=admin_invite,
         )
 
-    async def _business(self, update: BusinessMessageUpdate, sender: SenderClass) -> None:
+    async def _business(
+        self, update: BusinessMessageUpdate, sender: SenderClass, admission: DialogAdmission | None
+    ) -> None:
         key = (update.connection_id, update.chat_id)
-        async with self._locks.for_key(key):
+        if sender in ("owner_in_business_chat", "personal_in_business_chat") and is_stop_command(
+            update
+        ):
+            async with self._dialogs.stop(key):
+                await self._sessions_flow.on_owner_command(update)
+            return
+        async with self._dialogs.work(key, admission):
             if sender == "counterpart":
                 await self._window.record_incoming(update.connection_id, update.chat_id)
             if (
@@ -396,8 +429,6 @@ class UpdateProcessor:
                         await self._sessions_flow.on_owner_command(
                             update, active_limit=plan.active_meetings
                         )
-                elif command and command[0].lower() == "/stop":
-                    await self._sessions_flow.on_owner_command(update)
                 return
             if sender == "owner_in_business_chat" and not update.done_task_ids:
                 await self._sessions_flow.on_owner_command(update)
@@ -422,24 +453,28 @@ class UpdateProcessor:
                 assert isinstance(checked.update, BusinessMessageUpdate)
                 await self._sessions_flow.on_counterpart(record, checked.update)
 
-    @staticmethod
-    def _chat_key(record: SessionRecord) -> Hashable:
-        return session_key(record)
-
     async def resume(self, record: SessionRecord) -> None:
-        async with self._locks.for_key(self._chat_key(record)):
-            await self._sessions_flow.ensure_jobs(record)
-            if self._access is not None:
-                connection = await self._connections.get(record.connection_id)
-                if connection is not None and not await self._access.allows(
-                    connection.owner_user_id
-                ):
-                    return
-            await self._sessions_flow.flush_undelivered(record)
-            await self._sessions_flow.present(record)
+        try:
+            async with self._dialogs.work(session_key(record)):
+                await self._sessions_flow.ensure_jobs(record)
+                if self._access is not None:
+                    connection = await self._connections.get(record.connection_id)
+                    if connection is not None and not await self._access.allows(
+                        connection.owner_user_id
+                    ):
+                        return
+                await self._sessions_flow.flush_undelivered(record)
+                await self._sessions_flow.present(record)
+        except DialogStopped:
+            return
 
     async def run_job(self, job: Job) -> None:
         record = await self._sessions.get(job.session)
-        key = ("job", job.key) if record is None else self._chat_key(record)
-        async with self._locks.for_key(key):
+        if record is None:
             await self._sessions_flow.on_job(job)
+            return
+        try:
+            async with self._dialogs.work(session_key(record)):
+                await self._sessions_flow.on_job(job)
+        except DialogStopped:
+            return

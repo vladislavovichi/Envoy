@@ -194,7 +194,7 @@ async def test_lock_wait_past_budget_answers_busy_without_decision(monkeypatch) 
     cause, message_id = await pending(harness)
     monkeypatch.setattr(module, "DECISION_BUDGET", timedelta(milliseconds=50))
     record = await harness.session()
-    lock = harness.pipeline.processor._locks.for_key(
+    lock = harness.pipeline.processor._dialogs.work(
         (record.connection_id, record.counterpart_chat_id)
     )
     async with lock:

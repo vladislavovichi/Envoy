@@ -7,6 +7,7 @@ from envoy.app.agent_flow import AgentFlow
 from envoy.app.agent_ports import DelegationSource, ProtocolRepository
 from envoy.app.daily_summary import SUMMARY_HOUR, DailySummary
 from envoy.app.deposit_flow import DepositFlow
+from envoy.app.dialogs import DialogMachine, DialogState, MemoryDialogState
 from envoy.app.dispute_flow import DisputeFlow
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.invitations import (
@@ -193,6 +194,7 @@ def assemble_pipeline(
     owner_views: OwnerViewFactory | None = None,
     widgets: WidgetTransport | None = None,
     agent: AgentWiring | None = None,
+    dialog_state: DialogState | None = None,
 ) -> Pipeline:
     renderer = TemplateRenderer(config.timezone)
     window = ReplyWindow(stores.connections, clock)
@@ -264,6 +266,7 @@ def assemble_pipeline(
         settings=config.summary_settings,
     )
     locks = SessionLocks()
+    dialogs = DialogMachine(dialog_state if dialog_state is not None else MemoryDialogState())
     mandate_widget = MandateWidgetFlow(
         widgets,
         stores.mandate_cards,
@@ -281,7 +284,7 @@ def assemble_pipeline(
             stores.sessions,
             stores.owner_views,
             session_flow.resolver,
-            locks,
+            dialogs,
             clock,
             text_view,
             mandate_widget,
@@ -350,6 +353,7 @@ def assemble_pipeline(
         calendar_url=config.calendar_url,
         admin_url=config.admin_url,
         access=access,
+        dialogs=dialogs,
     )
     return Pipeline(
         processor,

@@ -18,6 +18,7 @@ from envoy.domain.telegram import (
     UnsupportedUpdate,
     Update,
     WidgetQueryUpdate,
+    is_stop_command,
 )
 from envoy.security.payment import redact_payment_details
 
@@ -151,6 +152,8 @@ class InboundFilter:
                         if await self._owners.is_owner(owner)
                         else "personal_in_business_chat"
                     )
+                if sender != "counterpart" and is_stop_command(update):
+                    return Passed(update, sender)
                 if update.done_task_ids and not update.edited:
                     return Passed(update, sender)
                 return await self.filter_text(

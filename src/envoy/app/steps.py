@@ -119,13 +119,14 @@ class SessionSteps:
     async def close(self, ctx: SessionContext, outcome: Outcome, reason: str) -> None:
         if ctx.view.state is not SessionState.CLOSED:
             await self.append(ctx, Closed(outcome=outcome, reason=reason))
-        if self._meeting_bookings is not None and any(
-            decision.kind == "accept_offer" for decision in ctx.view.undelivered
+        if self._meeting_bookings is not None and (
+            reason == "owner_stopped"
+            or any(decision.kind == "accept_offer" for decision in ctx.view.undelivered)
         ):
             await self._meeting_bookings.release(ctx.record.owner_id, ctx.record.id)
-        await self.sessions.mark_closed(ctx.record.id, self.clock.now())
         for job in await self.scheduler.pending(ctx.record.id):
             await self.scheduler.cancel(job.key)
+        await self.sessions.mark_closed(ctx.record.id, self.clock.now())
 
     async def window_open(self, record: SessionRecord) -> bool:
         return await self.window.is_open(record.connection_id, record.counterpart_chat_id)

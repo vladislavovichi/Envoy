@@ -14,6 +14,7 @@ from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
 from envoy.app.renderer import REPLY_PERMISSION, MessageRenderer
 from envoy.app.steps import SessionContext, SessionSteps
 from envoy.domain.events import (
+    Closed,
     Decided,
     Delivered,
     Disclosed,
@@ -218,6 +219,8 @@ class SessionFlow:
             )
             await steps.sessions.create(record)
         ctx = await steps.load(record)
+        if _closed(ctx):
+            return record.id
         if calendar_mandate is not None:
             ctx.compiled = calendar_mandate
         elif not await self._refresh_calendar(ctx):
@@ -316,6 +319,10 @@ class SessionFlow:
         ctx = await self._steps.load(record)
         state = ctx.view.state
         scheduler = self._steps.scheduler
+        if state is SessionState.CLOSED:
+            closed = next(event for event in reversed(ctx.events) if isinstance(event, Closed))
+            await self._steps.close(ctx, closed.outcome, closed.reason)
+            return
         if state in (SessionState.NEGOTIATING, SessionState.PENDING_OWNER):
             await scheduler.schedule(self._deadline_job(record))
         pending = ctx.view.pending
