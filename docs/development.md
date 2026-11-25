@@ -58,7 +58,7 @@ git push origin v0.1.0
 | Переменная окружения `production` | `VPS_HOST` | DNS-имя или IP VPS с SSH на порту 22 |
 | Переменная окружения `production` | `VPS_USER` | Пользователь с установленным Envoy |
 | Переменная окружения `production` | `VPS_ENVOY_DIR` | Абсолютный путь к каталогу установки, если он отличается от `~/envoy` |
-| Секрет окружения `production` | `VPS_SSH_KEY` | Приватный ключ для CI. Добавьте его публичную часть в `~/.ssh/authorized_keys` пользователя VPS |
+| Секрет окружения `production` | `VPS_SSH_KEY` | Полное многострочное содержимое файла приватного SSH-ключа без парольной фразы. Добавьте его публичную часть в `~/.ssh/authorized_keys` пользователя VPS |
 | Секрет окружения `production` | `VPS_KNOWN_HOSTS` | Строка `known_hosts` с адресом из `VPS_HOST` и публичным ключом хоста, проверенным через консоль VPS |
 | Переменная репозитория в **Settings → Secrets and variables → Actions → Variables** | `ENVOY_DEPLOY_ENABLED` | `true` включает деплой после публикации релиза |
 
