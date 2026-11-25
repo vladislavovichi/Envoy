@@ -2,7 +2,6 @@ import asyncio
 
 import pytest
 from alembic import command
-from alembic.config import Config
 from sqlalchemy import inspect, text
 
 from envoy.domain.errors import ContentErased, SequenceConflict
@@ -10,6 +9,7 @@ from envoy.domain.events import JournalEntryType
 from envoy.journal.contract import JournalStoreContract
 from envoy.persistence.journal_store import PgJournalStore
 from envoy.persistence.key_vault import PgKeyVault
+from envoy.persistence.migrations import migration_config
 
 
 class TestPgJournalStore(JournalStoreContract):
@@ -51,8 +51,7 @@ async def test_models_match_migrations(pg_engine) -> None:
     async with pg_engine.begin() as connection:
 
         def check(conn):
-            config = Config("alembic.ini")
-            config.attributes["connection"] = conn
+            config = migration_config(conn)
             command.check(config)
 
         await connection.run_sync(check)
@@ -62,8 +61,7 @@ async def test_downgrade_base_then_upgrade_head_roundtrip(pg_engine) -> None:
     async with pg_engine.begin() as connection:
 
         def roundtrip(conn):
-            config = Config("alembic.ini")
-            config.attributes["connection"] = conn
+            config = migration_config(conn)
             command.downgrade(config, "base")
             command.upgrade(config, "head")
             command.upgrade(config, "head")

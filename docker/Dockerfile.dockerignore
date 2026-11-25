@@ -10,9 +10,13 @@
 .ruff_cache
 .hypothesis
 .coverage*
+.import_linter_cache
+test-results
 htmlcov
 __pycache__
 *.pyc
 pytest-cache-files-*
 miniapp/node_modules
 miniapp/dist
+dist
+src/envoy/_miniapp

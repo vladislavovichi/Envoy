@@ -1,16 +1,6 @@
-import asyncio
+import sys
 
-from envoy.app.bootstrap import build_application
-from envoy.app.settings import Settings
-
-
-async def main() -> None:
-    application = build_application(Settings())
-    try:
-        await application.runtime.run()
-    finally:
-        await application.close()
-
+from envoy.cli import app
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    app(["run"] if len(sys.argv) == 1 else None)
