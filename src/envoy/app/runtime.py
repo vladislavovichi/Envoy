@@ -6,7 +6,7 @@ import structlog
 
 from envoy.app.agent_flow import AgentFlow
 from envoy.app.daily_summary import DailySummary
-from envoy.app.ports import Scheduler
+from envoy.app.jobs import ScheduledJobs
 from envoy.app.processor import UpdateProcessor
 from envoy.app.recovery import Recovery
 from envoy.ports.clock import Clock
@@ -20,7 +20,7 @@ class Runtime:
         self,
         source: UpdateSource,
         processor: UpdateProcessor,
-        scheduler: Scheduler,
+        jobs: ScheduledJobs,
         recovery: Recovery,
         clock: Clock,
         job_interval: float = 1.0,
@@ -31,7 +31,7 @@ class Runtime:
     ) -> None:
         self._source = source
         self._processor = processor
-        self._scheduler = scheduler
+        self._scheduled_jobs = jobs
         self._recovery = recovery
         self._clock = clock
         self._job_interval = job_interval
@@ -59,11 +59,7 @@ class Runtime:
                 logger.exception("update_failed", update_id=update.update_id)
 
     async def run_due_jobs(self) -> None:
-        for job in await self._scheduler.due(self._clock.now()):
-            try:
-                await self._processor.run_job(job)
-            except Exception:
-                logger.exception("job_failed", key=job.key)
+        await self._scheduled_jobs.run_due()
         if self._agents is not None:
             try:
                 await self._agents.run_due(self._clock.now())

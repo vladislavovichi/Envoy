@@ -1,36 +1,26 @@
+x-postgres: &postgres
+  image: postgres:18.7
+  environment: &postgres-env
+    POSTGRES_USER: ${ENVOY_POSTGRES_USER}
+    POSTGRES_PASSWORD: ${ENVOY_POSTGRES_PASSWORD}
+  tmpfs:
+    - /var/lib/postgresql
+  healthcheck:
+    test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+    interval: 2s
+    timeout: 5s
+    retries: 30
 services:
   postgres-a:
-    image: postgres:18.7
-    env_file:
-      - path: .env
-        required: true
+    <<: *postgres
     environment:
-      POSTGRES_USER: ${ENVOY_POSTGRES_USER}
-      POSTGRES_PASSWORD: ${ENVOY_POSTGRES_PASSWORD}
+      <<: *postgres-env
       POSTGRES_DB: federation_a
-    tmpfs:
-      - /var/lib/postgresql
-    healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d federation_a']
-      interval: 2s
-      timeout: 5s
-      retries: 30
   postgres-b:
-    image: postgres:18.7
-    env_file:
-      - path: .env
-        required: true
+    <<: *postgres
     environment:
-      POSTGRES_USER: ${ENVOY_POSTGRES_USER}
-      POSTGRES_PASSWORD: ${ENVOY_POSTGRES_PASSWORD}
+      <<: *postgres-env
       POSTGRES_DB: federation_b
-    tmpfs:
-      - /var/lib/postgresql
-    healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d federation_b']
-      interval: 2s
-      timeout: 5s
-      retries: 30
   federation:
     build:
       context: .
