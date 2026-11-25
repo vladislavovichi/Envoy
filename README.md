@@ -115,9 +115,39 @@ docs/           спецификация и планы реализации
 
 Полный перечень модулей и каталог портов описаны в [спецификации](docs/superpowers/specs/2026-11-10-envoy-design.md#43-структура-репозитория-моё-решение).
 
-## Запуск
+## Установка и обновление
 
-Нужны Docker Engine с Compose v2, Python 3.15 и Poetry 2.2.1. Для изолированного локального окружения создайте `.env` с новыми случайными ключами и паролем PostgreSQL:
+После первого релиза одна и та же команда устанавливает или обновляет Envoy. Нужны `uv`, `curl` и `jq`. `uv` использует Python 3.15 и создаёт отдельное окружение для CLI.
+
+```bash
+uv tool install --upgrade --python 3.15 "$(curl -fsSL https://api.github.com/repos/vladislavovichi/Envoy/releases/latest | jq -er '.assets[] | select(.name | test("^envoy-.*[.]whl$")) | .browser_download_url')"
+```
+
+Команда `envoy --help` показывает доступные подкоманды. Для запуска настройте переменные окружения или положите заполненный [пример конфигурации](.env.example) под именем `.env` в рабочий каталог. С PostgreSQL примените миграции перед первым запуском и после обновления.
+
+```bash
+envoy migrate
+envoy run
+```
+
+Mini App включён в пакет. Для его запуска укажите `ENVOY_MINIAPP_PORT` и `ENVOY_BOT_TOKEN`.
+
+Образ Linux x86-64 можно скачать или обновить командой `docker pull ghcr.io/vladislavovichi/envoy:latest`. Для установки конкретной версии используйте тег образа, например `v0.1.0`. Для скачивания закрытого пакета сначала выполните `docker login ghcr.io`. Публичный доступ настраивается владельцем пакета в GHCR.
+
+### Выпуск релиза
+
+Версия в `pyproject.toml` должна совпадать с тегом без префикса `v`. После слияния изменений в `main` поставьте тег на коммит релиза и отправьте его:
+
+```bash
+git tag -a v0.1.0 -m "Envoy 0.1.0"
+git push origin v0.1.0
+```
+
+После прохождения CI в [GitHub Releases](https://github.com/vladislavovichi/Envoy/releases) появятся wheel, исходный архив и файл `SHA256SUMS`. Проверенный Docker-образ публикуется в GHCR с тегом релиза и `latest`. `latest` указывает на наибольшую опубликованную стабильную версию `vX.Y.Z`.
+
+## Запуск из репозитория
+
+Нужны Docker Engine с Compose v2, Python 3.15 и Poetry 2.4.1. Для изолированного локального окружения создайте `.env` с новыми случайными ключами и паролем PostgreSQL:
 
 ```bash
 python3 scripts/create_test_env.py
