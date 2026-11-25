@@ -2,10 +2,10 @@
 
 ## CLI из GitHub Releases
 
-Команда ниже устанавливает или обновляет Envoy после публикации первого стабильного релиза. Нужны `uv`, `curl` и `jq`. `uv` использует Python 3.15 и создаёт отдельное окружение для CLI.
+Команда устанавливает или обновляет Envoy до последнего стабильного релиза. Нужны `uv`, `curl` и `jq`. `uv` использует Python 3.15 и создаёт отдельное окружение для CLI.
 
 ```bash
-uv tool install --upgrade --python 3.15 "$(curl -fsSL https://api.github.com/repos/vladislavovichi/Envoy/releases/latest | jq -er '.assets[] | select(.name | test("^envoy-.*[.]whl$")) | .browser_download_url')"
+curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/install.sh | bash
 ```
 
 Команда `envoy --help` показывает доступные подкоманды. Для запуска настройте переменные окружения или положите заполненный [пример конфигурации](../.env.example) под именем `.env` в рабочий каталог. С PostgreSQL примените миграции перед первым запуском и после обновления.
