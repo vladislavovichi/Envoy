@@ -54,11 +54,26 @@ async def fake_bot_api():
 
 
 @pytest.fixture(scope="session")
-def pg_url():
-    import os
+def postgres_container():
     import secrets
 
     from testcontainers.community.postgres import PostgresContainer
+
+    def create(dbname: str) -> PostgresContainer:
+        return PostgresContainer(
+            "postgres:18.7",
+            username="envoy",
+            password=secrets.token_urlsafe(32),
+            dbname=dbname,
+            driver="asyncpg",
+        )
+
+    return create
+
+
+@pytest.fixture(scope="session")
+def pg_url(postgres_container):
+    import os
 
     configured = os.environ.get("ENVOY_TEST_DATABASE_URL")
     if configured:
@@ -72,13 +87,7 @@ def pg_url():
         guard_test_database(configured, application_url)
         yield configured
     else:
-        with PostgresContainer(
-            "postgres:18.7",
-            username="envoy",
-            password=secrets.token_urlsafe(32),
-            dbname="envoy",
-            driver="asyncpg",
-        ) as container:
+        with postgres_container("envoy") as container:
             yield container.get_connection_url()
 
 

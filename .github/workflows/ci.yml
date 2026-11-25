@@ -56,22 +56,6 @@ jobs:
     name: Diff
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:18.7
-        env:
-          POSTGRES_USER: envoy
-          POSTGRES_PASSWORD: envoy-ci
-          POSTGRES_DB: envoy_diff
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U envoy -d envoy_diff"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
-    env:
-      ENVOY_TEST_DATABASE_URL: postgresql+asyncpg://envoy:envoy-ci@localhost:5432/envoy_diff
     steps:
       - name: Check out
         uses: actions/checkout@v7
@@ -132,23 +116,17 @@ jobs:
           make compose-check
           rm .env
 
-      - name: Generate test environment
-        id: test-env
+      - name: Generate Compose environment
+        id: compose-env
         if: matrix.part == 'compose'
         run: python3 scripts/create_test_env.py
 
-      - name: Run Compose tests
+      - name: Start the application with Compose
         if: matrix.part == 'compose'
-        run: |
-          make up
-          make test
-
-      - name: Run two-operator federation tests
-        if: matrix.part == 'compose'
-        run: make test-federation
+        run: make up
 
       - name: Stop Compose services
-        if: ${{ always() && matrix.part == 'compose' && steps.test-env.outcome == 'success' }}
+        if: ${{ always() && matrix.part == 'compose' && steps.compose-env.outcome == 'success' }}
         run: make down
 
       - name: Set up Node

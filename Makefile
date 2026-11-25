@@ -1,8 +1,6 @@
 COMPOSE = docker compose --project-directory .
 BASE = $(COMPOSE) -f docker/compose.yaml
 DEV = $(BASE) -f docker/compose.dev.yaml
-TEST = $(BASE) -f docker/compose.test.yaml --profile test
-FEDERATION = $(COMPOSE) -f docker/compose.federation.yaml
 CORE_COVERAGE = */envoy/journal/*,*/envoy/crypto/*,*/envoy/engine/*,*/envoy/protocol/*,*/envoy/privacy/*,*/envoy/execution/*,*/envoy/payments/*
 
 .PHONY: up app down migrate test test-federation lint check coverage compose-check dist
@@ -13,19 +11,27 @@ up:
 app: up
 
 down:
-	$(TEST) -f docker/compose.dev.yaml down
+	$(DEV) down
 
 migrate:
 	$(DEV) run --rm --build migrate
 
-test:
-	$(TEST) run --rm --build tests
+test: check
+	poetry run pytest
+	$(MAKE) coverage
 
 test-federation:
-	trap '$(FEDERATION) down' EXIT; $(FEDERATION) run --rm --build federation
+	poetry run pytest --no-cov -p no:randomly \
+		tests/integration/test_federation_meeting.py \
+		tests/integration/test_agent_flow.py \
+		tests/property/test_protocol_faults.py \
+		tests/integration/test_psi_flow.py \
+		tests/integration/test_deposit_flow.py \
+		tests/integration/test_dispute_flow.py \
+		tests/integration/test_phase3_acceptance.py \
+		tests/property/test_deposit_saga.py
 
-lint:
-	$(TEST) run --rm --no-deps tests make check
+lint: check
 
 check:
 	poetry run black --check .
@@ -41,8 +47,6 @@ coverage:
 compose-check:
 	$(BASE) config --quiet
 	$(DEV) config --quiet
-	$(TEST) config --quiet
-	$(FEDERATION) config --quiet
 
 dist:
 	npm --prefix miniapp run build -- --outDir ../src/envoy/_miniapp

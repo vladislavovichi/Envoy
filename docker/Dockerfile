@@ -15,13 +15,6 @@ FROM base AS deps
 COPY pyproject.toml poetry.lock ./
 RUN poetry install --no-root --only main --no-interaction
 
-FROM deps AS dev
-RUN apt-get update && apt-get install -y --no-install-recommends git make \
-    && rm -rf /var/lib/apt/lists/*
-RUN poetry install --no-root --no-interaction
-COPY . .
-RUN poetry install --only-root --no-interaction
-
 FROM node:24.14.1-slim AS miniapp
 WORKDIR /miniapp
 COPY miniapp/package.json miniapp/package-lock.json ./
