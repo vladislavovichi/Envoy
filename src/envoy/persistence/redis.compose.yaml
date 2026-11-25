@@ -1,0 +1,14 @@
+services:
+  redis:
+    image: redis:7-alpine
+    command: [redis-server, --save, '', --appendonly, 'no', --maxmemory-policy, noeviction, --requirepass, '${ENVOY_LOCAL_REDIS_PASSWORD}']
+    environment:
+      REDISCLI_AUTH: '${ENVOY_LOCAL_REDIS_PASSWORD}'
+    ports:
+      - '127.0.0.1::6379'
+    healthcheck:
+      test: [CMD-SHELL, 'redis-cli ping | grep -qx PONG']
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
