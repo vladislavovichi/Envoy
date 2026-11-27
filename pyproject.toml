@@ -79,6 +79,7 @@ markers = ["live_llm: red-team scenarios against the real LLM provider (nightly,
 
 [tool.coverage.run]
 branch = true
+relative_files = true
 source = ["envoy"]
 
 [tool.coverage.report]

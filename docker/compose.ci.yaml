@@ -1,0 +1,21 @@
+x-runtime: &runtime
+  image: envoy-runtime:ci
+  pull_policy: never
+
+services:
+  app:
+    <<: *runtime
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          from urllib.request import urlopen;
+          with_redis = b'envoy_redis_up 1.0' in urlopen('http://127.0.0.1:9108/metrics', timeout=2).read();
+          raise SystemExit(not with_redis)
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  caila: *runtime
+  migrate: *runtime
