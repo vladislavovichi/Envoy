@@ -1,5 +1,5 @@
 import { ApiClient, ApiError, type ActiveStatus } from "./api";
-import { adminPanels } from "./admin";
+import { adminDeviceReset, adminPanels } from "./admin";
 import { adminAccess } from "./admin-access";
 import { MiniApp, SIGNING_UNAVAILABLE, type PendingConfirmation } from "./app";
 import { showCalendar } from "./calendar";
@@ -8,7 +8,7 @@ import { DraftStore } from "./draft";
 import { button, disclosure, element, meetingEditor } from "./editor";
 import { buildMandate, type MeetingState } from "./mandate";
 import { StorageUnavailable } from "./storage";
-import { stores, webApp, type TelegramWebApp } from "./telegram";
+import { stores, webApp } from "./telegram";
 
 const DEFAULTS: MeetingState = {
   slots: [],
@@ -155,11 +155,15 @@ async function start(root: HTMLElement): Promise<void> {
 
   const editor = element("div", undefined, { class: "app-screen" });
   root.replaceChildren(editor);
+  const { secure, device } = stores(telegram);
+  const drafts = new DraftStore(device, secure);
   const adminEntry = new URLSearchParams(location.search).get("view") === "admin";
   let editorLoad: Promise<void> | undefined;
   const access = adminAccess(api, accessLost);
   access.hidden = true;
-  const openEditor = () => editorLoad ??= showEditor(editor, api, telegram, access);
+  const openEditor = () => editorLoad ??= showEditor(
+    editor, api, new OwnerKey(secure), drafts, device.available, access,
+  );
   if (adminEntry) {
     editor.append(element("p", "Загружаем настройки…", { class: "content notice", role: "status" }));
   } else {
@@ -175,7 +179,7 @@ async function start(root: HTMLElement): Promise<void> {
   const tabs = element("nav", undefined, { class: "admin-tabs app-tabs", "aria-label": "Разделы Envoy" });
   const panels = adminPanels(api, admin, accessLost);
   access.hidden = false;
-  panels.settings.append(adminAccess(api, accessLost));
+  panels.settings.append(adminAccess(api, accessLost), adminDeviceReset(secure, device, drafts));
 
   function accessLost(): void {
     access.hidden = true;
@@ -220,15 +224,16 @@ function page(root: HTMLElement, title: string, message: string) {
   return { content, header, loading };
 }
 
-async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramWebApp, adminSection: HTMLElement): Promise<void> {
+async function showEditor(
+  root: HTMLElement,
+  api: ApiClient,
+  key: OwnerKey,
+  drafts: DraftStore,
+  draftStorageAvailable: boolean,
+  adminSection: HTMLElement,
+): Promise<void> {
   const { content, header, loading } = page(root, "Условия встречи", "Загружаем условия…");
-  const { secure, device } = stores(telegram);
-  const key = new OwnerKey(secure);
-  const app = new MiniApp(
-    api,
-    key,
-    new DraftStore(device, secure),
-  );
+  const app = new MiniApp(api, key, drafts);
   let initial: ActiveStatus;
   try {
     initial = await app.init();
@@ -543,7 +548,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
   if (app.mode === "view") {
     content.append(element("p", SIGNING_UNAVAILABLE, { class: "notice" }));
   }
-  if (!device.available) {
+  if (!draftStorageAvailable) {
     content.append(element("p", "Этот клиент Telegram не поддерживает сохранение черновиков.", { class: "notice" }));
   } else {
     actions.append(save);

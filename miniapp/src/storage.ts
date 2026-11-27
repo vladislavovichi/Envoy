@@ -17,6 +17,7 @@ export interface TelegramStorageApi {
   setItem(key: string, value: string, callback?: Callback<boolean>): void;
   getItem(key: string, callback: Callback<string | null>): void;
   removeItem(key: string, callback?: Callback<boolean>): void;
+  clear?(callback: Callback<boolean>): void;
 }
 
 export class TelegramStore implements KeyValueStore {
@@ -47,6 +48,13 @@ export class TelegramStore implements KeyValueStore {
 
   remove(key: string): Promise<void> {
     return this.call<boolean>((done) => this.api!.removeItem(key, done)).then(() => undefined);
+  }
+
+  async clear(): Promise<void> {
+    const api = this.api;
+    if (!api?.clear) throw new StorageUnavailable(this.area, "UNSUPPORTED");
+    const cleared = await this.call<boolean>((done) => api.clear!(done));
+    if (cleared !== true) throw new StorageUnavailable(this.area);
   }
 }
 

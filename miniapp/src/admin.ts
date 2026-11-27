@@ -1,5 +1,7 @@
 import { ApiClient, ApiError, type AdminSettings, type SummarySettings } from "./api";
-import { button, element, field } from "./editor";
+import type { DraftStore } from "./draft";
+import { button, disclosure, element, field } from "./editor";
+import type { TelegramStore } from "./storage";
 
 export function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => void) {
   const settings = element("div", undefined, { class: "content" });
@@ -76,4 +78,63 @@ export function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: 
   };
   render(initial);
   return { settings, metrics };
+}
+
+export function adminDeviceReset(secure: TelegramStore, device: TelegramStore, drafts: DraftStore): HTMLElement {
+  const section = disclosure("Данные на этом устройстве");
+  const content = element("div", undefined, { class: "disclosure-content" });
+  const reset = button("Удалить ключ и черновики", "secondary error");
+  content.append(reset);
+
+  const dialog = element("dialog", undefined, { class: "confirmation", "aria-labelledby": "device-reset-title" });
+  const box = element("div", undefined, { class: "dialog-content" });
+  const message = element("p", undefined, { class: "feedback", role: "status" });
+  const actions = element("div", undefined, { class: "actions dialog-actions" });
+  const back = button("Отмена");
+  const submit = button("Удалить", "secondary error");
+  actions.append(back, submit);
+  box.append(
+    element("h2", "Удалить ключ и черновики?", { id: "device-reset-title" }),
+    element("p", "Ключ подписи и черновики будут удалены из Telegram на этом устройстве. Для дальнейшей подписи на нём может понадобиться резервный код."),
+    message,
+    actions,
+  );
+  dialog.append(box);
+  section.append(content, dialog);
+
+  let started = false;
+  let remaining = [
+    { store: secure, label: "ключей" },
+    { store: device, label: "черновиков" },
+  ];
+  reset.onclick = () => {
+    dialog.showModal();
+    back.focus();
+  };
+  back.onclick = () => {
+    if (started) location.reload();
+    else dialog.close();
+  };
+  dialog.oncancel = event => {
+    if (started) event.preventDefault();
+  };
+  submit.onclick = async () => {
+    started = back.disabled = submit.disabled = true;
+    message.classList.remove("error");
+    message.textContent = "Удаляем данные…";
+    await drafts.waitForWrites();
+    const results = await Promise.allSettled(remaining.map(({ store }) => store.clear()));
+    remaining = remaining.filter((_, index) => results[index]?.status === "rejected");
+    message.classList.toggle("error", remaining.length > 0);
+    message.textContent = remaining.length
+      ? `Telegram не подтвердил удаление ${remaining.map(({ label }) => label).join(" и ")}. Попробуйте ещё раз в актуальной версии Telegram.`
+      : "Ключи и черновики удалены с этого устройства.";
+    submit.hidden = remaining.length === 0;
+    submit.disabled = false;
+    submit.textContent = "Повторить удаление";
+    back.textContent = "Обновить Mini App";
+    back.disabled = false;
+    back.focus();
+  };
+  return section;
 }
