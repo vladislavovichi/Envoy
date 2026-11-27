@@ -51,11 +51,11 @@ async def test_adapter_preserves_rich_text_offsets_and_button_rows(adapter, fake
     )
     params = fake_bot_api.calls[-1].params
     assert params["text"] == text
-    assert params["entities"] == [
+    assert json.loads(params["entities"]) == [
         {"type": "bold", "offset": 0, "length": 10},
         {"type": "code", "offset": 22, "length": 6},
     ]
-    assert params["reply_markup"]["inline_keyboard"] == [
+    assert json.loads(params["reply_markup"])["inline_keyboard"] == [
         [{"text": "Подтвердить", "callback_data": "approve:42", "style": "success"}],
         [{"text": "Отказаться", "callback_data": "decline:42"}],
     ]
