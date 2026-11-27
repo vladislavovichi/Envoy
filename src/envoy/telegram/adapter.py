@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from hmac import compare_digest
 from typing import Any, ClassVar
@@ -24,6 +24,7 @@ from envoy.domain.telegram import (
     ReplyMarkup,
     SentMessage,
     SurfaceCapabilities,
+    TextEntity,
     Update,
 )
 from envoy.payments.stars_api import (
@@ -120,8 +121,11 @@ class AiogramAdapter:
         reply_markup: ReplyMarkup | None = None,
         business_connection_id: str | None = None,
         thread_id: int | None = None,
+        entities: tuple[TextEntity, ...] = (),
     ) -> SentMessage:
         params: dict[str, Any] = {"chat_id": chat_id, "text": text}
+        if entities:
+            params["entities"] = [asdict(entity) for entity in entities]
         if reply_markup is not None:
             params["reply_markup"] = self._markup(reply_markup)
         if business_connection_id is not None:

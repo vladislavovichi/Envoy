@@ -141,6 +141,7 @@ async def test_find_active_ignores_closed(sessions) -> None:
     assert await sessions.list_active() == [record]
     assert await sessions.count_active(OWNER) == 1
     assert await sessions.count_active(OTHER_OWNER) == 0
+    assert await sessions.list_active(OTHER_OWNER) == []
     await sessions.mark_closed(record.id, T0)
     await sessions.mark_closed(record.id, T0 + timedelta(hours=1))
     assert await sessions.find_active("conn", 11) is None
@@ -166,7 +167,11 @@ async def test_connection_upsert_and_get(connections) -> None:
     assert not await connections.has_enabled(1)
     await connections.upsert(BusinessConnection("conn", 1, 1, {"can_reply": True}, True))
     assert await connections.has_enabled(1)
+    assert await connections.has_enabled(1, require_reply=True)
     assert not await connections.has_enabled(2)
+    await connections.upsert(BusinessConnection("conn", 1, 1, {"can_reply": False}, True))
+    assert await connections.has_enabled(1)
+    assert not await connections.has_enabled(1, require_reply=True)
     await connections.upsert(BusinessConnection("conn", 1, 1, {"can_reply": False}, False))
     stored = await connections.get("conn")
     assert stored is not None

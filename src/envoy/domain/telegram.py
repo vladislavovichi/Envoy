@@ -42,6 +42,10 @@ class BusinessConnection:
     rights: Mapping[str, bool] = field(default_factory=lambda: MappingProxyType({}))
     enabled: bool = True
 
+    @property
+    def can_reply(self) -> bool:
+        return self.enabled and self.rights.get("can_reply", True)
+
 
 @dataclass(frozen=True)
 class MessageUpdate:

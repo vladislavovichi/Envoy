@@ -151,6 +151,12 @@ class UpdateProcessor:
         match update:
             case BusinessConnectionUpdate():
                 await self._connections.upsert(update.connection)
+                if sender == "personal" and not update.connection.enabled:
+                    owner = owner_for_user(update.connection.owner_user_id)
+                    for session in await self._sessions.list_active(owner):
+                        if session.connection_id == update.connection.id:
+                            async with self._locks.for_key(self._chat_key(session)):
+                                await self._sessions_flow.close_disconnected(session)
             case ManagedBotUpdate():
                 if self.managed is not None:
                     await self.managed.reconcile(update)
@@ -206,8 +212,11 @@ class UpdateProcessor:
 
     async def _personal_home(self, user_id: int, callback: CallbackUpdate | None = None) -> None:
         connected = await self._connections.has_enabled(user_id)
+        can_reply = connected and await self._connections.has_enabled(user_id, require_reply=True)
         plan = await self._personal_plans.for_user(user_id)
-        await self._owner_flow.on_personal_start(user_id, connected, plan, callback)
+        await self._owner_flow.on_personal_start(
+            user_id, plan, callback, connected=connected, can_reply=can_reply
+        )
 
     async def _business(self, update: BusinessMessageUpdate, sender: SenderClass) -> None:
         key = (update.connection_id, update.chat_id)

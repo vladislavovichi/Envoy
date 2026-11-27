@@ -2,7 +2,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Protocol
 
-from envoy.domain.telegram import ReplyMarkup, SentMessage, SurfaceCapabilities, Update
+from envoy.domain.telegram import ReplyMarkup, SentMessage, SurfaceCapabilities, TextEntity, Update
 
 
 class TopicUnavailable(Exception):
@@ -34,6 +34,7 @@ class MessageSender(Protocol):
         reply_markup: ReplyMarkup | None = None,
         business_connection_id: str | None = None,
         thread_id: int | None = None,
+        entities: tuple[TextEntity, ...] = (),
     ) -> SentMessage: ...
 
 
