@@ -151,7 +151,7 @@ async def test_no_active_mandate_tells_owner_and_opens_nothing() -> None:
     await harness.counterpart("привет", IntentWire(kind="unclear"))
     await harness.owner_in_chat("/envoy")
     assert await harness.session() is None
-    assert "Нет активного мандата" in harness.to_owner()[-1]
+    assert "Сначала задайте условия встречи" in harness.to_owner()[-1]
     assert harness.to_counterpart() == []
 
 
@@ -160,7 +160,7 @@ async def test_second_envoy_in_same_chat_does_not_open_twice() -> None:
     await harness.owner_in_chat("/envoy")
     await harness.owner_in_chat("/envoy")
     assert len(await harness.pipeline.stores.sessions.list_active()) == 1
-    assert "уже идёт" in harness.to_owner()[-1]
+    assert "уже идут переговоры" in harness.to_owner()[-1]
 
 
 async def test_start_routes_to_owner_or_personal_onboarding() -> None:

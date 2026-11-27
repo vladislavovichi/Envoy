@@ -22,8 +22,10 @@ async def private(harness, text, user=USER, chat=None):
     await harness.feed(MessageUpdate(harness.update_id(), chat or user, user, text=text))
 
 
-async def callback(harness, data, user=USER, chat=None):
-    await harness.feed(CallbackUpdate(harness.update_id(), "cb", user, chat or user, 1, data))
+async def callback(harness, data, user=USER, chat=None, *, message_id=1):
+    await harness.feed(
+        CallbackUpdate(harness.update_id(), "cb", user, chat or user, message_id, data)
+    )
 
 
 async def connect(harness, user=USER, enabled=True, *, connection_id=None, rights=None):
@@ -44,7 +46,7 @@ async def test_personal_start_guides_connection_and_preferences() -> None:
     await private(harness, "/start")
     welcome = harness.transport.sent[-1]
     assert welcome.message.chat_id == USER
-    assert welcome.reply_markup.buttons[0][0].text == "Как подключить Envoy"
+    assert welcome.reply_markup.buttons[0][0].text == "Подключить Envoy"
     await callback(harness, welcome.reply_markup.buttons[0][0].data)
     assert "Чат-боты" in harness.transport.messages[-1].text
 
@@ -57,13 +59,44 @@ async def test_personal_start_guides_connection_and_preferences() -> None:
     assert not harness.llm.requests
     await connect(harness)
     await private(harness, "/start")
+    await callback(
+        harness, "personal:meetings", message_id=harness.transport.sent[-1].message.message_id
+    )
     assert harness.transport.sent[-1].reply_markup.buttons[0][0].text == "Задать время и место"
     await private(harness, text)
     draft = harness.transport.sent[-1].reply_markup.buttons[0][0].data
     await callback(harness, draft)
     assert await harness.pipeline.stores.mandates.active(owner_for_user(USER)) is not None
     await private(harness, "/start")
+    await callback(
+        harness, "personal:meetings", message_id=harness.transport.sent[-1].message.message_id
+    )
     assert harness.transport.sent[-1].reply_markup.buttons[0][0].text == "Изменить время и место"
+
+
+async def test_personal_cabinet_navigates_without_new_messages() -> None:
+    harness = build_harness()
+    await connect(harness)
+    await private(harness, "/menu")
+    home = harness.transport.sent[-1]
+    assert [button.data for row in home.reply_markup.buttons for button in row] == [
+        "personal:meetings",
+        "personal:settings",
+    ]
+
+    for action, title in (
+        ("meetings", "Встречи"),
+        ("preferences", "Условия встречи"),
+        ("meetings", "Встречи"),
+        ("home", "Личный кабинет"),
+        ("settings", "Настройки"),
+        ("setup", "Подключение"),
+        ("home", "Личный кабинет"),
+    ):
+        await callback(harness, f"personal:{action}")
+        assert len(harness.transport.messages) == 1
+        assert harness.transport.messages[0].message_id == home.message.message_id
+        assert harness.transport.messages[0].text.startswith(title)
 
 
 async def test_personal_access_keeps_operator_routes_and_foreign_drafts_private(mocker) -> None:

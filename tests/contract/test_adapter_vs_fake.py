@@ -61,6 +61,46 @@ async def test_adapter_preserves_rich_text_offsets_and_button_rows(adapter, fake
     ]
 
 
+async def test_rich_card_embeds_buttons_and_edits_in_place(adapter, fake_bot_api) -> None:
+    markup = ReplyMarkup(((InlineButton("Встречи", "personal:meetings", "primary"),),), rich=True)
+    text = "Личный кабинет\n\nВремя < 18:00\n🔔 Отправьте /envoy в чате."
+    message = await adapter.send_message(
+        42, text, reply_markup=markup, entities=heading_entities(text, ("/envoy",))
+    )
+    sent = fake_bot_api.calls[-1]
+    assert sent.method == "sendRichMessage"
+    html = json.loads(sent.params["rich_message"])["html"]
+    assert "<h3>Личный кабинет</h3>" in html
+    assert "<p>Время &lt; 18:00<br>🔔 Отправьте <code>/envoy</code> в чате.</p>" in html
+    assert '<tg-button type="callback_data" data="personal:meetings" style="primary">' in html
+    assert "reply_markup" not in sent.params
+
+    await adapter.edit_message(42, message.message_id, "Встречи", reply_markup=markup)
+    edited = fake_bot_api.calls[-1]
+    assert edited.method == "editMessageText"
+    assert int(edited.params["message_id"]) == message.message_id
+    assert "rich_message" in edited.params
+
+
+async def test_rich_card_falls_back_to_inline_keyboard(adapter, fake_bot_api) -> None:
+    markup = ReplyMarkup(((InlineButton("Назад", "personal:home"),),), rich=True)
+    fake_bot_api.fail_next("sendRichMessage", 404)
+    message = await adapter.send_message(42, "Настройки", reply_markup=markup)
+    assert message.text == "Настройки"
+    assert fake_bot_api.calls[-1].method == "sendMessage"
+    assert json.loads(fake_bot_api.calls[-1].params["reply_markup"])["inline_keyboard"] == [
+        [{"text": "Назад", "callback_data": "personal:home"}]
+    ]
+
+    fake_bot_api.fail_next("editMessageText", 400)
+    await adapter.edit_message(42, message.message_id, "Личный кабинет", reply_markup=markup)
+    edited = fake_bot_api.calls[-1]
+    assert edited.method == "editMessageText"
+    assert int(edited.params["message_id"]) == message.message_id
+    assert edited.params["text"] == "Личный кабинет"
+    assert "rich_message" not in edited.params
+
+
 async def test_adapter_yields_injected_update(adapter, fake_bot_api) -> None:
     fake_bot_api.inject_update(
         {

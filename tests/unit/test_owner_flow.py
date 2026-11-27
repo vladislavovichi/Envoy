@@ -103,7 +103,7 @@ async def test_confirm_activates_and_journals_platform_attestation(parts) -> Non
     entries = await store.read(owner_stream(OWNER))
     assert entries[0].mandate_commitment == commitment_digest(active.mandate, active.salt)
     JournalVerifier().verify(entries, {AGENT: key.public()})
-    assert transport.callback_answers[-1] == ("cb", "Мандат активирован")
+    assert transport.callback_answers[-1] == ("cb", "Условия сохранены")
     await flow.on_callback(OWNER, callback(f"mandate_confirm:{identity}"))
     assert transport.callback_answers[-1] == ("cb", "Уже обработано")
     assert len(await journal.events(owner_stream(OWNER))) == 1

@@ -20,16 +20,16 @@ button:disabled{opacity:var(--tg-button-disabled-opacity,.5)}
 </style>
 </head>
 <body>
-<h1>Черновик мандата</h1>
+<h1>Условия встречи</h1>
 <div class="g" id="slots"></div>
 <div id="issues"></div>
 <button class="save" id="save" type="button">Сохранить черновик</button>
-<div class="m" id="msg">Активная версия не меняется до подписи в Mini App.</div>
+<div class="m" id="msg">Изменения вступят в силу после подписи в Mini App.</div>
 <script>
 (function(){
 var W=window.TelegramWidget,R=-1,D=null,on=[],delta=[],busy=false;
 var N={time:"время",place:"место"};
-var A={ok:"Черновик сохранён — подпишите его в Mini App",stale:"Карточка устарела",no:"Недоступно",bad:"Изменение отклонено",error:"Не удалось, попробуйте ещё раз"};
+var A={ok:"Черновик сохранён. Подпишите его в Mini App.",stale:"Карточка устарела",no:"Недоступно",bad:"Изменение отклонено",error:"Не удалось сохранить. Попробуйте ещё раз."};
 function $(i){return document.getElementById(i)}
 function msg(x){$("msg").textContent=x||""}
 function b64(bytes){var s="";for(var i=0;i<bytes.length;i++)s+=String.fromCharCode(bytes[i]);return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
@@ -48,13 +48,13 @@ b.onclick=function(){on[i]=!on[i];b.className="s"+(on[i]?" on":"")};g.appendChil
 var box=$("issues");box.textContent="";
 (d.issues||[]).forEach(function(name,i){
 var r=document.createElement("div"),l=document.createElement("span"),v=document.createElement("b"),minus=document.createElement("button"),plus=document.createElement("button");
-r.className="w";l.textContent="Важность: "+(N[name]||String(name));v.textContent="±0";minus.textContent="−";plus.textContent="+";minus.type=plus.type="button";
+r.className="w";l.textContent="Приоритет · "+(N[name]||String(name));v.textContent="±0";minus.textContent="−";plus.textContent="+";minus.type=plus.type="button";
 function step(x){delta[i]=Math.max(-100,Math.min(100,delta[i]+x));v.textContent=(delta[i]>0?"+":delta[i]<0?"":"±")+delta[i]}
 minus.onclick=function(){step(-1)};plus.onclick=function(){step(1)};
 r.appendChild(l);r.appendChild(minus);r.appendChild(v);r.appendChild(plus);box.appendChild(r)});
 busy=false;$("save").disabled=false}
 $("save").onclick=function(){
-if(busy||!D)return;if(on.indexOf(true)<0){msg("Оставьте хотя бы одно время");return}
+if(busy||!D)return;if(on.indexOf(true)<0){msg("Оставьте хотя бы один вариант времени");return}
 busy=true;$("save").disabled=true;msg("Сохраняю…");
 try{W.request(request()).then(function(a){var r=a&&a.result;msg(A[r]||A.bad);if(r!=="ok"){busy=false;$("save").disabled=false}},
 function(e){busy=false;$("save").disabled=false;msg(e&&e.code==="BUSY"?"Подождите":"Не удалось отправить")})}

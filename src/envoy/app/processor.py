@@ -171,7 +171,7 @@ class UpdateProcessor:
                     await self._invitations.on_private(update)
             case MessageUpdate() if sender == "personal":
                 text = (update.text or "").strip()
-                if text.split(maxsplit=1)[:1] == ["/start"]:
+                if text.split(maxsplit=1)[:1] in (["/start"], ["/menu"]):
                     await self._personal_home(update.user_id)
                 else:
                     await self._draft(update, text)
@@ -180,6 +180,9 @@ class UpdateProcessor:
                 command = text.split(maxsplit=1)[:1]
                 if command == ["/start"]:
                     await self._owner_flow.on_start(update.chat_id)
+                elif command == ["/menu"]:
+                    if update.chat_id == update.user_id:
+                        await self._personal_home(update.user_id)
                 elif command == ["/agent"] and self._agents is not None:
                     await self._agents.on_command(update)
                 elif command == ["/draft"] and self._mandate_widget is not None:
@@ -190,7 +193,8 @@ class UpdateProcessor:
                     await self._draft(update, text)
             case CallbackUpdate():
                 if update.data in PERSONAL_ACTIONS and update.chat_id == update.user_id:
-                    await self._personal_home(update.user_id, update)
+                    async with self._locks.for_key(("personal-cabinet", update.user_id)):
+                        await self._personal_home(update.user_id, update)
                 elif update.data.startswith(CALLBACK_PREFIX) and self._agents is not None:
                     await self._agents.on_callback(update)
                 elif update.data.startswith("mandate_"):
