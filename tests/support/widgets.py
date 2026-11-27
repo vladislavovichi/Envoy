@@ -7,7 +7,7 @@ from tests.support.mandates import SLOTS, meeting_mandate
 
 CONFIRMING = meeting_mandate(escalation={"always": ["accept_deal"]})
 DASHBOARD = 'id="round"'
-ESCALATION = "Нужно ваше решение"
+ESCALATION = 'id="a"'
 SUMMARY = 'id="rows"'
 
 

@@ -32,10 +32,13 @@ async def test_pending_escalation_sends_existing_buttons_once() -> None:
     await text.escalation(TARGET, SESSION, card())
     assert len(transport.sent) == 1
     sent = transport.sent[0]
-    assert sent.message.text.startswith("Нужно решение: нужно ваше подтверждение сделки.")
-    assert "Условия: место: кафе, время: 01.12.2026 12:00" in sent.message.text
+    assert sent.message.text.startswith("Подтверждение встречи\n\n")
+    assert "Место — кафе\nВремя — 01.12.2026 12:00" in sent.message.text
     assert "до 01.12.2026 13:00" in sent.message.text
-    assert [button.data for button in sent.reply_markup.buttons[0]] == ["approve:42", "decline:42"]
+    assert [[button.data for button in row] for row in sent.reply_markup.buttons] == [
+        ["approve:42"],
+        ["decline:42"],
+    ]
     assert sent.thread_id == 1000
     ref = await store.get_escalation(SESSION, 42)
     assert (ref.chat_id, ref.message_id, ref.version) == (1, sent.message.message_id, 0)
@@ -67,7 +70,7 @@ async def test_summary_keeps_every_row_and_topic_link() -> None:
     )
     await text.summary(TARGET, date(2026, 12, 1), rows)
     body = "\n".join(record.message.text for record in transport.sent)
-    assert "Сводка Envoy за 01.12.2026, активных сделок: 12" in body
+    assert "Встречи за 01.12.2026\n\nАктивных встреч — 12" in body
     for row in rows:
         assert row.label in body
         if row.topic_url:

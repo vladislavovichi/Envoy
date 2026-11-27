@@ -18,17 +18,17 @@ button:disabled{opacity:var(--tg-button-disabled-opacity,.5)}
 </style>
 </head>
 <body>
-<h1>Нужно ваше решение</h1>
+<h1>Подтверждение встречи</h1>
 <div id="issues"></div>
 <div class="t" id="timer"></div>
-<div class="b"><button id="a" type="button">Принять</button><button id="d" class="no" type="button">Отклонить</button></div>
+<div class="b"><button id="a" type="button">Подтвердить</button><button id="d" class="no" type="button">Отказаться</button></div>
 <div class="m" id="msg"></div>
 <script>
 (function(){
 var W=window.TelegramWidget,R=-1,D=null,busy=false,ticks=0,unlock=0;
 var O={approved:"Одобрено",declined:"Отклонено",timeout:"Время истекло — отклонено"};
-var A={ok:"Решение принято, обновляю карточку…",stale:"Решение уже не требуется",expired:"Время на решение истекло",no:"Действие недоступно",wait:"Решение обрабатывается…",error:"Не удалось обработать, попробуйте ещё раз"};
-var E={BUSY:"Подождите ответа на прошлое нажатие",TIMEOUT:"Бот не ответил вовремя, попробуйте ещё раз",RATE_LIMITED:"Слишком часто, подождите",NOT_ALLOWED:"Действие недоступно здесь"};
+var A={ok:"Решение принято",stale:"Решение уже не требуется",expired:"Время на решение истекло",no:"Действие недоступно",wait:"Решение обрабатывается…",error:"Не удалось обработать, попробуйте ещё раз"};
+var E={BUSY:"Предыдущее решение ещё обрабатывается",TIMEOUT:"Ответ не пришёл. Попробуйте ещё раз.",RATE_LIMITED:"Подождите немного и повторите",NOT_ALLOWED:"Действие недоступно здесь"};
 function $(i){return document.getElementById(i)}
 function clock(){return typeof Date==="function"&&typeof Date.now==="function"}
 function left(){
@@ -41,9 +41,9 @@ var s=left(),open=!!D&&D.outcome==="pending"&&s>0;
 $("a").disabled=$("d").disabled=busy||!open;
 var t=$("timer");
 if(!D)t.textContent="";
-else if(D.outcome!=="pending")t.textContent="Итог: "+(O[D.outcome]||D.outcome);
+else if(D.outcome!=="pending")t.textContent="Итог — "+(O[D.outcome]||D.outcome);
 else if(s>0)t.textContent="Осталось "+Math.floor(s/60)+":"+("0"+s%60).slice(-2);
-else t.textContent="Время истекло, ждём итог";
+else t.textContent="Срок истёк. Обновляем итог…";
 }
 function draw(){
 var d;try{d=JSON.parse(W.chatData||"null")}catch(e){return}

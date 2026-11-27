@@ -64,6 +64,9 @@ async def test_start_mentions_trust_model_and_business_setup(parts) -> None:
     text = transport.messages[0].text
     for phrase in ("Модель доверия", "Telegram для бизнеса", "/envoy", "/stop", "Оператор"):
         assert phrase in text
+    heading, *_ = transport.message_entities[transport.messages[0].message_id]
+    assert heading.type == "bold"
+    assert heading.length == len(text.splitlines()[0])
 
 
 async def test_text_produces_draft_card_with_parsed_values_and_buttons(parts) -> None:
@@ -74,9 +77,12 @@ async def test_text_produces_draft_card_with_parsed_values_and_buttons(parts) ->
     assert "12:00" in record.message.text
     assert "office" in record.message.text
     assert "station" in record.message.text
-    buttons = record.reply_markup.buttons[0]
-    assert [button.style for button in buttons] == ["success", "danger"]
-    draft_id = buttons[0].data.split(":")[1]
+    confirm, cancel = record.reply_markup.buttons
+    assert [(button.text, button.style) for button in (*confirm, *cancel)] == [
+        ("Сохранить условия", "primary"),
+        ("Отменить", None),
+    ]
+    draft_id = confirm[0].data.split(":")[1]
     assert (await mandates.get(UUID(draft_id))).status == "draft"
 
 
@@ -97,7 +103,7 @@ async def test_confirm_activates_and_journals_platform_attestation(parts) -> Non
     entries = await store.read(owner_stream(OWNER))
     assert entries[0].mandate_commitment == commitment_digest(active.mandate, active.salt)
     JournalVerifier().verify(entries, {AGENT: key.public()})
-    assert transport.callback_answers[-1] == ("cb", "Мандат активирован")
+    assert transport.callback_answers[-1] == ("cb", "Условия сохранены")
     await flow.on_callback(OWNER, callback(f"mandate_confirm:{identity}"))
     assert transport.callback_answers[-1] == ("cb", "Уже обработано")
     assert len(await journal.events(owner_stream(OWNER))) == 1

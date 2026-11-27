@@ -140,6 +140,7 @@ source_modules = [
     "envoy.app.renderer",
     "envoy.app.steps",
     "envoy.app.owner_flow",
+    "envoy.app.personal_cabinet",
     "envoy.app.session_flow",
     "envoy.app.execution_flow",
     "envoy.app.processor",

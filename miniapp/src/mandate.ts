@@ -112,29 +112,29 @@ function points(entries: Array<[number, number]>): Array<[number, number]> {
 export function validate(state: MeetingState): string[] {
   const errors: string[] = [];
   const bounds = formBounds();
-  if (state.slots.length === 0) errors.push("Добавьте хотя бы одно время");
-  if (new Set(state.slots).size !== state.slots.length) errors.push("Время повторяется");
-  if (state.places.length === 0) errors.push("Добавьте хотя бы одно место");
-  if (new Set(state.places).size !== state.places.length) errors.push("Место повторяется");
+  if (state.slots.length === 0) errors.push("Добавьте хотя бы один вариант времени.");
+  if (new Set(state.slots).size !== state.slots.length) errors.push("Удалите повторяющиеся варианты времени.");
+  if (state.places.length === 0) errors.push("Добавьте хотя бы одно место.");
+  if (new Set(state.places).size !== state.places.length) errors.push("Удалите повторяющиеся места.");
   if (!Number.isInteger(state.time_weight) || state.time_weight < 0 || state.time_weight > 100) {
-    errors.push("Вес времени — целое число от 0 до 100");
+    errors.push("Укажите приоритет времени целым числом от 0 до 100.");
   }
   if (state.reservation < bounds.reservation.min || state.reservation > bounds.reservation.max) {
-    errors.push("Порог согласия вне допустимого диапазона");
+    errors.push("Укажите минимальную оценку предложения от 0 до 1.");
   }
   if (state.max_rounds < bounds.maxRounds.min || state.max_rounds > bounds.maxRounds.max) {
-    errors.push("Число раундов вне допустимого диапазона");
+    errors.push("Укажите лимит раундов в доступном диапазоне.");
   }
   const deposit = state.deposit_stars ?? 0;
   if (!Number.isInteger(deposit) || deposit < bounds.deposit.min || deposit > bounds.deposit.max) {
-    errors.push(`Залог — целое число Stars от 0 до ${bounds.deposit.max}`);
+    errors.push(`Укажите залог целым числом от 0 до ${bounds.deposit.max} Stars.`);
   }
   return errors;
 }
 
 export function buildMandate(state: MeetingState): Record<string, unknown> {
   const errors = validate(state);
-  if (errors.length > 0) throw new Error(errors.join("; "));
+  if (errors.length > 0) throw new Error(errors.join("\n"));
   const isoSlots = state.slots.map((slot) => zonedIso(slot, state.timezone));
   const chronological = [...isoSlots].sort((left, right) => Date.parse(left) - Date.parse(right));
   const timeWeight = state.time_weight / 100;
@@ -179,8 +179,21 @@ export function describeChanges(
   before: Record<string, unknown> | null,
   after: Record<string, unknown>,
 ): string[] {
-  if (before === null) return ["Новый мандат"];
-  return Object.keys(after)
+  if (before === null) return ["Будут опубликованы новые условия встречи."];
+  const labels: Record<string, string> = {
+    template: "тип встречи",
+    issues: "время и место",
+    utility: "приоритеты",
+    hard_constraints: "исключённые места",
+    reservation: "минимальная оценка предложения",
+    strategy: "стратегия переговоров",
+    limits: "лимиты",
+    escalation: "подтверждение встречи",
+    deposit: "залог",
+    privacy: "доступ к расписанию",
+  };
+  const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
-    .map((key) => `Изменено: ${key}`);
+    .map((key) => labels[key] ?? "дополнительные настройки");
+  return changed.length ? [`Изменения — ${[...new Set(changed)].join(", ")}.`] : [];
 }
