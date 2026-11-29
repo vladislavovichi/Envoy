@@ -3,12 +3,14 @@ from collections.abc import Hashable
 import structlog
 
 from envoy.app.agent_flow import CALLBACK_PREFIX, AgentFlow
+from envoy.app.dispute_flow import DisputeFlow
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.invitations import AGENT_PREFIX, InvitationFlow
 from envoy.app.locks import SessionLocks, session_key
 from envoy.app.managed_bot_flow import ManagedBotFlow
 from envoy.app.mandate_widget import MandateWidgetFlow
 from envoy.app.owner_flow import OwnerFlow
+from envoy.app.payment_updates import PaymentUpdates
 from envoy.app.ports import (
     BusinessConnectionRepository,
     Job,
@@ -29,6 +31,8 @@ from envoy.domain.telegram import (
     InlineQueryUpdate,
     ManagedBotUpdate,
     MessageUpdate,
+    PaymentUpdate,
+    PreCheckoutUpdate,
     Update,
     WidgetQueryUpdate,
 )
@@ -88,8 +92,38 @@ class UpdateProcessor:
         self._invitations = invitations
         self._mandate_widget = mandate_widget
         self.managed = managed
+        self.payments: PaymentUpdates | None = None
+        self.disputes: DisputeFlow | None = None
+
+    async def _payment(self, update: Update) -> bool:
+        match update:
+            case PreCheckoutUpdate():
+                if self.payments is not None:
+                    await self.payments.on_pre_checkout(update)
+                return True
+            case PaymentUpdate():
+                if self.payments is not None:
+                    await self.payments.on_payment(update)
+                return True
+            case MessageUpdate() if self.payments is not None:
+                return await self.payments.on_command(update)
+            case _:
+                return False
+
+    async def _dispute(self, update: Update) -> bool:
+        if self.disputes is None:
+            return False
+        match update:
+            case CallbackUpdate():
+                return await self.disputes.on_callback(update)
+            case MessageUpdate():
+                return await self.disputes.on_message(update)
+            case _:
+                return False
 
     async def process(self, update: Update) -> None:
+        if await self._payment(update) or await self._dispute(update):
+            return
         if isinstance(update, BotMessageUpdate):
             if self._agents is not None:
                 await self._agents.receive(update)

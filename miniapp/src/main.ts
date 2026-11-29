@@ -2,7 +2,7 @@ import { ApiClient } from "./api";
 import { MiniApp, type PendingConfirmation } from "./app";
 import { OwnerKey } from "./crypto";
 import { DraftStore } from "./draft";
-import { formBounds, validate, type MeetingState } from "./mandate";
+import { DEPOSIT_WARNING, formBounds, validate, type MeetingState } from "./mandate";
 import { stores, webApp } from "./telegram";
 
 const DEFAULTS: MeetingState = {
@@ -14,6 +14,8 @@ const DEFAULTS: MeetingState = {
   reservation: 0.4,
   max_rounds: 6,
   confirm_before_agreeing: true,
+  private_calendar: false,
+  deposit_stars: 0,
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -88,6 +90,14 @@ async function start(): Promise<void> {
   });
   const confirm = element("input", undefined, { type: "checkbox" });
   confirm.checked = state.confirm_before_agreeing;
+  const calendar = element("input", undefined, { type: "checkbox" });
+  calendar.checked = state.private_calendar ?? false;
+  const deposit = element("input", undefined, {
+    type: "number",
+    min: String(bounds.deposit.min),
+    max: String(bounds.deposit.max),
+    value: String(state.deposit_stars ?? 0),
+  });
   field(root, "Время по приоритету (по строке, местное)", slots);
   field(root, "Часовой пояс", timezone);
   field(root, "Места по приоритету", places);
@@ -96,6 +106,16 @@ async function start(): Promise<void> {
   field(root, "Порог согласия (0–1)", reservation);
   field(root, "Раундов не больше", rounds);
   root.append(element("label", "Спрашивать меня перед согласием"), confirm);
+  root.append(element("label", "Подбирать время, не раскрывая моё расписание"), calendar);
+  root.append(
+    element(
+      "p",
+      "Скрыто только от собеседника: оператор платформы технически видит данные обеих сторон.",
+      { class: "hint" },
+    ),
+  );
+  field(root, "Залог в Stars (0 — без залога)", deposit);
+  root.append(element("p", DEPOSIT_WARNING, { class: "notice" }));
   const messages = element("div", undefined, { class: "hint" });
   const panel = element("section");
   root.append(messages, panel);
@@ -109,6 +129,8 @@ async function start(): Promise<void> {
     reservation: Number(reservation.value),
     max_rounds: Number(rounds.value),
     confirm_before_agreeing: confirm.checked,
+    private_calendar: calendar.checked,
+    deposit_stars: Number(deposit.value),
   });
 
   const show = (pending: PendingConfirmation): void => {

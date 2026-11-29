@@ -390,7 +390,9 @@ class SessionFlow:
         view = ctx.view
         match parsed.intent:
             case Propose(offer=offer):
-                decision = self._engines(ctx.compiled).decide(offer, view.history, view.round)
+                decision = self._engines(ctx.compiled).decide(
+                    offer, view.history, view.round, own_history=view.own_history
+                )
                 match decision:
                     case Accept():
                         return Action("accept_offer", decision.offer)

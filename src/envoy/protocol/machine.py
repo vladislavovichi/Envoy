@@ -7,11 +7,12 @@ from envoy.domain.ids import OfferHash
 
 type Role = Literal["coordinator", "participant"]
 type DecisionKind = Literal["commit", "abort"]
-type Timer = Literal["reply", "ready", "decision"]
+type Timer = Literal["reply", "ready", "decision", "privacy"]
 
 
 class Phase(StrEnum):
     HANDSHAKE = "HANDSHAKE"
+    PRIVACY = "PRIVACY"
     NEGOTIATING = "NEGOTIATING"
     AGREED = "AGREED"
     COMMITTING = "COMMITTING"
@@ -19,10 +20,13 @@ class Phase(StrEnum):
     ABORTED = "ABORTED"
     REVOKED = "REVOKED"
     DISPUTED = "DISPUTED"
+    RESOLVED = "RESOLVED"
     CLOSED = "CLOSED"
 
 
-TERMINAL = frozenset({Phase.EXECUTING, Phase.ABORTED, Phase.REVOKED, Phase.DISPUTED, Phase.CLOSED})
+TERMINAL = frozenset(
+    {Phase.EXECUTING, Phase.ABORTED, Phase.REVOKED, Phase.DISPUTED, Phase.RESOLVED, Phase.CLOSED}
+)
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,11 @@ class NegotiationState:
 
 @dataclass(frozen=True)
 class Opened:
+    private: bool = False
+
+
+@dataclass(frozen=True)
+class PrivacyDone:
     pass
 
 
@@ -130,6 +139,16 @@ class PeerDispute:
 
 
 @dataclass(frozen=True)
+class LocalDispute:
+    hash: OfferHash
+
+
+@dataclass(frozen=True)
+class Resolved:
+    pass
+
+
+@dataclass(frozen=True)
 class TimerFired:
     timer: Timer
 
@@ -141,6 +160,7 @@ class DelegationLost:
 
 type ProtocolEvent = (
     Opened
+    | PrivacyDone
     | LocalOffer
     | PeerOffer
     | LocalAccept
@@ -154,6 +174,8 @@ type ProtocolEvent = (
     | LocalRevoke
     | PeerRevoke
     | PeerDispute
+    | LocalDispute
+    | Resolved
     | TimerFired
     | DelegationLost
 )
@@ -212,7 +234,9 @@ def _ignore(state: NegotiationState, reason: str) -> Transition:
 
 
 def _close(state: NegotiationState, phase: Phase, outcome: str, *effects: Effect) -> Transition:
-    cancels = (Cancel("reply"), Cancel("ready"), Cancel("decision"))
+    cancels: tuple[Cancel, ...] = (Cancel("reply"), Cancel("ready"), Cancel("decision"))
+    if state.phase is Phase.PRIVACY:
+        cancels = (*cancels, Cancel("privacy"))
     return Transition(replace(state, phase=phase, outcome=outcome), (*effects, *cancels))
 
 
@@ -303,6 +327,22 @@ def _negotiating(state: NegotiationState, event: ProtocolEvent) -> Transition:
             return _close(state, Phase.CLOSED, "rejected", Send("reject", reason="delegation"))
         case _:
             return _ignore(state, "unexpected")
+
+
+def _private(state: NegotiationState, event: ProtocolEvent) -> Transition:
+    opened = replace(state, phase=Phase.NEGOTIATING)
+    match event:
+        case PrivacyDone() | TimerFired(timer="privacy"):
+            return Transition(opened, (Cancel("privacy"),))
+        case PeerOffer():
+            result = _negotiating(opened, event)
+            if result.rejected is not None:
+                return _ignore(state, result.rejected)
+            return Transition(result.state, (Cancel("privacy"), *result.effects))
+        case LocalReject() | PeerReject() | DelegationLost():
+            return _negotiating(state, event)
+        case _:
+            return _ignore(state, "privacy_pending")
 
 
 def _matches(state: NegotiationState, offer: OfferHash) -> bool:
@@ -404,6 +444,17 @@ def _settled(state: NegotiationState, event: ProtocolEvent) -> Transition:
                     (Send("dispute", offer), Escalate("revoked_after_commit")),
                 )
             return _ignore(state, "terminal")
+        case LocalDispute(hash=offer):
+            if state.phase is Phase.EXECUTING and _matches(state, offer):
+                return Transition(
+                    replace(state, phase=Phase.DISPUTED, outcome="disputed"),
+                    (Send("dispute", offer),),
+                )
+            return _ignore(state, "terminal")
+        case Resolved():
+            if state.phase is Phase.DISPUTED:
+                return Transition(replace(state, phase=Phase.RESOLVED, outcome="resolved"))
+            return _ignore(state, "not_disputed")
         case PeerDispute(hash=offer):
             if state.phase is Phase.EXECUTING and _matches(state, offer):
                 return Transition(
@@ -427,10 +478,14 @@ def _settled(state: NegotiationState, event: ProtocolEvent) -> Transition:
 def transition(state: NegotiationState, event: ProtocolEvent) -> Transition:
     if state.phase is Phase.HANDSHAKE:
         if isinstance(event, Opened):
+            if event.private:
+                return Transition(replace(state, phase=Phase.PRIVACY), (Schedule("privacy"),))
             return Transition(replace(state, phase=Phase.NEGOTIATING))
         return _ignore(state, "handshake_pending")
     if state.terminal:
         return _settled(state, event)
+    if state.phase is Phase.PRIVACY:
+        return _private(state, event)
     if state.phase is Phase.NEGOTIATING:
         return _negotiating(state, event)
     if isinstance(event, PeerOffer | LocalOffer | LocalAccept | PeerAccept):

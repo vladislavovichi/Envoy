@@ -6,12 +6,15 @@ from types import MappingProxyType
 
 from envoy.domain.events import (
     ActionKind,
+    ArbiterDecided,
     ChecklistOpened,
     Closed,
     CommitmentDone,
     Decided,
     Delivered,
+    DepositChanged,
     Disclosed,
+    DisputeOpened,
     Escalated,
     EscalationReason,
     IntentParsed,
@@ -45,6 +48,7 @@ TRANSITIONS: Mapping[SessionState, frozenset[JournalEntryType]] = MappingProxyTy
         SessionState.INIT: frozenset({JournalEntryType.session_opened, JournalEntryType.closed}),
         SessionState.NEGOTIATING: frozenset(
             {
+                JournalEntryType.deposit_changed,
                 JournalEntryType.peer_message,
                 JournalEntryType.mandate_attested,
                 JournalEntryType.disclosed,
@@ -57,6 +61,7 @@ TRANSITIONS: Mapping[SessionState, frozenset[JournalEntryType]] = MappingProxyTy
         ),
         SessionState.PENDING_OWNER: frozenset(
             {
+                JournalEntryType.deposit_changed,
                 JournalEntryType.peer_message,
                 JournalEntryType.owner_resolved,
                 JournalEntryType.escalated,
@@ -66,6 +71,7 @@ TRANSITIONS: Mapping[SessionState, frozenset[JournalEntryType]] = MappingProxyTy
         ),
         SessionState.AGREED: frozenset(
             {
+                JournalEntryType.deposit_changed,
                 JournalEntryType.peer_message,
                 JournalEntryType.delivered,
                 JournalEntryType.escalated,
@@ -75,6 +81,9 @@ TRANSITIONS: Mapping[SessionState, frozenset[JournalEntryType]] = MappingProxyTy
         ),
         SessionState.EXECUTING: frozenset(
             {
+                JournalEntryType.dispute_opened,
+                JournalEntryType.arbiter_decided,
+                JournalEntryType.deposit_changed,
                 JournalEntryType.peer_message,
                 JournalEntryType.delivered,
                 JournalEntryType.escalated,
@@ -82,7 +91,7 @@ TRANSITIONS: Mapping[SessionState, frozenset[JournalEntryType]] = MappingProxyTy
                 JournalEntryType.closed,
             }
         ),
-        SessionState.CLOSED: frozenset(),
+        SessionState.CLOSED: frozenset({JournalEntryType.deposit_changed}),
     }
 )
 
@@ -120,6 +129,7 @@ class SessionView:
     checklist: tuple[str, ...] = ()
     last_decision: Decided | None = None
     history: tuple[Offer, ...] = field(default=())
+    own_history: tuple[Offer, ...] = field(default=())
 
 
 def _illegal(view: SessionView, event: SessionEvent) -> IllegalTransition:
@@ -132,7 +142,13 @@ def apply(view: SessionView, event: SessionEvent) -> SessionView:
     match event:
         case SessionOpened():
             return replace(view, state=SessionState.NEGOTIATING, opened=event)
-        case MandateAttested() | PeerMessage():
+        case (
+            MandateAttested()
+            | PeerMessage()
+            | DepositChanged()
+            | DisputeOpened()
+            | ArbiterDecided()
+        ):
             return view
         case Disclosed():
             return replace(view, disclosed=True)
@@ -180,7 +196,8 @@ def _decided(view: SessionView, event: Decided) -> SessionView:
     view = replace(view, undelivered=(*view.undelivered, event))
     match event.kind:
         case "send_offer":
-            return replace(view, round=view.round + 1, last_outgoing=event.offer)
+            sent = view.own_history if event.offer is None else (*view.own_history, event.offer)
+            return replace(view, round=view.round + 1, last_outgoing=event.offer, own_history=sent)
         case "accept_offer":
             return replace(view, state=SessionState.AGREED, agreed=event.offer)
         case _:
