@@ -109,9 +109,7 @@ async function start(root: HTMLElement): Promise<void> {
 
   const content = element("div", undefined, { class: "content" });
   const header = element("header", undefined, { class: "page-header" });
-  const cover = element("div", undefined, { class: "cover" });
-  cover.append(element("p", "Envoy", { class: "brand" }), element("h1", "Условия встречи"));
-  header.append(cover);
+  header.append(element("p", "Envoy", { class: "brand" }), element("h1", "Условия встречи"));
   content.append(header);
   root.replaceChildren(content);
   const loading = element("p", "Загружаем условия…", { role: "status", class: "notice" });
@@ -150,11 +148,10 @@ async function start(root: HTMLElement): Promise<void> {
 
   loading.remove();
   const active = element("div", undefined, { class: "active-status" });
-  const activeLabel = element("span", "Действующие условия", { class: "muted" });
-  const activeVersion = element("strong");
+  const activeVersion = element("p");
   const refresh = button("Обновить статус", "text-button");
   refresh.hidden = true;
-  active.append(activeLabel, activeVersion, refresh);
+  active.append(activeVersion, refresh);
   const activeDetails = disclosure("Посмотреть время и места");
   activeDetails.classList.add("active-details");
   header.append(active, activeDetails);
