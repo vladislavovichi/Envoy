@@ -2,6 +2,8 @@ import { ApiClient, ApiError, type ActiveStatus } from "./api";
 import { adminDeviceReset, adminPanels } from "./admin";
 import { adminAccess } from "./admin-access";
 import { MiniApp, SIGNING_UNAVAILABLE, type PendingConfirmation } from "./app";
+import { icon } from "./icons";
+import { meetingsPanel } from "./meetings";
 import { showCalendar } from "./calendar";
 import { createRecovery, OwnerKey } from "./crypto";
 import { DraftStore } from "./draft";
@@ -157,60 +159,96 @@ async function start(root: HTMLElement): Promise<void> {
   root.replaceChildren(editor);
   const { secure, device } = stores(telegram);
   const drafts = new DraftStore(device, secure);
-  const adminEntry = new URLSearchParams(location.search).get("view") === "admin";
+  const entry = new URLSearchParams(location.search).get("view");
   let editorLoad: Promise<void> | undefined;
-  const access = adminAccess(api, accessLost);
-  access.hidden = true;
   const openEditor = () => editorLoad ??= showEditor(
-    editor, api, new OwnerKey(secure), drafts, device.available, access,
+    editor, api, new OwnerKey(secure), drafts, device.available,
   );
-  if (adminEntry) {
-    editor.append(element("p", "Загружаем настройки…", { class: "content notice", role: "status" }));
-  } else {
-    void openEditor();
-  }
+  const tabs = element("nav", undefined, { class: "app-tabs", "aria-label": "Разделы Envoy" });
+  const profile = element("section", undefined, { class: "content" });
+  const user = telegram.initDataUnsafe?.user;
+  const name = [user?.first_name, user?.last_name].filter(Boolean).join(" ");
+  const initials = [user?.first_name, user?.last_name].map(part => part?.[0]).join("").toUpperCase();
+  const connection = disclosure("Яндекс Календарь");
+  connection.ontoggle = () => {
+    if (!connection.open) return;
+    connection.ontoggle = null;
+    const loading = element("p", "Проверяем подключение…", { role: "status" });
+    connection.append(loading);
+    void showCalendar(connection, loading, api);
+  };
+  profile.append(element("h1", "Профиль", { class: "page-header" }),
+    element("h2", name || "Пользователь Telegram"), connection);
+  if (user?.username) connection.before(element("p", "@" + user.username, { class: "muted" }));
+  const meetings = meetingsPanel(api, initials, () => select(editor), () => select(profile));
+  const views: { label: string; panel: HTMLElement; tab: HTMLButtonElement }[] = [];
+  let selected: HTMLElement | undefined;
 
-  const admin = await api.adminSettings().catch(() => undefined);
-  if (admin === undefined) {
-    await openEditor();
-    return;
+  function addView(label: string, panel: HTMLElement, symbol: Parameters<typeof icon>[0]): void {
+    const tab = button(label, "text-button");
+    tab.prepend(icon(symbol));
+    tab.setAttribute("aria-pressed", "false");
+    tab.onclick = () => select(panel);
+    tabs.append(tab);
+    panel.hidden = true;
+    root.append(panel);
+    views.push({ label, panel, tab });
   }
-
-  const tabs = element("nav", undefined, { class: "admin-tabs app-tabs", "aria-label": "Разделы Envoy" });
-  const panels = adminPanels(api, admin, accessLost);
-  access.hidden = false;
-  panels.settings.append(adminAccess(api, accessLost), adminDeviceReset(secure, device, drafts));
-
-  function accessLost(): void {
-    access.hidden = true;
-    select(editor);
-    tabs.remove();
-    panels.settings.remove();
-    panels.metrics.remove();
-  }
-  const views = [
-    { label: "Встреча", panel: editor },
-    { label: "Настройки", panel: panels.settings },
-    { label: "Метрики", panel: panels.metrics },
-  ].map(view => ({ ...view, tab: button(view.label, "text-button") }));
 
   function select(panel: HTMLElement): void {
+    selected = panel;
     for (const view of views) {
       const active = view.panel === panel;
       view.panel.hidden = !active;
       view.tab.setAttribute("aria-pressed", String(active));
       if (active) document.title = `Envoy · ${view.label}`;
     }
+    window.scrollTo(0, 0);
     if (panel === editor) void openEditor();
+    if (panel === meetings.panel) void meetings.load();
   }
 
-  for (const view of views) {
-    view.tab.onclick = () => select(view.panel);
-    tabs.append(view.tab);
-  }
   root.prepend(tabs);
-  root.append(panels.settings, panels.metrics);
-  select(adminEntry ? panels.settings : editor);
+  addView("Встречи", meetings.panel, "calendar");
+  addView("Условия", editor, "tune");
+  addView("Профиль", profile, "person");
+  const adminPanel = element("section", undefined, { class: "content admin-panel" });
+  let revision = 0;
+  function accessLost(): void {
+    revision++;
+    const index = views.findIndex(view => view.panel === adminPanel);
+    if (index < 0) return;
+    views.splice(index, 1)[0]?.tab.remove();
+    adminPanel.remove();
+    adminPanel.replaceChildren();
+    if (selected === adminPanel) select(meetings.panel);
+  }
+
+  async function checkAdmin(): Promise<void> {
+    const current = ++revision;
+    try {
+      const admin = await api.adminSettings();
+      if (revision !== current || adminPanel.isConnected) return;
+      const panels = adminPanels(api, admin, accessLost);
+      const access = adminAccess(api, accessLost);
+      access.open = true;
+      adminPanel.append(element("h1", "Админ-панель", { class: "page-header" }),
+        access, panels.settings, panels.metrics, adminDeviceReset(secure, device, drafts));
+      addView("Админ", adminPanel, "shield");
+      if (!selected && entry === "admin") select(adminPanel);
+    } catch (error) {
+      if (revision === current && error instanceof ApiError && [401, 403].includes(error.status)) accessLost();
+    }
+  }
+
+  if (entry !== "admin") {
+    select(entry === "editor" || location.hash === "#draft" ? editor : entry === "profile" ? profile : meetings.panel);
+  }
+  await checkAdmin();
+  if (!selected) select(meetings.panel);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void checkAdmin();
+  });
 }
 
 function page(root: HTMLElement, title: string, message: string) {
@@ -230,7 +268,6 @@ async function showEditor(
   key: OwnerKey,
   drafts: DraftStore,
   draftStorageAvailable: boolean,
-  adminSection: HTMLElement,
 ): Promise<void> {
   const { content, header, loading } = page(root, "Условия встречи", "Загружаем условия…");
   const app = new MiniApp(api, key, drafts);
@@ -581,7 +618,7 @@ async function showEditor(
     });
   }
   renderStatus(initial);
-  content.prepend(editor.node, active, activeDetails, adminSection, security, agent);
+  content.prepend(editor.node, active, activeDetails, security, agent);
   root.append(controls, dialog);
 }
 

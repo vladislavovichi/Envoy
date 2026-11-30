@@ -4,8 +4,8 @@ import { button, disclosure, element, field } from "./editor";
 import type { TelegramStore } from "./storage";
 
 export function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => void) {
-  const settings = element("div", undefined, { class: "content" });
-  const metrics = element("div", undefined, { class: "content" });
+  const settings = disclosure("Настройки бота");
+  const metrics = disclosure("Метрики");
   const status = element("p", undefined, { class: "notice", role: "status" });
   const form = element("form", undefined, { class: "admin-form" });
   const enabled = element("input", undefined, { id: "summary-enabled", type: "checkbox" });
@@ -21,8 +21,7 @@ export function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: 
   form.append(
     element("h2", "Ежедневная сводка"), toggle, field("Время отправки", schedule), timezone, save, status,
   );
-  settings.append(element("h1", "Настройки бота", { class: "page-header" }), form);
-  metrics.append(element("h1", "Метрики", { class: "page-header" }));
+  settings.append(form);
   let current = initial;
 
   function changes(): Partial<SummarySettings> {
