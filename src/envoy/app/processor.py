@@ -1,3 +1,5 @@
+from collections.abc import Awaitable, Callable
+
 import structlog
 
 from envoy.app.admin_invites import ADMIN_INVITE_ACTION, admin_invite_code
@@ -25,6 +27,7 @@ from envoy.app.window import ReplyWindow
 from envoy.domain.ids import owner_for_user
 from envoy.domain.telegram import (
     BotMessageUpdate,
+    BusinessConnection,
     BusinessConnectionUpdate,
     BusinessMessageUpdate,
     CallbackUpdate,
@@ -46,13 +49,18 @@ __all__ = ["SessionLocks", "UpdateProcessor"]
 logger = structlog.get_logger()
 
 
+type ConnectionLookup = Callable[[str], Awaitable[BusinessConnection | None]]
+
+
 class ConfiguredOwnerDirectory:
     def __init__(
         self,
         owner_ids: frozenset[int],
         connections: BusinessConnectionRepository,
         access: PersonalAccess | None = None,
+        lookup: ConnectionLookup | None = None,
     ) -> None:
+        self._lookup = lookup
         self._owner_ids = owner_ids
         self._connections = connections
         self._access = access
@@ -67,6 +75,14 @@ class ConfiguredOwnerDirectory:
 
     async def connection_owner(self, connection_id: str) -> int | None:
         connection = await self._connections.get(connection_id)
+        if connection is None and self._lookup is not None:
+            fetched = await self._lookup(connection_id)
+            if fetched is not None and fetched.id == connection_id and fetched.enabled:
+                # A disconnect received during the API request takes precedence.
+                await self._connections.insert_if_missing(fetched)
+                connection = await self._connections.get(connection_id)
+                if connection is not None and connection.enabled:
+                    logger.info("business_connection_recovered")
         if connection is None or not connection.enabled:
             return None
         return connection.owner_user_id
@@ -263,8 +279,12 @@ class UpdateProcessor:
                 and update.chat_id == update.user_id
                 and (code := admin_invite_code(update.text or "")) is not None
             ):
-                accepted = await self._access.redeem_admin_invite(update.user_id, code)
-                await self._owner_flow.on_admin_invite_redeemed(update.user_id, accepted)
+                accepted = await self._access.redeem_admin_invite(
+                    update.user_id, code, update.username
+                )
+                await self._owner_flow.on_admin_invite_redeemed(
+                    update.user_id, accepted, member=code.startswith("userTo_")
+                )
             case BusinessConnectionUpdate():
                 await self._connections.upsert(update.connection)
                 if sender == "personal" and not update.connection.enabled:
@@ -371,7 +391,11 @@ class UpdateProcessor:
             and callback.data == ADMIN_INVITE_ACTION
         ):
             admin_invite = await access.issue_admin_invite(user_id)
-        if access is not None and not administrator:
+        if (
+            access is not None
+            and not administrator
+            and not await access.admin_invites.has_app_access(user_id)
+        ):
             now = access.clock.now()
             subscription = await access.subscriptions.get(user_id)
             if (

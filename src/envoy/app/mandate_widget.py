@@ -79,7 +79,7 @@ class MandateWidgetFlow:
         self._sender = sender
         self._rng = rng
         self._label = label
-        self._miniapp = miniapp_url
+        self._miniapp = miniapp_url.partition("#")[0] + "#draft" if miniapp_url else None
 
     def _fallback(self) -> str:
         link = self._miniapp or "Mini App Envoy"

@@ -31,6 +31,8 @@ def personal_card(
     if action in ("personal:subscription", "personal:pay") or not subscribed:
         if administrator:
             return RenderedCard("Подписка\n\nДоступ администратора", ((_SETTINGS,), (_HOME,)))
+        if subscribed and subscription is None:
+            return RenderedCard("Доступ к Envoy выдан администратором.", ((_HOME,),))
         balance = subscription.balance if subscription is not None else 0
         expires = subscription.expires_at if subscription is not None else None
         if subscribed and expires is not None:

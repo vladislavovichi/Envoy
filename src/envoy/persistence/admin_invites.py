@@ -4,8 +4,25 @@ from sqlalchemy import String, cast, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from envoy.app.admin_invites import PAGE_SIZE, DirectoryUser
-from envoy.persistence.models import AdminInviteRow, PersonalAdminRow, PersonalUserRow
+from envoy.app.admin_invites import PAGE_SIZE, AccessRole, DirectoryUser
+from envoy.persistence.models import (
+    AdminInviteRow,
+    BusinessConnectionRow,
+    PersonalAdminRow,
+    PersonalUserRow,
+    SubscriptionRow,
+)
+
+# The directory may have been restored separately from roles and subscriptions.
+_KNOWN_USERS = (
+    select(PersonalUserRow.user_id)
+    .union(
+        select(PersonalAdminRow.user_id),
+        select(SubscriptionRow.user_id),
+        select(BusinessConnectionRow.owner_user_id).where(BusinessConnectionRow.enabled),
+    )
+    .subquery()
+)
 
 
 class PgAdminInvites:
@@ -24,13 +41,25 @@ class PgAdminInvites:
             )
 
     async def users(
-        self, admins: bool, query: str, exclude: frozenset[int], after: int
+        self,
+        granted: bool,
+        query: str,
+        exclude: frozenset[int],
+        after: int,
+        *,
+        role: AccessRole = "admin",
     ) -> list[DirectoryUser]:
         user = PersonalUserRow
-        uid = user.user_id
-        is_admin = uid.in_(select(PersonalAdminRow.user_id))
-        stmt = select(user).where(
-            uid > after, uid.not_in(exclude), is_admin if admins else ~is_admin
+        uid = _KNOWN_USERS.c.user_id
+        assigned = (
+            user.app_access.is_(True)
+            if role == "user"
+            else uid.in_(select(PersonalAdminRow.user_id))
+        )
+        stmt = (
+            select(uid, user.name, user.username)
+            .outerjoin(user, user.user_id == uid)
+            .where(uid > after, uid.not_in(exclude), assigned if granted else ~assigned)
         )
         if query:
             stmt = stmt.where(
@@ -41,14 +70,25 @@ class PgAdminInvites:
                 )
             )
         async with self._sessions() as session:
-            rows = await session.scalars(stmt.order_by(uid).limit(PAGE_SIZE + 1))
+            rows = await session.execute(stmt.order_by(uid).limit(PAGE_SIZE + 1))
             return [DirectoryUser(row.user_id, row.name, row.username) for row in rows]
 
-    async def set_admin(self, user_id: int, enabled: bool) -> bool:
+    async def set_access(self, user_id: int, enabled: bool, *, role: AccessRole) -> bool:
         async with self._sessions.begin() as session:
-            if await session.get(PersonalUserRow, user_id, with_for_update=True) is None:
-                return False
-            if enabled:
+            profile = await session.get(PersonalUserRow, user_id, with_for_update=True)
+            if profile is None:
+                uid = _KNOWN_USERS.c.user_id
+                await session.execute(
+                    insert(PersonalUserRow)
+                    .from_select(["user_id"], select(uid).where(uid == user_id))
+                    .on_conflict_do_nothing()
+                )
+                profile = await session.get(PersonalUserRow, user_id, with_for_update=True)
+                if profile is None:
+                    return False
+            if role == "user":
+                profile.app_access = enabled
+            elif enabled:
                 await session.execute(
                     insert(PersonalAdminRow).values(user_id=user_id).on_conflict_do_nothing()
                 )
@@ -60,6 +100,14 @@ class PgAdminInvites:
                     delete(AdminInviteRow).where(AdminInviteRow.issuer_id == user_id)
                 )
             return True
+
+    async def has_app_access(self, user_id: int) -> bool:
+        async with self._sessions() as session:
+            return bool(
+                await session.scalar(
+                    select(PersonalUserRow.app_access).where(PersonalUserRow.user_id == user_id)
+                )
+            )
 
     async def has_admin(self, user_id: int) -> bool:
         async with self._sessions() as session:
@@ -73,11 +121,28 @@ class PgAdminInvites:
         async with self._sessions.begin() as session:
             await session.execute(delete(AdminInviteRow))
 
-    async def redeem(self, digest: bytes, user_id: int, now: datetime) -> bool:
+    async def redeem(
+        self, digest: bytes, user_id: int, now: datetime, *, role: AccessRole = "admin"
+    ) -> bool:
         async with self._sessions.begin() as session:
             invite = await session.get(AdminInviteRow, digest, with_for_update=True)
             if invite is None or invite.expires_at <= now:
                 return False
+            if role == "user":
+                granted = await session.scalar(
+                    insert(PersonalUserRow)
+                    .values(user_id=user_id, app_access=True)
+                    .on_conflict_do_update(
+                        index_elements=[PersonalUserRow.user_id],
+                        set_={"app_access": True},
+                        where=PersonalUserRow.app_access.is_(False),
+                    )
+                    .returning(PersonalUserRow.user_id)
+                )
+                if granted is None:
+                    return False
+                await session.delete(invite)
+                return True
             granted = await session.scalar(
                 insert(PersonalAdminRow)
                 .values(user_id=user_id)

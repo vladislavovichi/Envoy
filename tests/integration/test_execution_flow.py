@@ -122,3 +122,88 @@ async def test_delayed_reminder_is_skipped_and_meeting_frees_active_slot() -> No
     assert not await harness.pipeline.stores.sessions.list_active()
     assert (await harness.view()).outcome is Outcome.agreed
     assert not await harness.pipeline.stores.scheduler.pending((await harness.session()).id)
+
+
+async def test_agreement_and_reminder_arrive_in_main_private_chat():
+    harness = await agreed()
+    assert (await harness.session()).topic_id is not None
+    harness.clock.advance(timedelta(hours=1))
+    await harness.run_due_jobs()
+    await harness.pipeline.processor.resume(await harness.session())
+    await harness.run_due_jobs()
+    for prefix in ("Сделка согласована", "Напоминание о встрече"):
+        notices = [
+            r
+            for r in harness.transport.sent
+            if r.message.chat_id == OWNER_USER and r.message.text.startswith(prefix)
+        ]
+        assert len(notices) == 1
+        assert notices[0].thread_id is None
+        assert notices[0].business_connection_id is None
+        assert "office" in notices[0].message.text
+        assert "09:00" in notices[0].message.text
+
+
+async def test_nearby_meeting_reminds_only_owner_fifteen_minutes_before():
+    harness = await agreed(minutes_before=20)
+    harness.clock.advance(timedelta(minutes=5))
+    await harness.run_due_jobs()
+    assert harness.to_owner()[-1].startswith("Напоминание о встрече")
+    assert harness.to_counterpart()[-1].startswith("Договорились")
+
+
+async def test_meeting_list_is_private_and_removes_cancelled_meetings(aiohttp_server):
+    from uuid import UUID
+
+    import aiohttp
+
+    from envoy.app.miniapp import OwnerApi, sign_init_data
+    from envoy.app.owner_signing import InMemoryOwnerSigningStore
+    from envoy.domain.ids import AgentId
+    from envoy.ports.rng import SeededRng
+
+    harness = await agreed()
+    mandates = harness.pipeline.stores.mandates
+    api = OwnerApi(
+        InMemoryOwnerSigningStore(mandates),
+        mandates,
+        harness.clock,
+        SeededRng(4),
+        "token",
+        frozenset({OWNER_USER, 999}),
+        agent_key=b"agent",
+        agent_id=AgentId(UUID(int=9)),
+        bot_id=501,
+        meetings=harness.pipeline.execution.upcoming,
+    )
+    url = await aiohttp_server(api.app()) + "/miniapp/meetings"
+
+    def headers(uid):
+        data = sign_init_data(
+            {"auth_date": str(int(harness.clock.now().timestamp())), "user": f'{{"id": {uid}}}'},
+            "token",
+        )
+        return {"Authorization": f"tma {data}"}
+
+    async with aiohttp.ClientSession() as client:
+        async with client.get(url) as res:
+            assert res.status == 401
+        async with client.get(url, headers=headers(999)) as res:
+            assert (await res.json())["meetings"] == []
+        async with client.get(url, headers=headers(OWNER_USER)) as res:
+            assert res.headers["Cache-Control"] == "no-store"
+            assert (await res.json())["meetings"] == [
+                {
+                    "start": SLOTS[0].isoformat(),
+                    "end": None,
+                    "place": "office",
+                    "chat_id": COUNTERPART,
+                    "reminder": (SLOTS[0] - timedelta(hours=1)).isoformat(),
+                }
+            ]
+        await harness.owner_in_chat("/stop")
+        async with client.get(url, headers=headers(OWNER_USER)) as res:
+            assert (await res.json())["meetings"] == []
+        harness.clock.advance(timedelta(hours=1))
+        await harness.run_due_jobs()
+        assert not any(t.startswith("Напоминание") for t in harness.to_owner())

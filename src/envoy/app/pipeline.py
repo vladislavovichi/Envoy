@@ -35,7 +35,7 @@ from envoy.app.ports import (
     SessionRepository,
     UpdateLedger,
 )
-from envoy.app.processor import ConfiguredOwnerDirectory, UpdateProcessor
+from envoy.app.processor import ConfiguredOwnerDirectory, ConnectionLookup, UpdateProcessor
 from envoy.app.psi_flow import PrivacyNegotiation
 from envoy.app.renderer import TemplateRenderer
 from envoy.app.reputation import ReputationBook
@@ -99,6 +99,7 @@ class PipelineConfig:
     calendar_links: CalendarLinks | None = None
     calendar_url: str | None = None
     admin_url: str | None = None
+    meetings_url: str | None = None
     summary_settings: SummarySettings | None = None
 
 
@@ -195,6 +196,7 @@ def assemble_pipeline(
     widgets: WidgetTransport | None = None,
     agent: AgentWiring | None = None,
     dialog_state: DialogState | None = None,
+    connection_lookup: ConnectionLookup | None = None,
 ) -> Pipeline:
     renderer = TemplateRenderer(config.timezone)
     window = ReplyWindow(stores.connections, clock)
@@ -211,7 +213,7 @@ def assemble_pipeline(
         window,
         meeting_bookings=stores.meeting_bookings,
     )
-    execution = ExecutionFlow(steps, renderer, config.timezone)
+    execution = ExecutionFlow(steps, renderer, config.timezone, config.meetings_url)
     text_view = TextOwnerView(sender, renderer, stores.owner_views)
     owner_view: OwnerView = text_view if owner_views is None else owner_views(text_view)
     presenter = OwnerPresenter(owner_view, renderer)
@@ -249,7 +251,7 @@ def assemble_pipeline(
         else PersonalAccess(config.subscriptions, config.owner_ids, clock, stores.admin_invites)
     )
     inbound = InboundFilter(
-        ConfiguredOwnerDirectory(config.owner_ids, stores.connections, access),
+        ConfiguredOwnerDirectory(config.owner_ids, stores.connections, access, connection_lookup),
         config.inbound_max_text_length,
         config.inbound_rate_per_minute,
     )

@@ -1,7 +1,7 @@
 import base64
 import hmac
 import json
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -14,7 +14,7 @@ import structlog
 from aiohttp import web
 from pydantic import TypeAdapter, ValidationError
 
-from envoy.app.admin_invites import PAGE_SIZE
+from envoy.app.admin_invites import PAGE_SIZE, USERNAME, AccessRole
 from envoy.app.owner_signing import (
     ActivateMandate,
     CancelMandate,
@@ -166,6 +166,7 @@ class OwnerApi:
         agent_key: bytes,
         agent_id: AgentId,
         bot_id: int,
+        meetings: Callable[[OwnerId], Awaitable[list[dict[str, object]]]] | None = None,
         escalations: EscalationGateway | None = None,
         init_max_age: timedelta = INIT_DATA_MAX_AGE,
         delegation_ttl: timedelta = DELEGATION_TTL,
@@ -184,6 +185,7 @@ class OwnerApi:
         self._agent_key = agent_key
         self._agent_id = agent_id
         self._bot_id = bot_id
+        self._meetings = meetings
         self._escalations = escalations
         self._init_max_age = init_max_age
         self._delegation_ttl = delegation_ttl
@@ -491,11 +493,16 @@ class OwnerApi:
         if self._access is not None and self._summary_settings is not None:
             app.router.add_get("/miniapp/admin/settings", self._http_admin_settings)
             app.router.add_patch("/miniapp/admin/settings", self._http_admin_settings)
+            app.router.add_post(
+                "/miniapp/admin/{kind:invites|member-invites}", self._http_create_invite
+            )
             app.router.add_delete("/miniapp/admin/invites", self._http_reset_invites)
-            app.router.add_get("/miniapp/admin/users", self._http_admin_users)
-            path = r"/miniapp/admin/users/{user_id:[1-9][0-9]{0,15}}"
+            app.router.add_get("/miniapp/admin/{directory:users|members}", self._http_admin_users)
+            path = r"/miniapp/admin/{directory:users|members}/{user_id:[1-9][0-9]{0,15}}"
             app.router.add_put(path, self._http_admin_users)
             app.router.add_delete(path, self._http_admin_users)
+        if self._meetings is not None:
+            app.router.add_get("/miniapp/meetings", self._http_meetings)
         app.router.add_get("/miniapp/mandates/schema", self._http_schema)
         app.router.add_get("/miniapp/mandates/active", self._http_active)
         app.router.add_post("/miniapp/challenges", self._http_challenge)
@@ -524,6 +531,22 @@ class OwnerApi:
             raise web.HTTPUnauthorized()
         return owner
 
+    async def _http_create_invite(self, request: web.Request) -> web.Response:
+        actor = self._user(request).id
+        access = self._access
+        assert access is not None
+        raw = (await self._json(request)).get("username")
+        username = raw.strip().removeprefix("@") if isinstance(raw, str) else ""
+        if not USERNAME.fullmatch(username):
+            raise web.HTTPBadRequest()
+        role: AccessRole = "user" if request.match_info["kind"] == "member-invites" else "admin"
+        code = await access.issue_admin_invite(actor, username, role=role)
+        if code is None:
+            raise web.HTTPForbidden()
+        return web.json_response(
+            {"command": f"/start {code}"}, headers={"Cache-Control": "no-store"}
+        )
+
     async def _http_reset_invites(self, request: web.Request) -> web.Response:
         actor = self._user(request).id
         access = self._access
@@ -540,6 +563,7 @@ class OwnerApi:
         assert access is not None
         if not await access.is_admin(actor):
             raise web.HTTPForbidden()
+        role: AccessRole = "user" if request.match_info["directory"] == "members" else "admin"
         protected = access.admins | {actor}
         store = access.admin_invites
         headers = {"Cache-Control": "no-store"}
@@ -548,15 +572,20 @@ class OwnerApi:
             if target in protected:
                 raise web.HTTPForbidden()
             enabled = request.method == "PUT"
-            if not await store.set_admin(target, enabled):
+            if not await store.set_access(target, enabled, role=role):
                 raise web.HTTPNotFound()
-            logger.info("admin_access_updated", actor=actor, target=target, granted=enabled)
-            return web.json_response({"admin": enabled}, headers=headers)
+            logger.info(
+                "admin_access_updated", actor=actor, target=target, role=role, granted=enabled
+            )
+            return web.json_response({role: enabled}, headers=headers)
         query = request.query.get("q", "").strip().removeprefix("@")
         after = request.query.get("after", "0")
         if len(query) > 160 or len(after) > 16 or not after.isascii() or not after.isdecimal():
             raise web.HTTPBadRequest()
-        users = await store.users(request.query.get("admins") == "1", query, protected, int(after))
+        flag = "granted" if role == "user" else "admins"
+        users = await store.users(
+            request.query.get(flag) == "1", query, protected, int(after), role=role
+        )
         return web.json_response(
             {"users": [asdict(user) for user in users[:PAGE_SIZE]], "more": len(users) > PAGE_SIZE},
             headers=headers,
@@ -632,6 +661,14 @@ class OwnerApi:
     async def _http_schema(self, request: web.Request) -> web.Response:
         await self._owner(request)
         return web.json_response(self.schema())
+
+    async def _http_meetings(self, request: web.Request) -> web.Response:
+        owner = await self._owner(request)
+        assert self._meetings is not None
+        return web.json_response(
+            {"meetings": await self._meetings(owner), "timezone": self._summary_timezone},
+            headers={"Cache-Control": "no-store"},
+        )
 
     async def _http_active(self, request: web.Request) -> web.Response:
         owner = await self._owner(request)
