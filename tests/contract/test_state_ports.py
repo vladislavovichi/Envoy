@@ -311,3 +311,13 @@ async def test_usage_add_accumulates_per_day(usage) -> None:
     assert await usage.add(day, 5) == 15
     assert await usage.add(day, 0) == 15
     assert await usage.add(day + timedelta(days=1), 3) == 3
+
+
+async def test_recovery_does_not_overwrite_newer_disconnect(connections) -> None:
+    active = BusinessConnection("conn", 1, 1)
+    await connections.insert_if_missing(active)
+    assert await connections.get("conn") == active
+    disabled = BusinessConnection("conn", 1, 1, enabled=False)
+    await connections.upsert(disabled)
+    await connections.insert_if_missing(active)
+    assert await connections.get("conn") == disabled

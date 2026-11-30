@@ -2,10 +2,9 @@ import secrets
 from calendar import monthrange
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from hashlib import sha256
 from typing import Protocol
 
-from envoy.app.admin_invites import AdminInvites, InMemoryAdminInvites
+from envoy.app.admin_invites import AccessRole, AdminInvites, InMemoryAdminInvites, invite_digest
 from envoy.ports.clock import Clock
 
 SUBSCRIPTION_PRICE = 199
@@ -74,22 +73,34 @@ class PersonalAccess:
         return user_id in self.admins or await self.admin_invites.has_admin(user_id)
 
     async def allows(self, user_id: int) -> bool:
-        return await self.is_admin(user_id) or (await self.subscriptions.get(user_id)).active(
-            self.clock.now()
+        return (
+            await self.is_admin(user_id)
+            or await self.admin_invites.has_app_access(user_id)
+            or (await self.subscriptions.get(user_id)).active(self.clock.now())
         )
 
-    async def issue_admin_invite(self, user_id: int) -> str | None:
+    async def issue_admin_invite(
+        self, user_id: int, username: str | None = None, *, role: AccessRole = "admin"
+    ) -> str | None:
         if not await self.is_admin(user_id):
             return None
-        code = f"admin_{secrets.token_urlsafe(24)}"
+        if role == "user" and not username:
+            return None
+        prefix = "userTo_" if role == "user" else ("adminTo_" if username else "admin_")
+        code = prefix + secrets.token_urlsafe(24)
         await self.admin_invites.issue(
-            sha256(code.encode()).digest(), self.clock.now() + timedelta(days=1), user_id
+            invite_digest(code, username), self.clock.now() + timedelta(days=1), user_id
         )
         return code
 
-    async def redeem_admin_invite(self, user_id: int, code: str) -> bool:
+    async def redeem_admin_invite(
+        self, user_id: int, code: str, username: str | None = None
+    ) -> bool:
         if user_id in self.admins:
             return False
         return await self.admin_invites.redeem(
-            sha256(code.encode()).digest(), user_id, self.clock.now()
+            invite_digest(code, username),
+            user_id,
+            self.clock.now(),
+            role="user" if code.startswith("userTo_") else "admin",
         )

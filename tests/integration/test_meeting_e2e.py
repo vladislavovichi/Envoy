@@ -125,9 +125,16 @@ def build(model=None, *, start: datetime | None = None, **kwargs):
 
 
 @pytest.mark.parametrize("owner_view", ["text", "widget"])
-async def test_meeting_scenario_confirms_without_a_checklist(owner_view) -> None:
+async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_tcp_port) -> None:
     llm = ScriptedLanguageModel()
-    driver = build(start=MEETING_START, model=llm, owner_view=owner_view)
+    driver = build(
+        start=MEETING_START,
+        model=llm,
+        owner_view=owner_view,
+        miniapp_url="https://envoy.example/app/?lang=ru#draft",
+        miniapp_port=unused_tcp_port,
+        bot_token="123456:TEST",
+    )
     llm.add(
         lambda data: "text" in json.loads(data),
         MandateDraftWire(
@@ -171,6 +178,13 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view) -> None
         await driver.approve(owner_view)
         assert driver.counterpart_texts()[-1].startswith("Договорились")
         assert not driver.transport.checklists
+        notice = next(
+            r for r in driver.transport.sent if r.message.text.startswith("Сделка согласована")
+        )
+        assert (
+            notice.reply_markup.buttons[0][0].web_app_url
+            == "https://envoy.example/app/?lang=ru&view=meetings"
+        )
         await driver.business(OWNER, content_kind="service", done_task_ids=(1,))
         await driver.business(COUNTERPART, content_kind="service", done_task_ids=(2,))
         sessions = driver.app.pipeline.stores.sessions
