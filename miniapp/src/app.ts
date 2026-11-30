@@ -67,12 +67,11 @@ export class MiniApp {
     this.requireSigning();
     const body = buildMandate(state);
     const current = this.status?.mandate ?? null;
-    const challenge = await this.api.challenge("mandate", { body });
-    const version = (current?.version ?? 0) + 1;
+    const challenge = await this.api.challenge("mandate", { body, expected_mandate_id: current?.id ?? null });
     return {
       challenge,
       title: TITLES.mandate,
-      details: [`Новая версия — ${version}`, ...describeChanges(current?.body ?? null, body)],
+      details: describeChanges(current?.body ?? null, body),
     };
   }
 
@@ -80,11 +79,11 @@ export class MiniApp {
     this.requireSigning();
     const current = this.status?.mandate;
     if (!current) throw new Error("Сначала опубликуйте условия встречи.");
-    const challenge = await this.api.challenge("mandate", { copy_active: true });
+    const challenge = await this.api.challenge("mandate", { copy_active: true, expected_mandate_id: current.id });
     return {
       challenge,
       title: TITLES.mandate,
-      details: [`Вы подпишете условия версии ${current.version}. Они будут опубликованы как версия ${current.version + 1}.`],
+      details: [`Вы подпишете условия версии ${current.version}. Они будут опубликованы как новая версия.`],
     };
   }
 
@@ -93,7 +92,10 @@ export class MiniApp {
     params: Record<string, unknown> = {},
   ): Promise<PendingConfirmation> {
     this.requireSigning();
-    const challenge = await this.api.challenge(purpose, params);
+    const request = purpose === "delegate"
+      ? { ...params, expected_mandate_id: this.status?.mandate?.id ?? null }
+      : params;
+    const challenge = await this.api.challenge(purpose, request);
     return { challenge, title: TITLES[purpose], details: Object.entries(params).map(([k, v]) => `${k}: ${String(v)}`) };
   }
 
@@ -117,7 +119,7 @@ export class MiniApp {
     try {
       return await this.api.active();
     } catch {
-      return this.status;
+      return null;
     }
   }
 }

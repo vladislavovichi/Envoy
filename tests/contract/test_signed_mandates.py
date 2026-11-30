@@ -156,6 +156,23 @@ async def test_stale_version_and_concurrent_confirmations_activate_once(parts) -
     assert [result["mandate_id"] for result in accepted] == [str(active.id)]
 
 
+@pytest.mark.parametrize(
+    ("purpose", "params"),
+    [
+        ("mandate", {"copy_active": True}),
+        ("mandate", {"body": meeting_data()}),
+        ("delegate", {}),
+    ],
+)
+async def test_challenge_rejects_stale_preview(parts, purpose, params) -> None:
+    api, _, _, _, _ = parts
+    await enroll(api)
+    displayed = await activate(api)
+    await activate(api)
+    with pytest.raises(SigningRejected, match="stale_version"):
+        await sign(api, purpose, {**params, "expected_mandate_id": displayed["mandate_id"]})
+
+
 async def test_expired_challenge_is_rejected(parts) -> None:
     api, _, _, clock, _ = parts
     await enroll(api)
