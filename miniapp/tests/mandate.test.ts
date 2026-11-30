@@ -195,6 +195,22 @@ describe("owner signing", () => {
     expect(new Set(confirms.map((r) => r.body)).size).toBe(1);
   });
 
+  it("reports missing active status when the signature succeeds but refreshing fails", async () => {
+    const { server, secure } = build();
+    const app = new MiniApp(
+      new ApiClient("https://envoy.example", "x", async (url, init) => {
+        if (url.endsWith("/active") && server.active.enrolled) throw new TypeError("offline");
+        return server.fetch(url, init);
+      }),
+      new OwnerKey(secure),
+      new DraftStore(new MemoryStore(), new MemoryStore()),
+    );
+    await app.init();
+    const outcome = await app.approve(await app.prepareEnroll());
+    expect(outcome.status).toBe("confirmed");
+    expect(outcome.active).toBeNull();
+  });
+
   it("reports unknown status when every retry fails and refreshes from the server", async () => {
     const { server, app } = build();
     await app.init();
