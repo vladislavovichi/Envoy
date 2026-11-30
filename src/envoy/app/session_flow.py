@@ -507,7 +507,7 @@ class SessionFlow:
         if decided.kind == "accept_offer":
             await self._execution.schedule(ctx)
             if ctx.view.agreed is not None:
-                await self._steps.notify_owner(
+                await self._execution.notify_meeting(
                     ctx.record, self._messages.deal_summary(ctx.view.agreed)
                 )
         elif decided.kind == "reject_session" and ctx.view.state is not SessionState.CLOSED:
@@ -828,6 +828,8 @@ class SessionFlow:
                         record, "Переговоры завершились по сроку. Встречу не согласовали."
                     )
             case "commitment_reminder":
-                await self._execution.on_reminder(ctx)
+                await self._execution.on_reminder(
+                    ctx, owner_only=job.payload.get("owner_only") is True
+                )
         await self._steps.scheduler.complete(job.key)
         await self._presenter.refresh(ctx)

@@ -219,3 +219,103 @@ async def test_reset_admin_invites_keeps_current_admins(unused_tcp_port) -> None
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await app.close()
+
+
+async def test_username_invite_only_grants_matching_account_then_revokes(unused_tcp_port):
+    app = build_application(settings(owner_ids={42}, bot_token=TOKEN, miniapp_port=unused_tcp_port))
+    processor = app.pipeline.processor
+    task = asyncio.create_task(app.runtime.run())
+    base = f"http://127.0.0.1:{unused_tcp_port}/miniapp/admin"
+    try:
+        await processor.process(MessageUpdate(1, 42, 42, text="/menu"))
+        async with aiohttp.ClientSession() as client:
+            owner = authorization(42)
+            payload = {"username": "@New_User"}
+            url = base + "/invites"
+            async with client.post(url, headers=authorization(55), json=payload) as res:
+                assert res.status == 403
+            async with client.post(url, headers=owner, json={"username": "@@"}) as res:
+                assert res.status == 400
+            async with client.post(url, headers=owner, json=payload) as res:
+                assert res.status == 200
+                assert res.headers["Cache-Control"] == "no-store"
+                command = (await res.json())["command"]
+            for i, name in enumerate(("wrong", None, "new_USER", "new_user"), 2):
+                await processor.process(MessageUpdate(i, i, i, username=name, text=command))
+                async with client.get(base + "/settings", headers=authorization(i)) as res:
+                    assert res.status == (200 if i == 4 else 403)
+            async with client.get(base + "/users?admins=1&q=@new_user", headers=owner) as res:
+                assert [u["user_id"] for u in (await res.json())["users"]] == [4]
+            async with client.delete(base + "/users/4", headers=owner) as res:
+                assert res.status == 200
+            async with client.get(base + "/settings", headers=authorization(4)) as res:
+                assert res.status == 403
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await app.close()
+
+
+@pytest.mark.parametrize("backend", ["memory", "postgres"])
+async def test_member_access_and_promotion_are_separate(
+    backend, pg_url, pg_session_factory, unused_tcp_port
+):
+    app = build_application(
+        settings(
+            owner_ids={42},
+            bot_token=TOKEN,
+            miniapp_port=unused_tcp_port,
+            journal_store=backend,
+            database_url=pg_url,
+        )
+    )
+    processor = app.pipeline.processor
+    task = asyncio.create_task(app.runtime.run())
+    base = f"http://127.0.0.1:{unused_tcp_port}/miniapp"
+    try:
+        await processor.process(MessageUpdate(1, 55, 55, text="/start", username="first"))
+        async with aiohttp.ClientSession(base_url=base + "/") as client:
+            owner, member = authorization(42), authorization(55)
+
+            async def check(path, status, headers=member, method="GET", **kwargs):
+                async with client.request(method, path, headers=headers, **kwargs) as res:
+                    assert res.status == status
+                    return await res.json() if status == 200 else None
+
+            await check("mandates/active", 403)
+            await check("admin/members/55", 200, owner, "PUT")
+            await check("mandates/active", 200)
+            await check("admin/settings", 403)
+            await check("admin/users", 403)
+            await check("admin/members", 403)
+            await check("admin/users/55", 403, member, "PUT")
+            await check("admin/members/66", 403, member, "PUT")
+            await check("admin/members/42", 403, owner, "DELETE")
+            await processor.process(CallbackUpdate(2, "2", 55, 55, None, "personal:settings"))
+            settings_card = app.updates.sent[-1]
+            assert "Настройки" in settings_card.message.text
+            assert not any(
+                b.data == "personal:admin_invite"
+                for row in settings_card.reply_markup.buttons
+                for b in row
+            )
+            await check("admin/users/55", 200, owner, "PUT")
+            await check("admin/settings", 200)
+            await check("admin/users/55", 200, owner, "DELETE")
+            await check("admin/settings", 403)
+            await check("mandates/active", 200)
+            await check("admin/members/55", 200, owner, "DELETE")
+            await check("mandates/active", 403)
+            invite = await check(
+                "admin/member-invites", 200, owner, "POST", json={"username": "next_user"}
+            )
+            cmd = invite["command"]
+            await processor.process(MessageUpdate(3, 66, 66, text=cmd, username="next_user"))
+            await check("mandates/active", 200, authorization(66))
+            await check("admin/settings", 403, authorization(66))
+            members = await check("admin/members?granted=1", 200, owner)
+            assert [u["user_id"] for u in members["users"]] == [66]
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await app.close()

@@ -7,13 +7,15 @@ from envoy.app.ports import Job, SessionRecord
 from envoy.app.renderer import MessageRenderer
 from envoy.app.steps import SessionContext, SessionSteps
 from envoy.domain.events import CommitmentDone, Outcome, PartyRole
-from envoy.domain.session import SessionState
-from envoy.domain.telegram import BusinessMessageUpdate
+from envoy.domain.ids import OwnerId
+from envoy.domain.session import SessionState, fold
+from envoy.domain.telegram import BusinessMessageUpdate, InlineButton, ReplyMarkup
 from envoy.execution.checklist import Commitment, is_complete, meeting_time, plan_commitments
 from envoy.telegram.ports import SendRejected
 
 logger = structlog.get_logger()
 REMINDER_LEAD = timedelta(hours=1)
+SHORT_LEAD = timedelta(minutes=15)
 EXECUTION_GRACE = timedelta(hours=24)
 
 
@@ -23,10 +25,60 @@ class ExecutionFlow:
         steps: SessionSteps,
         renderer: MessageRenderer,
         timezone: str,
+        meetings_url: str | None = None,
     ) -> None:
         self._steps = steps
         self._renderer = renderer
         self._zone = ZoneInfo(timezone)
+        self._meetings_markup = (
+            ReplyMarkup(((InlineButton("Мои встречи", web_app_url=meetings_url),),))
+            if meetings_url
+            else None
+        )
+
+    async def notify_meeting(self, record: SessionRecord, text: str) -> None:
+        details = f"{text}\nЧасовой пояс — {self._zone.key}\nЧат — {record.counterpart_chat_id}"
+        await self._steps.notify_owner(record, details, self._meetings_markup, main_chat=True)
+
+    async def upcoming(self, owner: OwnerId) -> list[dict[str, object]]:
+        now = self._steps.clock.now()
+        meetings: list[tuple[datetime, dict[str, object]]] = []
+        for record in await self._steps.sessions.list_active(owner):
+            if record.agreed_at is None:
+                continue
+            view = fold(await self._steps.journal.events(record.id))
+            if view.state not in (SessionState.AGREED, SessionState.EXECUTING):
+                continue
+            offer = view.agreed
+            if offer is None or view.undelivered:
+                continue
+            start = meeting_time(offer)
+            end = offer.values.get("end")
+            finish = end if isinstance(end, datetime) else None
+            if start is None or (finish or start) <= now:
+                continue
+            pending = await self._steps.scheduler.pending(record.id)
+            reminder = next(
+                (
+                    job.run_at
+                    for job in pending
+                    if job.kind == "commitment_reminder" and job.run_at > now
+                ),
+                None,
+            )
+            meetings.append(
+                (
+                    start,
+                    {
+                        "start": start.isoformat(),
+                        "end": finish.isoformat() if finish else None,
+                        "place": offer.values.get("place"),
+                        "chat_id": record.counterpart_chat_id,
+                        "reminder": reminder.isoformat() if reminder else None,
+                    },
+                )
+            )
+        return [item for _, item in sorted(meetings, key=lambda pair: pair[0])]
 
     def plan(self, ctx: SessionContext) -> tuple[Commitment, ...]:
         offer = ctx.view.agreed
@@ -49,9 +101,16 @@ class ExecutionFlow:
         if time is None:
             return
         record = ctx.record
-        if time - REMINDER_LEAD > now:
+        lead = REMINDER_LEAD if time - REMINDER_LEAD > now else SHORT_LEAD
+        if time - lead > now:
             await self._steps.scheduler.schedule(
-                Job(f"{record.id}:reminder", "commitment_reminder", record.id, time - REMINDER_LEAD)
+                Job(
+                    f"{record.id}:reminder",
+                    "commitment_reminder",
+                    record.id,
+                    time - lead,
+                    {"owner_only": lead == SHORT_LEAD},
+                )
             )
         # Older sessions with a Telegram checklist still allow participants to mark tasks.
         end = offer.values.get("end") if offer is not None else None
@@ -90,7 +149,7 @@ class ExecutionFlow:
                 ctx.record, "Срок встречи истёк. В списке остались открытые пункты."
             )
 
-    async def on_reminder(self, ctx: SessionContext) -> None:
+    async def on_reminder(self, ctx: SessionContext, *, owner_only: bool = False) -> None:
         if ctx.view.state not in (SessionState.AGREED, SessionState.EXECUTING):
             return
         if ctx.view.agreed is None or ctx.view.undelivered:
@@ -99,8 +158,8 @@ class ExecutionFlow:
         if when is None or when <= self._steps.clock.now():
             return
         text = self._renderer.reminder(ctx.view.agreed)
-        await self._steps.notify_owner(ctx.record, text)
-        if await self._steps.window_open(ctx.record):
+        await self.notify_meeting(ctx.record, text)
+        if not owner_only and await self._steps.window_open(ctx.record):
             try:
                 await self._steps.sender.send_message(
                     ctx.record.counterpart_chat_id,

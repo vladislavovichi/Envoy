@@ -392,6 +392,7 @@ class AdminInviteRow(Base):
 
 class PersonalUserRow(Base):
     __tablename__ = "personal_users"
+    app_access: Mapped[bool] = mapped_column(Boolean, server_default="false")
     user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     name: Mapped[str | None] = mapped_column(String(160))
     username: Mapped[str | None] = mapped_column(String(64))

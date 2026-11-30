@@ -107,11 +107,19 @@ class SessionSteps:
         return event
 
     async def notify_owner(
-        self, record: SessionRecord, text: str, markup: ReplyMarkup | None = None
+        self,
+        record: SessionRecord,
+        text: str,
+        markup: ReplyMarkup | None = None,
+        *,
+        main_chat: bool = False,
     ) -> None:
         try:
             await self.sender.send_message(
-                record.owner_chat_id, text, reply_markup=markup, thread_id=record.topic_id
+                record.owner_chat_id,
+                text,
+                reply_markup=markup,
+                thread_id=None if main_chat else record.topic_id,
             )
         except SendRejected:
             logger.warning("owner_notify_failed", sid=str(record.id))
