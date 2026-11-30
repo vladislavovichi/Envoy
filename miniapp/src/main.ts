@@ -109,7 +109,9 @@ async function start(root: HTMLElement): Promise<void> {
 
   const content = element("div", undefined, { class: "content" });
   const header = element("header", undefined, { class: "page-header" });
-  header.append(element("p", "Envoy", { class: "brand" }), element("h1", "Условия встречи"));
+  const cover = element("div", undefined, { class: "cover" });
+  cover.append(element("p", "Envoy", { class: "brand" }), element("h1", "Условия встречи"));
+  header.append(cover);
   content.append(header);
   root.replaceChildren(content);
   const loading = element("p", "Загружаем условия…", { role: "status", class: "notice" });
@@ -161,7 +163,7 @@ async function start(root: HTMLElement): Promise<void> {
   const controlContent = element("div", undefined, { class: "action-content" });
   const feedback = element("p", draftProblem, { class: "feedback", role: "status" });
   const actions = element("div", undefined, { class: "actions" });
-  const save = button("Сохранить черновик");
+  const save = button("Сохранить черновик", "text-button");
   const publish = button("Проверить и подписать", "primary");
   controlContent.append(feedback, actions);
   controls.append(controlContent);
