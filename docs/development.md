@@ -10,9 +10,11 @@ make up
 make down
 ```
 
-Все секреты (токены, ключи, `database_url`, `master_key`) хранятся только в `.env`. Файл исключён из git и из образов.
+Генератор сохраняет существующий `.env` и создаёт новый файл с доступом только для владельца. В нём два ключа, пароль PostgreSQL и DSN приложения. Для ручной настройки используйте [`.env.example`](../.env.example). Файл `.env` исключён из git и образов.
 
-Генератор предназначен для локального запуска, сохраняет существующий `.env` и выбирает `fake`-транспорт. Для своей конфигурации заполните нужные поля из [`.env.example`](../.env.example). Для `ENVOY_AGENT_KEY` и `ENVOY_MASTER_KEY` укажите по 32 байта в hex. Для `postgres` нужен `ENVOY_DATABASE_URL`, для `aiogram` — `ENVOY_BOT_TOKEN`. В Compose имя хоста БД — `postgres`, локальный порт задаёт `ENVOY_POSTGRES_PORT`. PostgreSQL хранит данные в отдельном томе. Команда `make down` сохраняет этот том.
+Compose монтирует [`docker/envoy.toml`](../docker/envoy.toml) в контейнеры приложения и миграций. Этот профиль использует PostgreSQL и встроенные тестовые Telegram и LLM. Добавляйте настройки приложения по [примеру TOML](../envoy.example.toml).
+
+В [`docker/compose.yaml`](../docker/compose.yaml) заданы сервис `postgres`, пользователь `envoy` и база `envoy_phase0`. Контейнеры подключаются к `postgres:5432`, а [локальный профиль Compose](../docker/compose.dev.yaml) публикует PostgreSQL на `127.0.0.1:5433`. PostgreSQL хранит данные в отдельном томе. Команда `make down` сохраняет этот том.
 
 `make up` запускает PostgreSQL, применяет миграции и запускает приложение. `make migrate` применяет миграции отдельно. Образ `runtime` содержит рабочие зависимости и запускается без root.
 

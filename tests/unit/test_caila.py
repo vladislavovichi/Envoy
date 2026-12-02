@@ -50,9 +50,10 @@ async def caila_route(aiohttp_server, monkeypatch):
             return web.json_response(payload)
 
         app = web.Application()
-        app.router.add_post("/api/openai/v1/chat/completions", complete)
+        path = "/api/adapters/openai/chat/completions"
+        app.router.add_post(path, complete)
         origin = await aiohttp_server(app)
-        monkeypatch.setattr(caila, "_ENDPOINT", f"{origin}/api/openai/v1/chat/completions")
+        monkeypatch.setattr(caila, "_ENDPOINT", f"{origin}{path}")
         return requests
 
     return start
@@ -92,13 +93,18 @@ async def test_caila_route_builds_a_mandate_from_validated_tool_arguments(
     )
     assert mandate.template == "meeting"
     [(headers, body)] = requests
-    assert headers["Authorization"] == "Bearer test-key"
-    assert headers["X-Mlp-Provider"] == "sber"
-    assert body["model"] == "gigachat-4-37b"
+    assert headers["Authorization"] == "test-key"
+    assert "X-Mlp-Provider" not in headers
+    assert body["model"] == "deepseek-v4.1-flash"
+    assert body["max_completion_tokens"] > 0
     assert body["tool_choice"] == {"type": "function", "function": {"name": "parse"}}
     parameters = body["tools"][0]["function"]["parameters"]
-    assert {"template", "time_slots", "places"} <= set(parameters["required"])
-    assert "Do not omit a field" in body["messages"][0]["content"]
+    assert parameters["required"] == ["template"]
+    assert parameters["properties"]["max_rounds"]["default"] == 6
+    system, data = body["messages"]
+    assert system["role"] == "system"
+    assert data["role"] == "user"
+    assert json.loads(data["content"])["text"] == "Завтра в 18:00 на Площади Восстания"
 
 
 @pytest.mark.asyncio
