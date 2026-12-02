@@ -1,4 +1,10 @@
 name: envoy-phase0
+x-runtime: &runtime
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+    target: runtime
+  env_file: .env
 services:
   postgres:
     image: postgres:18.7
@@ -17,30 +23,17 @@ services:
       timeout: 5s
       retries: 30
   migrate:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile
-      target: runtime
-    env_file:
-      - path: .env
-        required: true
+    <<: *runtime
     depends_on:
       postgres:
         condition: service_healthy
-    command: [alembic, upgrade, head]
+    command: [envoy, migrate]
     restart: 'no'
   app:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile
-      target: runtime
-    env_file:
-      - path: .env
-        required: true
+    <<: *runtime
     depends_on:
       migrate:
         condition: service_completed_successfully
-    command: [python, -m, envoy]
     restart: unless-stopped
 volumes:
   postgres-data:

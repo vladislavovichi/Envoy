@@ -2,7 +2,7 @@ import subprocess
 import sys
 
 
-def run_contracts(config: str = ".importlinter") -> subprocess.CompletedProcess[str]:
+def run_contracts(config: str = "pyproject.toml") -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
             sys.executable,

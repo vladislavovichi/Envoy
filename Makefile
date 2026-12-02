@@ -1,28 +1,53 @@
-COMPOSE = docker compose -f compose.yaml -f compose.dev.yaml
-TEST_COMPOSE = docker compose -f compose.yaml -f compose.test.yaml --profile test
+COMPOSE = docker compose --project-directory .
+BASE = $(COMPOSE) -f docker/compose.yaml
+DEV = $(BASE) -f docker/compose.dev.yaml
+CORE_COVERAGE = */envoy/journal/*,*/envoy/crypto/*,*/envoy/engine/*,*/envoy/protocol/*,*/envoy/privacy/*,*/envoy/execution/*,*/envoy/payments/*
 
-.PHONY: up down migrate test test-federation lint app
+.PHONY: up app down migrate test test-federation lint check coverage compose-check dist
 
 up:
-	docker compose -f compose.yaml -f compose.dev.yaml up -d --wait postgres
-	$(COMPOSE) run --rm migrate
-	$(COMPOSE) up -d app
+	$(DEV) up -d --build --wait app
 
-app:
-	$(COMPOSE) up -d --build app
+app: up
 
 down:
-	docker compose -f compose.yaml -f compose.dev.yaml -f compose.test.yaml --profile test down
+	$(DEV) down
 
 migrate:
-	$(COMPOSE) run --rm migrate
+	$(DEV) run --rm --build migrate
 
-test:
-	$(TEST_COMPOSE) run --rm tests
+test: check
+	poetry run pytest
+	$(MAKE) coverage
 
 test-federation:
-	docker compose -f compose.federation.yaml run --rm --build federation
-	docker compose -f compose.federation.yaml down
+	poetry run pytest --no-cov -p no:randomly \
+		tests/integration/test_federation_meeting.py \
+		tests/integration/test_agent_flow.py \
+		tests/property/test_protocol_faults.py \
+		tests/integration/test_psi_flow.py \
+		tests/integration/test_deposit_flow.py \
+		tests/integration/test_dispute_flow.py \
+		tests/integration/test_phase3_acceptance.py \
+		tests/property/test_deposit_saga.py
 
-lint:
-	$(TEST_COMPOSE) run --rm --no-deps tests sh -ec "black --check . && ruff check && mypy && lint-imports"
+lint: check
+
+check:
+	poetry run black --check .
+	poetry run ruff check
+	poetry run mypy
+	poetry run lint-imports
+
+coverage:
+	poetry run coverage report --include='$(CORE_COVERAGE)' --fail-under=90
+	poetry run coverage json -o .coverage.json
+	poetry run python scripts/check_coverage.py .coverage.json
+
+compose-check:
+	$(BASE) config --quiet
+	$(DEV) config --quiet
+
+dist:
+	npm --prefix miniapp run build -- --outDir ../src/envoy/_miniapp
+	poetry build
