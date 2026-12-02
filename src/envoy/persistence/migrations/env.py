@@ -5,7 +5,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
-from envoy.app.settings import Settings
+from envoy.app.settings import DatabaseSettings
 from envoy.persistence.models import Base
 
 config = context.config
@@ -20,7 +20,7 @@ def migrate(connection: Connection) -> None:
 def database_url() -> str:
     if "database_url" in config.attributes:
         return str(config.attributes["database_url"])
-    settings = Settings()
+    settings = DatabaseSettings()
     if settings.database_url is None:
         raise ValueError("ENVOY_DATABASE_URL is required for migrations")
     return settings.database_url.get_secret_value()
