@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIPX_HOME=/opt/pipx \
     PIPX_BIN_DIR=/opt/bin \
     PATH=/opt/bin:/app/.venv/bin:$PATH
-ARG POETRY_VERSION=2.2.1
+ARG POETRY_VERSION=2.4.1
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir pipx && pipx install poetry==${POETRY_VERSION}
