@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from envoy.app.journal import SessionJournal
@@ -6,7 +7,13 @@ from envoy.crypto.keys import SigningKey
 from envoy.domain.events import MandateAttested
 from envoy.domain.ids import MandateId, OwnerId, owner_stream
 from envoy.domain.telegram import CallbackUpdate
-from envoy.llm.translator import TranslationFailed, Translator, UnsupportedTemplate
+from envoy.llm.translator import (
+    MandateDraftWire,
+    MissingMeetingDetails,
+    TranslationFailed,
+    Translator,
+    UnsupportedTemplate,
+)
 from envoy.mandate.commitment import attestation_bytes, commitment_digest
 from envoy.mandate.ports import MandateNotFound, MandateStateError, MandateStore
 from envoy.ports.clock import Clock
@@ -27,6 +34,15 @@ ONBOARDING = (
 )
 UNSUPPORTED = "Пока я умею договариваться только о встречах (время и место)."
 NOT_PARSED = "Не получилось разобрать описание. Перечислите удобные время и места."
+MISSING_TIME = (
+    "Место понял. В какой день и во сколько вам удобно встретиться? "
+    "Можно ответить отдельным сообщением."
+)
+MISSING_PLACE = "Время понял. Где вам удобно встретиться? " "Можно ответить отдельным сообщением."
+MISSING_TIME_AND_PLACE = (
+    "Укажите, когда и где вам удобно встретиться. Например, завтра в 18:00 в кафе Север."
+)
+_CONTEXT_TTL = timedelta(minutes=30)
 
 
 class OwnerFlow:
@@ -53,20 +69,53 @@ class OwnerFlow:
         self._clock = clock
         self._timezone = timezone
         self._rng = rng
+        self._pending: dict[tuple[OwnerId, int], tuple[datetime, MandateDraftWire]] = {}
 
     async def on_start(self, chat_id: int) -> None:
         await self._sender.send_message(chat_id, ONBOARDING)
 
     async def on_text(self, owner: OwnerId, chat_id: int, text: str) -> None:
+        now = self._clock.now()
+        key = (owner, chat_id)
+        self._pending = {
+            pending_key: pending
+            for pending_key, pending in self._pending.items()
+            if pending[0] > now
+        }
+        if text.strip() == "/cancel":
+            self._pending.pop(key, None)
+            await self._sender.send_message(
+                chat_id, "Начнём заново. Когда и где хотите встретиться?"
+            )
+            return
+        pending = self._pending.get(key)
         try:
-            mandate = await self._translator.draft_mandate(text, self._clock.now(), self._timezone)
+            mandate = await self._translator.draft_mandate(
+                text, now, self._timezone, previous=pending[1] if pending is not None else None
+            )
         except UnsupportedTemplate:
             await self._sender.send_message(chat_id, UNSUPPORTED)
             return
+        except MissingMeetingDetails as error:
+            if error.time_missing and error.place_missing:
+                message = MISSING_TIME_AND_PLACE
+            elif error.time_missing:
+                message = MISSING_TIME
+            else:
+                message = MISSING_PLACE
+            if not (error.time_missing and error.place_missing):
+                self._pending[key] = (now + _CONTEXT_TTL, error.draft)
+            await self._sender.send_message(chat_id, message)
+            return
         except TranslationFailed:
-            await self._sender.send_message(chat_id, NOT_PARSED)
+            if pending is None:
+                message = NOT_PARSED
+            else:
+                message = MISSING_TIME if not pending[1].time_slots else MISSING_PLACE
+            await self._sender.send_message(chat_id, message)
             return
         draft = await self._mandates.save_draft(owner, mandate, self._rng.token_bytes(32))
+        self._pending.pop(key, None)
         card = self._renderer.mandate_draft(draft.mandate, draft.id)
         await self._sender.send_message(chat_id, card.text, reply_markup=card.markup())
 
