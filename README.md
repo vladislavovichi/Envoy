@@ -27,12 +27,10 @@
 
 ## Установка
 
-Установите CLI из GitHub Releases. Нужны `uv`, `curl` и `jq`. Команда доступна после публикации первого стабильного релиза.
+Установите последний стабильный релиз CLI. Нужны `uv`, `curl` и `jq`.
 
 ```bash
-wheel_url=$(curl -fsSL https://api.github.com/repos/vladislavovichi/Envoy/releases/latest |
-  jq -er '.assets[] | select(.name | test("^envoy-.*[.]whl$")) | .browser_download_url') &&
-  uv tool install --upgrade --python 3.15 "$wheel_url"
+curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/install.sh | bash
 ```
 
 ## Быстрый старт
