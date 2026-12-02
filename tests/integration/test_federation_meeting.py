@@ -49,6 +49,7 @@ async def migrate(url: str) -> None:
 def settings(url: str, bot: int, owner: int, seed: int, api: str) -> Settings:
     return Settings(
         _env_file=None,
+        caila_api_key="test-key",
         journal_store="postgres",
         database_url=url,
         telegram_transport="aiogram",

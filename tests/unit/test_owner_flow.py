@@ -9,7 +9,6 @@ from envoy.domain.events import MandateAttested
 from envoy.domain.ids import OwnerId, owner_stream
 from envoy.domain.telegram import CallbackUpdate
 from envoy.journal.verifier import JournalVerifier
-from envoy.llm.fake import ScriptedLanguageModel
 from envoy.llm.translator import (
     LlmTranslator,
     MandateDraftWire,
@@ -25,6 +24,7 @@ from envoy.ports.rng import SeededRng
 from envoy.telegram.memory import FakeTransport
 from tests.support.journal import AGENT, build_journal
 from tests.support.mandates import meeting_mandate
+from tests.support.scripted_llm import ScriptedLanguageModel
 from tests.support.sessions import T0
 
 OWNER = OwnerId(UUID(int=1))

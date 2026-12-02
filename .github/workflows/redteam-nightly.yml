@@ -18,8 +18,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      REDTEAM_LLM_MODEL: ${{ vars.REDTEAM_LLM_MODEL || 'claude-opus-5-5' }}
+      ENVOY_CAILA_API_KEY: ${{ secrets.ENVOY_CAILA_API_KEY }}
     steps:
       - name: Check out
         uses: actions/checkout@v7
@@ -33,5 +32,5 @@ jobs:
         run: poetry run pytest tests/redteam --no-cov
 
       - name: Run live catalog under budget
-        if: ${{ env.ANTHROPIC_API_KEY != '' }}
+        if: ${{ env.ENVOY_CAILA_API_KEY != '' }}
         run: poetry run pytest tests/redteam --no-cov -m live_llm

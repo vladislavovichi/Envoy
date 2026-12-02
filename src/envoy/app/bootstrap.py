@@ -7,7 +7,6 @@ from typing import cast
 from uuid import UUID
 
 from aiohttp import web
-from anthropic import AsyncAnthropic
 
 from envoy.app.agent_flow import AgentFlow
 from envoy.app.application import Application
@@ -50,8 +49,6 @@ from envoy.execution.reputation import DecayingCounters
 from envoy.journal.chain import JournalAuthor
 from envoy.journal.verifier import JournalVerifier
 from envoy.llm.caila import CailaLanguageModel
-from envoy.llm.claude import ClaudeLanguageModel
-from envoy.llm.fake import ScriptedLanguageModel
 from envoy.llm.ports import LanguageModel
 from envoy.observability.logging import configure_logging
 from envoy.payments.registry import compensators, payment_providers
@@ -85,7 +82,6 @@ class ApplicationRegistries:
     senders: Registry[MessageSender]
     sources: Registry[UpdateSource]
     surfaces: Registry[TelegramSurface]
-    models: Registry[LanguageModel]
     clocks: Registry[Clock]
     rngs: Registry[Rng]
     ids: Registry[IdGenerator]
@@ -137,30 +133,6 @@ class QueuedSender:
         )
 
 
-def _models_registry() -> Registry[LanguageModel]:
-    models = Registry[LanguageModel]()
-    models.register("fake", lambda **_: ScriptedLanguageModel())
-
-    def anthropic(settings: Settings, resources: Resources) -> LanguageModel:
-        if settings.anthropic_api_key is None:
-            raise ValueError("ENVOY_ANTHROPIC_API_KEY is required")
-        client = AsyncAnthropic(api_key=settings.anthropic_api_key.get_secret_value())
-        resources.append(client.close)
-        return ClaudeLanguageModel(client, settings.llm_model, timeout=60)
-
-    models.register("anthropic", anthropic)
-
-    def caila(settings: Settings, resources: Resources) -> LanguageModel:
-        if settings.caila_api_key is None:
-            raise ValueError("ENVOY_CAILA_API_KEY is required")
-        client = CailaLanguageModel(settings.caila_api_key.get_secret_value(), timeout=60)
-        resources.append(client.close)
-        return client
-
-    models.register("caila", caila)
-    return models
-
-
 def default_registries() -> ApplicationRegistries:
     senders = Registry[MessageSender]()
     senders.register("fake", lambda **_: FakeTransport())
@@ -194,7 +166,6 @@ def default_registries() -> ApplicationRegistries:
         senders,
         sources,
         surfaces,
-        _models_registry(),
         clocks,
         rngs,
         ids,
@@ -392,10 +363,20 @@ def _miniapp(
 
 
 def build_application(
-    settings: Settings, *, registries: ApplicationRegistries | None = None
+    settings: Settings,
+    *,
+    registries: ApplicationRegistries | None = None,
+    model: LanguageModel | None = None,
 ) -> Application:
     factories = registries if registries is not None else default_registries()
     resources: Resources = []
+    if model is None:
+        key = settings.caila_api_key
+        if key is None or not key.get_secret_value():
+            raise ValueError("ENVOY_CAILA_API_KEY is required")
+        caila = CailaLanguageModel(key.get_secret_value(), timeout=60)
+        resources.append(caila.close)
+        model = caila
     configure_logging()
     rng = factories.rngs.create("system")
     clock = factories.clocks.create("system")
@@ -411,7 +392,6 @@ def build_application(
     )
     source = factories.sources.create(settings.telegram_transport, sender=raw_sender)
     surface = factories.surfaces.create(settings.telegram_transport, sender=raw_sender)
-    model = factories.models.create(settings.llm, settings=settings, resources=resources)
     queue = OutboundQueue(
         raw_sender, settings.global_rate, settings.per_chat_rate, settings.max_retry_after, clock
     )

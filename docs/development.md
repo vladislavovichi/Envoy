@@ -2,17 +2,20 @@
 
 ## Запуск из репозитория
 
-Нужны Docker Engine с Compose v2 и Python 3.15. Скрипт создаёт `.env` со случайными ключами и паролем PostgreSQL.
+Нужны Docker Engine с Compose v2 и Python 3.15. Скрипт создаёт `.env` со случайными ключами и паролем PostgreSQL. После генерации добавьте в `.env` свой `ENVOY_CAILA_API_KEY` перед запуском `make up`.
 
 ```bash
 python3 scripts/create_test_env.py
+```
+
+```bash
 make up
 make down
 ```
 
 Генератор сохраняет существующий `.env` и создаёт новый файл с доступом только для владельца. В нём два ключа, пароль PostgreSQL и DSN приложения. Для ручной настройки используйте [`.env.example`](../.env.example). Файл `.env` исключён из git и образов.
 
-Compose монтирует [`docker/envoy.toml`](../docker/envoy.toml) в контейнеры приложения и миграций. Этот профиль использует PostgreSQL и встроенные тестовые Telegram и LLM. Добавляйте настройки приложения по [примеру TOML](../envoy.example.toml).
+Compose монтирует [`docker/envoy.toml`](../docker/envoy.toml) в контейнеры приложения и миграций. Этот профиль использует PostgreSQL, тестовый Telegram и Caila. Добавляйте настройки приложения по [примеру TOML](../envoy.example.toml).
 
 В [`docker/compose.yaml`](../docker/compose.yaml) заданы сервис `postgres`, пользователь `envoy` и база `envoy_phase0`. Контейнеры подключаются к `postgres:5432`, а [локальный профиль Compose](../docker/compose.dev.yaml) публикует PostgreSQL на `127.0.0.1:5433`. PostgreSQL хранит данные в отдельном томе. Команда `make down` сохраняет этот том.
 

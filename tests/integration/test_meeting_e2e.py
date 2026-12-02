@@ -1,6 +1,5 @@
 import json
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 from aiohttp import web
@@ -18,12 +17,13 @@ from envoy.domain.telegram import (
     MessageUpdate,
     WidgetQueryUpdate,
 )
-from envoy.llm.claude import ClaudeLanguageModel
-from envoy.llm.fake import ScriptedLanguageModel
+from envoy.llm import caila
 from envoy.llm.translator import IntentWire, MandateDraftWire, WireValue
 from envoy.telegram.memory import FakeTransport
+from tests.support.caila import tool_response
 from tests.support.harness import message_is
 from tests.support.mandates import meeting_mandate
+from tests.support.scripted_llm import ScriptedLanguageModel
 
 OWNER, COUNTERPART, CONNECTION = 1, 2, "conn"
 PHASE1_EVENTS = [
@@ -46,7 +46,6 @@ PHASE1_EVENTS = [
     "CommitmentDone",
     "Closed",
 ]
-CASSETTES = json.loads(Path("tests/cassettes/claude_messages.json").read_text("utf-8"))
 
 
 def settings(**kwargs) -> Settings:
@@ -108,7 +107,7 @@ class Driver:
         return [r.message.text for r in self.transport.sent if r.business_connection_id]
 
 
-def build(llm_name: str = "scripted", model=None, **kwargs):
+def build(model=None, **kwargs):
     kwargs.setdefault("journal_store", "memory")
     transport = FakeTransport()
     registries = default_registries()
@@ -116,11 +115,10 @@ def build(llm_name: str = "scripted", model=None, **kwargs):
     registries.sources.register("memory-transport", lambda sender: sender)
     registries.surfaces.register("memory-transport", lambda sender: sender)
     registries.widgets.register("memory-transport", lambda sender: sender)
-    if model is not None:
-        registries.models.register(llm_name, lambda **_: model)
     app = build_application(
-        settings(telegram_transport="memory-transport", llm=llm_name, **kwargs),
+        settings(telegram_transport="memory-transport", **kwargs),
         registries=registries,
+        model=model,
     )
     return Driver(app, transport)
 
@@ -197,40 +195,49 @@ async def test_meeting_scenario_reaches_checklist_and_fulfilled(owner_view) -> N
         await driver.app.close()
 
 
-async def test_llm_implementation_swapped_by_config(aiohttp_server, monkeypatch) -> None:
+async def test_application_uses_caila_for_counterpart_messages(aiohttp_server, monkeypatch) -> None:
     calls = []
 
     async def messages(request: web.Request) -> web.Response:
-        calls.append(await request.json())
-        return web.json_response(CASSETTES["intent_propose"]["body"])
-
-    app = web.Application()
-    app.router.add_post("/v1/messages", messages)
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", await aiohttp_server(app))
-    for name in ("fake", "anthropic"):
-        driver = build(name, **({"anthropic_api_key": "test-key"} if name == "anthropic" else {}))
-        try:
-            translator_model = driver.app.pipeline.session_flow._translator._model._inner
-            expected = ClaudeLanguageModel if name == "anthropic" else ScriptedLanguageModel
-            assert isinstance(translator_model, expected)
-            owner = owner_for_user(OWNER)
-            store = driver.app.pipeline.stores.mandates
-            draft = await store.save_draft(owner, meeting_mandate(), b"s" * 32)
-            await driver.callback(f"mandate_confirm:{draft.id}")
-            await driver.feed(
-                BusinessConnectionUpdate(
-                    driver.next_id(), BusinessConnection(CONNECTION, OWNER, OWNER)
+        calls.append((request.headers["Authorization"], await request.json()))
+        return web.json_response(
+            tool_response(
+                json.dumps(
+                    {
+                        "kind": "propose",
+                        "values": [
+                            {"issue": "place", "value": "cafe"},
+                            {"issue": "time", "value": "2026-12-01T10:00:00+00:00"},
+                        ],
+                    }
                 )
             )
-            await driver.business(COUNTERPART, "привет")
-            await driver.business(OWNER, "/envoy")
-            before = len(driver.counterpart_texts())
-            await driver.business(COUNTERPART, "давай в кафе в 10")
-            sent = driver.counterpart_texts()[before:]
-            assert len(sent) == (1 if name == "anthropic" else 0)
-        finally:
-            await driver.app.close()
-    assert len(calls) == 1
+        )
+
+    app = web.Application()
+    app.router.add_post("/chat/completions", messages)
+    monkeypatch.setattr(caila, "_ENDPOINT", f"{await aiohttp_server(app)}/chat/completions")
+    monkeypatch.setenv("ENVOY_CAILA_API_KEY", "test-key")
+    driver = build()
+    try:
+        owner = owner_for_user(OWNER)
+        store = driver.app.pipeline.stores.mandates
+        draft = await store.save_draft(owner, meeting_mandate(), b"s" * 32)
+        await driver.callback(f"mandate_confirm:{draft.id}")
+        await driver.feed(
+            BusinessConnectionUpdate(driver.next_id(), BusinessConnection(CONNECTION, OWNER, OWNER))
+        )
+        await driver.business(COUNTERPART, "привет")
+        await driver.business(OWNER, "/envoy")
+        before = len(driver.counterpart_texts())
+        await driver.business(COUNTERPART, "давай в кафе в 10")
+        assert len(driver.counterpart_texts()[before:]) == 1
+    finally:
+        await driver.app.close()
+
+    [(authorization, body)] = calls
+    assert authorization == "test-key"
+    assert body["model"] == "deepseek-v4.1-flash"
 
 
 async def test_widget_state_and_caption_exclude_mandate_canaries() -> None:

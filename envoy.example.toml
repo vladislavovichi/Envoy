@@ -20,8 +20,6 @@ widget_topic_links = "request"
 summary_hour = 20
 
 # Language model
-llm = "fake"
-llm_model = "claude-opus-5-5"
 llm_daily_token_budget = 200_000
 
 # Agent protocol

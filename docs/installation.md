@@ -10,7 +10,7 @@ curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/
 
 Команда `envoy --help` показывает доступные подкоманды. CLI ищет `envoy.toml` и `.env` в рабочем каталоге.
 
-1. Скопируйте [`.env.example`](../.env.example) в `.env` и задайте `ENVOY_AGENT_KEY` и `ENVOY_MASTER_KEY` (по 32 случайных байта в hex). Секреты можно также передавать через окружение процесса. Значения из окружения имеют приоритет.
+1. Скопируйте [`.env.example`](../.env.example) в `.env` и задайте `ENVOY_AGENT_KEY` и `ENVOY_MASTER_KEY` (по 32 случайных байта в hex), а также `ENVOY_CAILA_API_KEY`. Секреты можно также передавать через окружение процесса. Значения из окружения имеют приоритет.
 2. При необходимости скопируйте [`envoy.example.toml`](../envoy.example.toml) в `envoy.toml`. Достаточно указать параметры, которые отличаются от встроенных значений.
 3. Запустите `envoy run`. Если выбран PostgreSQL, сначала выполните `envoy migrate`. Повторяйте миграцию после обновлений.
 
@@ -18,12 +18,12 @@ curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/
 | --- | --- | --- |
 | PostgreSQL | `journal_store = "postgres"` | `ENVOY_DATABASE_URL`, DSN вида `postgresql+asyncpg://…` |
 | Telegram | `telegram_transport = "aiogram"`, `owner_ids = [123456789]` для доступа оператора | `ENVOY_BOT_TOKEN` |
-| Anthropic или Caila | `llm = "anthropic"` или `llm = "caila"`. Для Anthropic модель задаёт `llm_model`. Caila использует DeepSeek V4.1 Flash | `ENVOY_ANTHROPIC_API_KEY` или `ENVOY_CAILA_API_KEY` |
+| Caila | DeepSeek V4.1 Flash подключается автоматически | `ENVOY_CAILA_API_KEY` |
 | Mini App | `miniapp_port = 8080`. Раздача приложения по умолчанию слушает `127.0.0.1` | `ENVOY_BOT_TOKEN` |
 
-Без переопределений CLI использует журнал в памяти и тестовые Telegram и LLM. Сводка запланирована на 20:00 по Москве. Mini App, протокол между агентами и платежи выключены. Mini App входит в пакет.
+Без переопределений CLI использует журнал в памяти и тестовый Telegram. Сводка запланирована на 20:00 по Москве. Mini App, протокол между агентами и платежи выключены. Mini App входит в пакет.
 
-При обновлении перенесите несекретные параметры из старого `.env` в `envoy.toml`. Используйте имена из примера TOML, а список владельцев запишите массивом чисел.
+При обновлении удалите параметры `llm` и `llm_model` из `envoy.toml`. Остальные несекретные параметры из старого `.env` перенесите в `envoy.toml`. Используйте имена из примера TOML, а список владельцев запишите массивом чисел.
 
 ## Образ Docker
 

@@ -112,7 +112,9 @@ jobs:
       - name: Generate Compose environment
         id: compose-env
         if: matrix.part == 'compose'
-        run: python3 scripts/create_test_env.py
+        run: |
+          python3 scripts/create_test_env.py
+          printf '%s\n' 'ENVOY_CAILA_API_KEY=compose-smoke-test' >> .env
 
       - name: Validate Compose configurations
         if: matrix.part == 'compose'
