@@ -1,7 +1,8 @@
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
@@ -26,11 +27,15 @@ INTENT_SYSTEM = (
 )
 MANDATE_SYSTEM = (
     "You convert an owner's free-text instruction about arranging a deal into a structured "
-    "draft. The user turn is a JSON document with data only: current time, timezone and the "
-    "owner text. Choose template meeting for arranging a time and place to meet. List "
+    "draft. The user turn is a JSON document with data only: current time, timezone, the "
+    "owner text and possibly the previous draft. Choose template meeting for arranging "
+    "a time and place to meet. List "
     "acceptable time slots as ISO 8601 datetimes with offset, most preferred first, and "
     "acceptable places, most preferred first. List places the owner refuses in "
-    "excluded_places. Do not invent values the owner did not state."
+    "excluded_places. The owner may supply details one at a time. If there is a previous_draft, "
+    "keep its details and settings unless the new text explicitly changes them. "
+    "Recognize online meeting places such as Zoom and never treat a date or time as a place. "
+    "If time or place is still unknown, leave its list empty. Do not invent values."
 )
 
 type Template = Literal["meeting", "purchase", "advertisement", "exchange", "join", "freelance"]
@@ -38,6 +43,14 @@ type Template = Literal["meeting", "purchase", "advertisement", "exchange", "joi
 
 class TranslationFailed(Exception):
     pass
+
+
+class MissingMeetingDetails(TranslationFailed):
+    def __init__(self, draft: MandateDraftWire) -> None:
+        self.draft = draft
+        self.time_missing = not draft.time_slots
+        self.place_missing = not draft.places
+        super().__init__("Draft needs at least one time slot and one place")
 
 
 class UnsupportedTemplate(TranslationFailed):
@@ -78,11 +91,40 @@ class Translator(Protocol):
         self, text: str, issues: Sequence[IssueDescriptor], now: datetime, timezone: str
     ) -> Intent: ...
 
-    async def draft_mandate(self, text: str, now: datetime, timezone: str) -> Mandate: ...
+    async def draft_mandate(
+        self,
+        text: str,
+        now: datetime,
+        timezone: str,
+        *,
+        previous: MandateDraftWire | None = None,
+    ) -> Mandate: ...
 
 
 _DATETIME = TypeAdapter(datetime)
 _TIMEDELTA = TypeAdapter(timedelta)
+_RELATIVE_DAYS = {"сегодня": 0, "завтра": 1, "послезавтра": 2}
+_HOUR_MINUTE = r"(?:[01]?\d|2[0-3]):[0-5]\d"
+_TIME_ONLY = re.compile(
+    rf"(?:(?:могу встретиться|могу|давайте встретимся)\s+)?"
+    rf"(?P<day>{'|'.join(_RELATIVE_DAYS)})\s+(?:в\s+)?"
+    rf"(?P<times>{_HOUR_MINUTE}(?:\s*(?:,|или)\s*(?:в\s+)?{_HOUR_MINUTE})*)[.!]?",
+    re.IGNORECASE,
+)
+
+
+def _relative_time_slots(text: str, now: datetime, timezone: str) -> list[str]:
+    match = _TIME_ONLY.fullmatch(text.strip())
+    if match is None:
+        return []
+    zone = ZoneInfo(timezone)
+    day = now.astimezone(zone).date() + timedelta(days=_RELATIVE_DAYS[match["day"].lower()])
+    slots = []
+    for value in re.findall(_HOUR_MINUTE, match["times"]):
+        hour, minute = value.split(":")
+        slot = datetime.combine(day, time(int(hour), int(minute)), zone)
+        slots.append(slot.isoformat())
+    return slots
 
 
 def parse_datetime(raw: str, timezone: str) -> datetime:
@@ -118,7 +160,11 @@ def build_meeting_mandate(draft: MandateDraftWire, timezone: str) -> Mandate:
     slots = list(dict.fromkeys(parse_datetime(slot, timezone) for slot in draft.time_slots))
     places = list(dict.fromkeys(place.strip() for place in draft.places if place.strip()))
     if not slots or not places:
-        raise TranslationFailed("Draft needs at least one time slot and one place")
+        raise MissingMeetingDetails(
+            draft.model_copy(
+                update={"time_slots": [slot.isoformat() for slot in slots], "places": places}
+            )
+        )
     values = _value_points(len(slots))
     ranked = sorted(zip((slot.timestamp() for slot in slots), values, strict=True))
     time_points = (
@@ -221,17 +267,49 @@ class LlmTranslator:
             return Unclear(missing=tuple(missing_list))
         return Propose(offer=Offer(values=values))
 
-    async def draft_mandate(self, text: str, now: datetime, timezone: str) -> Mandate:
-        data = json.dumps(
-            {"now": now.isoformat(), "timezone": timezone, "text": text}, ensure_ascii=False
-        )
-        try:
-            draft = await self._model.complete(
-                StructuredRequest(MANDATE_SYSTEM, data, MandateDraftWire, self._max_tokens)
+    async def draft_mandate(
+        self,
+        text: str,
+        now: datetime,
+        timezone: str,
+        *,
+        previous: MandateDraftWire | None = None,
+    ) -> Mandate:
+        time_slots = _relative_time_slots(text, now, timezone)
+        if time_slots:
+            draft = (previous or MandateDraftWire(template="meeting")).model_copy(
+                update={"time_slots": time_slots}
             )
-        except LanguageModelError as error:
-            raise TranslationFailed("Mandate translation failed") from error
+        else:
+            draft = await self._read_draft(text, now, timezone, previous)
         try:
             return build_meeting_mandate(draft, timezone)
         except (ValidationError, ValueError) as error:
             raise TranslationFailed("Mandate draft is invalid") from error
+
+    async def _read_draft(
+        self, text: str, now: datetime, timezone: str, previous: MandateDraftWire | None
+    ) -> MandateDraftWire:
+        data: dict[str, object] = {"now": now.isoformat(), "timezone": timezone, "text": text}
+        if previous is not None:
+            data["previous_draft"] = previous.model_dump(mode="json")
+        try:
+            draft = await self._model.complete(
+                StructuredRequest(
+                    MANDATE_SYSTEM,
+                    json.dumps(data, ensure_ascii=False),
+                    MandateDraftWire,
+                    self._max_tokens,
+                )
+            )
+        except LanguageModelError as error:
+            raise TranslationFailed("Mandate translation failed") from error
+        if previous is None or draft.template != previous.template:
+            return draft
+        return previous.model_copy(
+            update={
+                **draft.model_dump(exclude_unset=True),
+                "time_slots": draft.time_slots or previous.time_slots,
+                "places": draft.places or previous.places,
+            }
+        )
