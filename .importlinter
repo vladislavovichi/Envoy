@@ -69,6 +69,7 @@ source_modules =
 forbidden_modules =
     envoy.persistence
     envoy.telegram.adapter
+    envoy.llm.caila
     envoy.llm.claude
     anthropic
 
