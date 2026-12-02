@@ -33,17 +33,8 @@ jobs:
       - name: Set up Python and Poetry
         uses: ./.github/actions/poetry
 
-      - name: Check formatting
-        run: poetry run black --check .
-
-      - name: Check lint
-        run: poetry run ruff check
-
-      - name: Check types
-        run: poetry run mypy
-
-      - name: Check import contracts
-        run: poetry run lint-imports
+      - name: Check Python
+        run: make check
 
       - name: Set up Node
         uses: actions/setup-node@v5
@@ -76,9 +67,7 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     env:
-      ENVOY_DATABASE_URL: postgresql+asyncpg://envoy:envoy-ci@localhost:5432/envoy_diff
-      ENVOY_AGENT_KEY: "1111111111111111111111111111111111111111111111111111111111111111"
-      ENVOY_MASTER_KEY: "2222222222222222222222222222222222222222222222222222222222222222"
+      ENVOY_TEST_DATABASE_URL: postgresql+asyncpg://envoy:envoy-ci@localhost:5432/envoy_diff
     steps:
       - name: Check out
         uses: actions/checkout@v7
@@ -89,9 +78,7 @@ jobs:
         uses: ./.github/actions/poetry
 
       - name: Check models against migrations
-        run: |
-          poetry run alembic upgrade head
-          poetry run alembic check
+        run: poetry run pytest tests/contract/test_pg_journal_store.py::test_models_match_migrations --no-cov
 
       - name: Check working tree is clean
         run: test -z "$(git status --porcelain --untracked-files=no)"
@@ -132,18 +119,13 @@ jobs:
         if: matrix.part == 'python'
         run: |
           poetry run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
-          poetry run coverage report --include='*/envoy/journal/*,*/envoy/crypto/*,*/envoy/engine/*,*/envoy/protocol/*,*/envoy/privacy/*,*/envoy/execution/*,*/envoy/payments/*' --fail-under=90
-          poetry run coverage json -o .coverage.json
-          poetry run python scripts/check_coverage.py .coverage.json
+          make coverage
 
       - name: Validate Compose configurations
         if: matrix.part == 'compose'
         run: |
           cp .env.example .env
-          docker compose -f compose.yaml config --quiet
-          docker compose -f compose.yaml -f compose.dev.yaml config --quiet
-          docker compose -f compose.yaml -f compose.test.yaml --profile test config --quiet
-          docker compose -f compose.federation.yaml config --quiet
+          make compose-check
           rm .env
 
       - name: Generate test environment
@@ -155,7 +137,6 @@ jobs:
         if: matrix.part == 'compose'
         run: |
           make up
-          make migrate
           make test
 
       - name: Run two-operator federation tests
@@ -216,17 +197,19 @@ jobs:
       - name: Check runtime image
         if: matrix.part == 'image'
         run: |
+          docker run --rm envoy-runtime:ci envoy --version
           docker run --rm -i envoy-runtime:ci python - <<'PY'
           import importlib.util
           import os
           import shutil
+          from importlib.resources import files
 
           assert os.getuid() != 0
           for name in ("poetry", "pytest", "black"):
               assert shutil.which(name) is None
               assert importlib.util.find_spec(name) is None
           assert not os.path.exists("/app/.env")
-          assert os.path.isfile("/app/miniapp/dist/index.html")
+          assert files("envoy").joinpath("_miniapp", "index.html").is_file()
           PY
 
   deploy:

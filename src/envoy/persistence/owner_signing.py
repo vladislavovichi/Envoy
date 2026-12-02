@@ -23,7 +23,7 @@ from envoy.domain.ids import OwnerId
 from envoy.mandate.ports import MandateNotFound, MandateStateError
 from envoy.mandate.signatures import Purpose
 from envoy.persistence.models import OwnerDelegationRow, OwnerKeyRow, SigningChallengeRow
-from envoy.persistence.state_stores import PgMandateStore, activate_signed_in
+from envoy.persistence.state_stores import PgMandateStore
 from envoy.protocol.delegation import Delegation, delegation_from_map, delegation_map
 
 type Sessions = async_sessionmaker[AsyncSession]
@@ -90,9 +90,8 @@ class PgOwnerSigningStore:
                     raise SigningRejected("already_enrolled")
             case ActivateMandate():
                 try:
-                    await activate_signed_in(
+                    await self._mandates.activate_signed_in(
                         db,
-                        self._mandates.record_of,
                         mutation.owner,
                         mutation.mandate_id,
                         mutation.expected_version,
