@@ -7,7 +7,9 @@ from envoy.domain.events import ActionKind, EscalationReason
 from envoy.domain.ids import OfferHash
 from envoy.domain.offer import Offer
 from envoy.domain.session import SessionView
+from envoy.execution.deposit_terms import DepositTerms
 from envoy.mandate.compiler import CompiledMandate
+from envoy.payments.ports import ProviderCapabilities
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,8 @@ class AuthContext:
     agreed_today: int
     reply_window_open: bool
     approved: frozenset[OfferHash] = frozenset()
+    deposit: DepositTerms | None = None
+    provider: ProviderCapabilities | None = None
 
 
 class PolicyRule(Protocol):

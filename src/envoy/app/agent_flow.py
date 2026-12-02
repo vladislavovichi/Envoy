@@ -1,7 +1,8 @@
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from hashlib import sha256
 from types import MappingProxyType
 from typing import Any
 from uuid import UUID, uuid7
@@ -17,6 +18,10 @@ from envoy.app.agent_ports import (
     ProtocolRepository,
     StaleSession,
 )
+from envoy.app.deposit_flow import DepositFlow
+from envoy.app.deposit_ports import DepositRecord
+from envoy.app.dispute_flow import DisputeFlow
+from envoy.app.dispute_ports import DisputeCase, PeerExpectation
 from envoy.app.invitations import (
     HUMAN,
     InvitationFlow,
@@ -27,13 +32,18 @@ from envoy.app.invitations import (
 )
 from envoy.app.journal import SessionJournal
 from envoy.app.ports import SessionRepository
+from envoy.app.psi_flow import PrivacyNegotiation, PsiVerdict, free_slots, slot_issue
+from envoy.app.reputation import ReputationBook, agent_counterpart
 from envoy.crypto.keys import PublicKey, SigningKey
 from envoy.domain.events import (
+    ArbiterDecided,
     ChecklistOpened,
     Closed,
     Decided,
     Delivered,
+    DepositChanged,
     Disclosed,
+    DisputeOpened,
     Escalated,
     IntentParsed,
     MandateAttested,
@@ -56,19 +66,39 @@ from envoy.domain.telegram import (
 )
 from envoy.engine.engine import Accept, Counter, NegotiationEngine
 from envoy.execution.checklist import plan_commitments
+from envoy.execution.deposit import DepositState
+from envoy.execution.deposit_terms import (
+    DepositTerms,
+    deposit_is_mandatory,
+    hold_deadline,
+    offered_terms,
+)
+from envoy.execution.reputation import ReputationKind
+from envoy.journal.bundle import BundleReport, encode_bundle, split_parts, verify_bundle
 from envoy.mandate.commitment import commitment_digest
 from envoy.mandate.compiler import CompiledMandate, compile_mandate
 from envoy.mandate.ports import MandateStore, StoredMandate
+from envoy.payments.ports import GIFT_WARNING, Purpose
 from envoy.ports.clock import Clock
 from envoy.ports.rng import Rng
+from envoy.privacy.ports import InvalidPsiMessage
 from envoy.protocol.bodies import (
+    MAX_PARTS,
+    PART_SIZE,
     AcceptBody,
     CapabilitiesBody,
+    ClaimBody,
     CommitBody,
     DecisionBody,
     DecisionRequestBody,
     DisputeBody,
+    DisputePartBody,
+    FulfilledBody,
     OfferBody,
+    PsiPurpose,
+    PsiRequestBody,
+    PsiResponseBody,
+    PsiResultBody,
     RejectBody,
     RevokeBody,
     offer_body,
@@ -103,6 +133,7 @@ from envoy.protocol.machine import (
     Effect,
     Escalate,
     LocalAccept,
+    LocalDispute,
     LocalOffer,
     LocalReady,
     LocalReject,
@@ -119,11 +150,14 @@ from envoy.protocol.machine import (
     PeerReject,
     PeerRevoke,
     Phase,
+    PrivacyDone,
     ProtocolEvent,
+    Resolved,
     Schedule,
     Send,
     TimerFired,
     transition,
+    wins_tie,
 )
 from envoy.security.authorizer import Action, Allow, AuthContext, Authorizer, Deny, Verdict
 from envoy.telegram.ports import CallbackAnswerer, MessageSender, SendRejected
@@ -133,6 +167,19 @@ REQUIRED_CAPABILITY = "issue:datetime"
 LOCAL_CAPABILITIES = Capabilities.parse(["issue:datetime@1", "issue:place@1"])
 RECOVERY_TYPES = frozenset({"decision_request", "decision"})
 CALLBACK_PREFIX = "ag:"
+DEPOSIT_TITLE = "Залог за бронирование"
+UNJOURNALED_TYPES = frozenset({"dispute_part"})
+REPUTATION_OF: dict[str, ReputationKind] = {
+    "favor_owner": "breached",
+    "refund_both": "disputed",
+}
+UNEXPECTED_IN_BUNDLE = frozenset({"dispute", "dispute_part", "claim"})
+VERDICTS = {
+    "favor_owner": "в пользу вашей стороны",
+    "favor_counterpart": "в пользу собеседника",
+    "refund_both": "залог вернуть",
+}
+DEPOSIT_NOTICE = f"Залог удерживает платформа Envoy, не Telegram. {GIFT_WARNING}"
 DAY = timedelta(hours=24)
 TERMINAL_OUTCOMES = {
     "rejected": Outcome.rejected,
@@ -156,6 +203,7 @@ class Step:
     acks: list[str] = field(default_factory=list)
     notices: list[tuple[str, ReplyMarkup | None]] = field(default_factory=list)
     recovery: bool = False
+    expectation: PeerExpectation | None = None
 
     def __post_init__(self) -> None:
         self.view = fold(self.events)
@@ -183,6 +231,12 @@ class AgentFlow:
         invitations: InvitationFlow | None = None,
         limits: ProtocolLimits | None = None,
         new_session_id: Callable[[], UUID] = uuid7,
+        privacy: PrivacyNegotiation | None = None,
+        deposits: DepositFlow | None = None,
+        payment_provider: str = "disabled",
+        disputes: DisputeFlow | None = None,
+        bot_username: Callable[[], Awaitable[str | None]] | None = None,
+        reputation: ReputationBook | None = None,
     ) -> None:
         self._repo = repo
         self._registry = registry
@@ -204,6 +258,12 @@ class AgentFlow:
         self._limits = limits or ProtocolLimits()
         self._limiter = RateLimiter(self._limits)
         self._new_id = new_session_id
+        self._privacy = privacy
+        self._deposits = deposits
+        self._payment_provider = payment_provider
+        self._disputes = disputes
+        self._bot_username = bot_username
+        self._reputation = reputation
         self._locks: dict[SessionId, asyncio.Lock] = {}
         self._compiled: dict[MandateId, CompiledMandate] = {}
         self._key_alerts: set[tuple[int, bytes]] = set()
@@ -236,6 +296,28 @@ class AgentFlow:
         if delegation.bot_id != self._bot_id:
             return None
         return delegation, stored
+
+    def _advertised(self, compiled: CompiledMandate) -> Capabilities:
+        extra = () if self._privacy is None else self._privacy.capabilities(compiled)
+        terms = self._offered(compiled)
+        deposit = () if terms is None else terms.capabilities()
+        return Capabilities.parse([*LOCAL_CAPABILITIES.items(), *extra, *deposit])
+
+    def _offered(self, compiled: CompiledMandate) -> DepositTerms | None:
+        if self._deposits is None:
+            return None
+        return offered_terms(
+            compiled.deposit,
+            compiled.template,
+            self._payment_provider,
+            self._deposits.provider.capabilities(),
+        )
+
+    def _terms(self, step: Step) -> DepositTerms | None:
+        terms = self._offered(step.compiled)
+        if terms is None or not terms.agreed(step.session.capabilities):
+            return None
+        return terms
 
     def _nonce(self) -> bytes:
         return self._rng.token_bytes(16)
@@ -299,7 +381,8 @@ class AgentFlow:
         retained = (*kept, item) if kind != "decision" else kept
         step.session = replace(session, outbox=retained)
         step.sends.append(text)
-        self._journal_event(step, PeerMessage(direction="out", text=text))
+        if kind not in UNJOURNALED_TYPES:
+            self._journal_event(step, PeerMessage(direction="out", text=text))
 
     def _ack(self, step: Step) -> None:
         session = step.session
@@ -310,7 +393,7 @@ class AgentFlow:
             view = apply(step.view, event)
         except IllegalTransition:
             logger.info(
-                "agent_journal_event_skipped", sid=str(step.session.id), event=type(event).__name__
+                "agent_journal_event_skipped", sid=str(step.session.id), kind=type(event).__name__
             )
             return False
         step.events.append(event)
@@ -329,7 +412,16 @@ class AgentFlow:
         commitment = commitment_digest(step.stored.mandate, step.stored.salt)
         for event in step.events[base:]:
             await self._journal.append(step.session.id, event, commitment)
+        if self._bundle_due(step.session):
+            written = len(step.events)
+            report = await self._send_bundle(step)
+            for event in step.events[written:]:
+                await self._journal.append(step.session.id, event, commitment)
+            await self._open_case(step.session, report)
         saved = await self._repo.save(step.session, inbound=inbound)
+        if step.expectation is not None and self._disputes is not None:
+            await self._disputes.expect(saved.id, step.expectation)
+        await self._release_failed_deal(saved)
         await self._transmit(saved, step)
         return saved
 
@@ -362,6 +454,8 @@ class AgentFlow:
             agreed_today=await self._agreed_today(step.now),
             reply_window_open=True,
             approved=approved,
+            deposit=self._terms(step),
+            provider=None if self._deposits is None else self._deposits.provider.capabilities(),
         )
         return self._authorizer.authorize(action, ctx)
 
@@ -377,6 +471,9 @@ class AgentFlow:
     def _timer_delay(self, step: Step, timer: str) -> timedelta:
         wait = self._limits.reply_wait
         if timer == "ready":
+            policy = step.compiled.deposit
+            if self._terms(step) is not None and policy is not None:
+                return max(step.compiled.escalation.timeout, policy.payment_window + wait)
             return max(wait, step.compiled.escalation.timeout)
         return wait
 
@@ -434,8 +531,6 @@ class AgentFlow:
                 )
             case "revoke":
                 self._enqueue(step, "revoke", {"offer_hash": send.hash})
-            case "dispute":
-                self._enqueue(step, "dispute", {"entries": [send.hash or bytes(32)]})
             case "reject":
                 self._enqueue(step, "reject", {"reason": send.reason or "rejected"})
 
@@ -443,23 +538,36 @@ class AgentFlow:
         offer = step.session.offers.get(hash)
         if offer is None:
             return
-        items = tuple(commitment.text for commitment in plan_commitments(offer, "meeting"))
+        plan = plan_commitments(offer, step.compiled.template)
+        items = tuple(commitment.text for commitment in plan)
         if step.view.state is SessionState.AGREED:
             self._journal_event(step, ChecklistOpened(items=items))
         terms = ", ".join(f"{issue}: {value}" for issue, value in sorted(offer.values.items()))
         lines = [f"Сделка с агентом закреплена: {terms}.", *(f"• {item}" for item in items)]
-        step.notices.append(("\n".join(lines), None))
+        buttons = []
+        data = f"{CALLBACK_PREFIX}{{}}:{step.session.id.hex}:0"
+        if step.session.deposit_opened:
+            buttons.append((InlineButton("Собеседник выполнил", data.format("f"), "success"),))
+            lines.append("Когда собеседник выполнит свою часть, подтвердите: это вернёт его залог.")
+        if self._disputes is not None:
+            buttons.append((InlineButton("Сделка сорвана", data.format("x"), "danger"),))
+        markup = ReplyMarkup(tuple(buttons)) if buttons else None
+        step.notices.append(("\n".join(lines), markup))
 
     def _settle(self, step: Step) -> None:
         state = step.session.state
         if not state.terminal or step.session.closed:
             return
-        if state.phase in (Phase.EXECUTING, Phase.DISPUTED):
+        if state.phase in (Phase.EXECUTING, Phase.DISPUTED, Phase.RESOLVED):
             return
         outcome = TERMINAL_OUTCOMES.get(state.outcome or "rejected", Outcome.rejected)
         self._journal_event(step, Closed(outcome=outcome, reason=state.outcome or "closed"))
         step.session = replace(step.session, closed=True, timers=MappingProxyType({}))
         step.notices.append(("Переговоры с агентом завершены без сделки.", None))
+
+    def _announce_capabilities(self, step: Step) -> None:
+        items = list(self._advertised(step.compiled).items())
+        self._enqueue(step, "capabilities", {"items": items})
 
     async def open(self, peer_bot_id: int, owner: OwnerId) -> SessionId:
         if owner != self._owner:
@@ -661,7 +769,7 @@ class AgentFlow:
         self._open_journal(step)
         self._journal_event(step, PeerMessage(direction="in", text=update.text))
         self._enqueue(step, "hello", self._hello(delegation), chain=delegation_map(delegation))
-        self._enqueue(step, "capabilities", {"items": list(LOCAL_CAPABILITIES.items())})
+        self._announce_capabilities(step)
         step.notices.append(
             (
                 f"Envoy: агент бота {update.from_bot_id} начал переговоры "
@@ -669,6 +777,7 @@ class AgentFlow:
                 None,
             )
         )
+        await self._show_reputation(step)
         await self._persist(step, 0, inbound)
 
     async def _join(
@@ -754,7 +863,7 @@ class AgentFlow:
         base = len(events)
         self._journal_event(step, PeerMessage(direction="in", text=update.text))
         self._enqueue(step, "hello", self._hello(own[0]), chain=delegation_map(own[0]))
-        self._enqueue(step, "capabilities", {"items": list(LOCAL_CAPABILITIES.items())})
+        self._announce_capabilities(step)
         step.notices.append(
             (
                 f"Envoy: агент собеседника из чата {record.counterpart_chat_id} подключился "
@@ -833,16 +942,19 @@ class AgentFlow:
         if envelope.type in SERVICE_TYPES or envelope.seq <= session.peer_seq:
             if envelope.type not in SERVICE_TYPES:
                 self._ack(step)
+            else:
+                self._release_part(step)
             await self._persist(step, base, inbound)
             return
         if envelope.seq != session.peer_seq + 1:
             await self._repo.mark(replace(inbound, nonce=None, text=None))
             return
         step.session = replace(step.session, peer_seq=envelope.seq)
-        if envelope.type not in SERVICE_TYPES:
+        if envelope.type not in SERVICE_TYPES and envelope.type not in UNJOURNALED_TYPES:
             self._journal_event(step, PeerMessage(direction="in", text=update.text))
         before = len(step.sends)
         await self._dispatch(step, decoded)
+        self._release_part(step)
         if envelope.type not in SERVICE_TYPES and len(step.sends) == before:
             self._ack(step)
         await self._persist(step, base, inbound)
@@ -884,7 +996,8 @@ class AgentFlow:
         )
         step.session = self._acknowledged(session, envelope.ack)
         self._journal_event(step, PeerMessage(direction="in", text=update.text))
-        self._enqueue(step, "capabilities", {"items": list(LOCAL_CAPABILITIES.items())})
+        self._announce_capabilities(step)
+        await self._show_reputation(step)
         await self._persist(step, base, inbound)
 
     async def _recovery(
@@ -921,6 +1034,21 @@ class AgentFlow:
             self._apply(step, LocalReject("bad_body"))
             return
         match body:
+            case DisputeBody():
+                await self._peer_dispute(step, body, envelope.seq, envelope.ack)
+            case DisputePartBody():
+                if self._disputes is not None:
+                    await self._disputes.add_part(step.session.id, body.index, body.data)
+            case ClaimBody():
+                await self._claim_offer(step, body)
+            case FulfilledBody():
+                await self._peer_fulfilled(step, body)
+            case PsiRequestBody():
+                await self._psi_request(step, body)
+            case PsiResponseBody():
+                await self._psi_response(step, body)
+            case PsiResultBody():
+                await self._psi_result(step, body)
             case CapabilitiesBody():
                 await self._capabilities(step, body)
             case OfferBody():
@@ -937,15 +1065,11 @@ class AgentFlow:
                 self._apply(step, PeerDecision(OfferHash(body.offer_hash), decision))
             case RevokeBody():
                 self._apply(step, PeerRevoke(OfferHash(body.offer_hash)))
-            case DisputeBody():
-                agreed = step.session.state.agreed
-                if agreed is not None:
-                    self._apply(step, PeerDispute(agreed))
             case _:
                 return
 
     async def _capabilities(self, step: Step, body: CapabilitiesBody) -> None:
-        chosen = negotiate(LOCAL_CAPABILITIES, Capabilities.parse(body.items))
+        chosen = negotiate(self._advertised(step.compiled), Capabilities.parse(body.items))
         step.session = replace(step.session, capabilities=chosen.items())
         if REQUIRED_CAPABILITY not in chosen.chosen:
             self._apply(step, Opened())
@@ -953,9 +1077,133 @@ class AgentFlow:
             return
         if step.session.phase is not Phase.HANDSHAKE:
             return
-        self._apply(step, Opened())
-        if step.session.state.role == "coordinator":
+        if self._terms(step) is None and deposit_is_mandatory(step.compiled.deposit):
+            self._apply(step, Opened())
+            self._apply(step, LocalReject("deposit_unavailable"))
+            return
+        plan = self._plan(step)
+        self._apply(step, Opened(private=bool(plan)))
+        if step.session.state.role != "coordinator":
+            return
+        if plan:
+            self._request_run(step, plan[0])
+        else:
             await self._respond(step, None, 0)
+
+    def _plan(self, step: Step) -> tuple[PsiPurpose, ...]:
+        if self._privacy is None:
+            return ()
+        return self._privacy.plan(step.compiled, step.session.capabilities)
+
+    def _run_key(self, step: Step) -> tuple[int, SessionId]:
+        return self._bot_id, step.session.id
+
+    def _request_run(self, step: Step, purpose: PsiPurpose) -> None:
+        assert self._privacy is not None
+        body = self._privacy.request(self._run_key(step), step.compiled, purpose)
+        self._enqueue(step, "psi_request", body)
+
+    async def _end_privacy(self, step: Step) -> None:
+        if self._privacy is not None:
+            self._privacy.forget(self._run_key(step))
+        if step.session.phase is not Phase.PRIVACY:
+            return
+        self._apply(step, PrivacyDone())
+        await self._open_bargaining(step)
+
+    async def _open_bargaining(self, step: Step) -> None:
+        state = step.session.state
+        if (
+            state.role == "coordinator"
+            and state.phase is Phase.NEGOTIATING
+            and state.last_sent is None
+            and state.last_received is None
+        ):
+            await self._respond(step, None, 0)
+
+    def _send_result(self, step: Step, verdict: PsiVerdict) -> None:
+        self._enqueue(
+            step,
+            "psi_result",
+            {"purpose": verdict.purpose, "status": verdict.status, "slot": verdict.slot},
+        )
+
+    async def _psi_request(self, step: Step, body: PsiRequestBody) -> None:
+        if (
+            self._privacy is None
+            or step.session.state.role == "coordinator"
+            or step.session.phase is not Phase.PRIVACY
+            or body.purpose not in self._plan(step)
+            or body.purpose in step.session.psi_runs
+        ):
+            self._apply(step, LocalReject("psi_limit"))
+            return
+        step.session = replace(step.session, psi_runs=(*step.session.psi_runs, body.purpose))
+        try:
+            response = self._privacy.respond(step.session.id, step.compiled, body)
+        except InvalidPsiMessage:
+            self._apply(step, LocalReject("psi_invalid"))
+            return
+        if response is None:
+            self._send_result(step, PsiVerdict(body.purpose, "aborted"))
+            await self._end_privacy(step)
+            return
+        self._enqueue(step, "psi_response", response)
+
+    async def _psi_response(self, step: Step, body: PsiResponseBody) -> None:
+        if (
+            self._privacy is None
+            or step.session.state.role != "coordinator"
+            or step.session.phase is not Phase.PRIVACY
+            or body.purpose in step.session.psi_runs
+        ):
+            return
+        try:
+            verdict = self._privacy.complete(self._run_key(step), step.compiled, body)
+        except InvalidPsiMessage:
+            self._apply(step, LocalReject("psi_invalid"))
+            return
+        if verdict is None:
+            self._send_result(step, PsiVerdict(body.purpose, "aborted"))
+            await self._end_privacy(step)
+            return
+        step.session = replace(step.session, psi_runs=(*step.session.psi_runs, body.purpose))
+        if verdict.status == "empty":
+            refusal = self._empty_refusal(step, verdict.purpose)
+            if refusal is not None:
+                self._apply(step, LocalReject(refusal))
+                return
+        step.session = replace(step.session, pinned_slot=verdict.slot or step.session.pinned_slot)
+        self._send_result(step, verdict)
+        remaining = [item for item in self._plan(step) if item not in step.session.psi_runs]
+        if remaining:
+            self._request_run(step, remaining[0])
+        else:
+            await self._end_privacy(step)
+
+    @staticmethod
+    def _empty_refusal(step: Step, purpose: PsiPurpose) -> str | None:
+        if purpose == "zopa":
+            return "no_zopa"
+        spec = step.compiled.privacy
+        return "no_common_slot" if spec is not None and spec.on_no_slot == "reject" else None
+
+    async def _psi_result(self, step: Step, body: PsiResultBody) -> None:
+        if step.session.state.role == "coordinator":
+            if body.status == "aborted":
+                await self._end_privacy(step)
+            return
+        if body.status != "aborted" and body.purpose not in step.session.psi_runs:
+            self._apply(step, LocalReject("psi_invalid"))
+            return
+        if body.slot is not None:
+            if body.slot not in free_slots(step.compiled):
+                self._apply(step, LocalReject("psi_invalid"))
+                return
+            step.session = replace(step.session, pinned_slot=body.slot)
+        remaining = [item for item in self._plan(step) if item not in step.session.psi_runs]
+        if body.status == "aborted" or not remaining:
+            await self._end_privacy(step)
 
     def _engine(self, step: Step) -> NegotiationEngine:
         return self._engines(step.compiled)
@@ -994,6 +1242,13 @@ class AgentFlow:
             self._peer_offers(step),
             step.session.state.round,
             exclude=self._own_offers(step),
+            own_history=self._own_offers(step),
+            concedes_ties=not wins_tie(step.session.state),
+            fixed=(
+                None
+                if step.session.pinned_slot is None
+                else {slot_issue(step.compiled): step.session.pinned_slot}
+            ),
         )
         match decision:
             case Accept(offer=offer):
@@ -1065,7 +1320,273 @@ class AgentFlow:
         if decided:
             self._journal_event(step, Delivered(cause=cause, message_id=step.session.my_seq))
         step.session = replace(step.session, agreed_at=step.now, pending=None)
-        self._apply(step, LocalReady(offer.hash()))
+        terms = self._terms(step)
+        if terms is None:
+            self._apply(step, LocalReady(offer.hash()))
+            return
+        await self._open_deposit(step, offer, terms)
+
+    async def _open_deposit(self, step: Step, offer: Offer, terms: DepositTerms) -> None:
+        assert self._deposits is not None
+        policy = step.compiled.deposit
+        assert policy is not None
+        step.session = replace(step.session, deposit_opened=True)
+        record = await self._deposits.open(
+            step.session.id,
+            self._owner_user,
+            terms.amount,
+            Purpose(DEPOSIT_TITLE, DEPOSIT_NOTICE, terms.goods),
+            payment_deadline=step.now + policy.payment_window,
+            hold_deadline=hold_deadline(policy, offer, step.now),
+        )
+        if record.deposit.state is DepositState.HELD:
+            self._apply(step, LocalReady(offer.hash()))
+        else:
+            step.notices.append((f"Envoy: внесите залог {terms.amount}. {DEPOSIT_NOTICE}", None))
+
+    async def on_deposit(self, record: DepositRecord) -> None:
+        if record.deposit.payer != self._owner_user:
+            return
+        async with self._lock(record.sid):
+            session = await self._repo.get(record.sid)
+            if session is None or session.bot_id != self._bot_id:
+                return
+            step = await self._load(session, self._clock.now())
+            base = len(step.events)
+            state = record.deposit.state
+            self._journal_event(
+                step,
+                DepositChanged(
+                    payer=record.deposit.payer, state=state.value, amount=record.deposit.amount
+                ),
+            )
+            step.notices.append((f"Envoy: залог {record.deposit.amount} — {state.value}.", None))
+            await self._react_to_deposit(step, state)
+            await self._persist(step, base, None)
+
+    async def _react_to_deposit(self, step: Step, state: DepositState) -> None:
+        machine = step.session.state
+        agreed = machine.agreed
+        waiting = machine.phase in (Phase.AGREED, Phase.COMMITTING) and not machine.my_ready
+        if not waiting or agreed is None:
+            return
+        if state is DepositState.HELD:
+            self._apply(step, LocalReady(agreed))
+        elif state is DepositState.VOID:
+            self._apply(step, LocalRevoke(agreed))
+
+    def _bundle_due(self, session: AgentSession) -> bool:
+        return (
+            self._disputes is not None
+            and session.phase is Phase.DISPUTED
+            and not session.bundle_sent
+        )
+
+    async def _send_bundle(self, step: Step) -> BundleReport:
+        session = step.session
+        assert session.state.agreed is not None
+        bundle = await self._journal.bundle(session.id)
+        report = verify_bundle(
+            bundle,
+            sid=session.id,
+            author_key=self._key.public(),
+            reader_key=PublicKey.from_bytes(session.peer_agent_key),
+            expected_from_author=(),
+            expected_from_reader=(),
+        )
+        data = encode_bundle(bundle)
+        parts = split_parts(data, PART_SIZE)
+        step.session = replace(step.session, bundle_sent=True)
+        if len(parts) > MAX_PARTS:
+            logger.error("dispute_bundle_too_large", sid=str(session.id), parts=len(parts))
+            step.notices.append(
+                ("Envoy: выгрузка журнала слишком велика и не отправлена собеседнику.", None)
+            )
+            return report
+        header = {
+            "offer_hash": session.state.agreed,
+            "bundle_hash": sha256(data).digest(),
+            "parts": len(parts),
+        }
+        self._enqueue(step, "dispute", header)
+        step.session = replace(step.session, pending_parts=tuple(enumerate(parts)))
+        return report
+
+    def _release_part(self, step: Step) -> None:
+        session = step.session
+        if not session.pending_parts or any(
+            item.type in ("dispute", "dispute_part") for item in session.outbox
+        ):
+            return
+        (index, data), *rest = session.pending_parts
+        step.session = replace(session, pending_parts=tuple(rest))
+        self._enqueue(step, "dispute_part", {"index": index, "data": data})
+
+    async def _show_reputation(self, step: Step) -> None:
+        if self._reputation is None or not step.session.peer_agent_key:
+            return
+        summary = await self._reputation.describe(agent_counterpart(step.session.peer_agent_key))
+        step.notices.append((f"Envoy: репутация агента собеседника — {summary}.", None))
+
+    async def _note(self, session: AgentSession, kind: ReputationKind) -> None:
+        if self._reputation is not None and session.peer_agent_key:
+            await self._reputation.record(
+                agent_counterpart(session.peer_agent_key), session.id, kind
+            )
+
+    async def _open_case(self, session: AgentSession, report: BundleReport) -> None:
+        assert self._disputes is not None
+        agreed = session.state.agreed
+        assert agreed is not None
+        offer = session.offers[agreed]
+        terms = ", ".join(f"{issue}: {value}" for issue, value in sorted(offer.values.items()))
+        if self._reputation is not None:
+            peer = await self._reputation.describe(agent_counterpart(session.peer_agent_key))
+            terms = f"{terms}\nРепутация собеседника: {peer}"
+        await self._disputes.open(
+            session.id,
+            self._bot_id,
+            self._owner_user,
+            agreed,
+            terms,
+            report,
+            opened_by_me=session.disputed_by_me,
+        )
+
+    async def _open_dispute(self, sid: SessionId) -> str:
+        async with self._lock(sid):
+            session = await self._repo.get(sid)
+            if session is None or session.bot_id != self._bot_id or self._disputes is None:
+                return "Решение уже не требуется"
+            agreed = session.state.agreed
+            if session.phase is not Phase.EXECUTING or agreed is None:
+                return "Решение уже не требуется"
+            step = await self._load(session, self._clock.now())
+            base = len(step.events)
+            step.session = replace(step.session, disputed_by_me=True)
+            self._journal_event(step, DisputeOpened(by="owner"))
+            self._apply(step, LocalDispute(agreed))
+            await self._persist(step, base, None)
+        return "Спор открыт"
+
+    async def _peer_dispute(self, step: Step, body: DisputeBody, seq: int, ack: int) -> None:
+        agreed = step.session.state.agreed
+        if agreed is None or body.offer_hash != agreed or self._disputes is None:
+            return
+        if step.session.phase is Phase.EXECUTING:
+            self._journal_event(step, DisputeOpened(by="counterpart"))
+        self._apply(step, PeerDispute(agreed))
+        if step.session.phase not in (Phase.DISPUTED, Phase.RESOLVED):
+            return
+        from_peer, from_me = self._exchanged(step, seq, ack)
+        step.expectation = PeerExpectation(
+            body.bundle_hash,
+            body.parts,
+            step.session.peer_agent_key,
+            self._key.public().to_bytes(),
+            from_peer,
+            from_me,
+        )
+
+    def _exchanged(self, step: Step, seq: int, ack: int) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        from_peer: list[str] = []
+        from_me: list[str] = []
+        for event in step.events:
+            if not isinstance(event, PeerMessage):
+                continue
+            envelope = decode_message(event.text).envelope
+            if envelope.type in RECOVERY_TYPES or envelope.type in UNEXPECTED_IN_BUNDLE:
+                continue
+            if event.direction == "in" and envelope.seq < seq:
+                from_peer.append(event.text)
+            elif event.direction == "out" and envelope.seq <= ack:
+                from_me.append(event.text)
+        return tuple(from_peer), tuple(from_me)
+
+    async def _claim_offer(self, step: Step, body: ClaimBody) -> None:
+        state = step.session.state
+        if state.phase not in (Phase.DISPUTED, Phase.RESOLVED) or step.session.claim_shown:
+            return
+        if body.offer_hash != state.agreed:
+            return
+        step.session = replace(step.session, claim_shown=True)
+        link = f"https://t.me/{body.bot_username}?start=claim_{body.token}"
+        step.notices.append(
+            (
+                "Envoy: арбитр оператора собеседника решил спор в вашу пользу. Чтобы получить "
+                f"подарок, откройте ссылку на бота собеседника: {link} Это компенсация подарком, "
+                "а не деньги. Не сообщайте этому боту реквизиты и коды.",
+                None,
+            )
+        )
+
+    async def on_verdict(self, case: DisputeCase) -> None:
+        async with self._lock(case.sid):
+            session = await self._repo.get(case.sid)
+            if session is None or session.bot_id != self._bot_id or session.verdict_applied:
+                return
+            if session.phase is not Phase.DISPUTED:
+                return
+            assert case.outcome is not None
+            assert case.decided_by is not None
+            step = await self._load(session, self._clock.now())
+            base = len(step.events)
+            self._journal_event(
+                step, ArbiterDecided(outcome=case.outcome, decided_by=case.decided_by)
+            )
+            self._apply(step, Resolved())
+            step.session = replace(step.session, verdict_applied=True)
+            step.notices.append((f"Envoy: арбитр решил спор — {VERDICTS[case.outcome]}.", None))
+            await self._send_claim(step, case)
+            await self._persist(step, base, None)
+            if case.outcome != "favor_counterpart":
+                await self._note(step.session, REPUTATION_OF[case.outcome])
+
+    async def _send_claim(self, step: Step, case: DisputeCase) -> None:
+        if case.claim_token is None or not step.session.deposit_opened:
+            return
+        username = None if self._bot_username is None else await self._bot_username()
+        if username is None:
+            logger.error("claim_link_without_bot_username", sid=str(case.sid))
+            return
+        self._enqueue(
+            step,
+            "claim",
+            {"offer_hash": case.offer_hash, "bot_username": username, "token": case.claim_token},
+        )
+
+    async def _release_failed_deal(self, session: AgentSession) -> None:
+        if self._deposits is None or not session.deposit_opened:
+            return
+        if session.phase in (Phase.ABORTED, Phase.REVOKED, Phase.CLOSED):
+            await self._deposits.abort(session.id, self._owner_user)
+
+    async def _peer_fulfilled(self, step: Step, body: FulfilledBody) -> None:
+        state = step.session.state
+        if state.phase is not Phase.EXECUTING or body.offer_hash != state.agreed:
+            return
+        if self._deposits is None or not step.session.deposit_opened:
+            return
+        await self._deposits.fulfilled(step.session.id, self._owner_user)
+        step.notices.append(
+            ("Envoy: собеседник подтвердил выполнение, ваш залог возвращается.", None)
+        )
+
+    async def _confirm_counterpart(self, sid: SessionId) -> str:
+        async with self._lock(sid):
+            session = await self._repo.get(sid)
+            if session is None or session.bot_id != self._bot_id:
+                return "Решение уже не требуется"
+            if session.phase is not Phase.EXECUTING or session.confirmed_peer:
+                return "Решение уже не требуется"
+            agreed = session.state.agreed
+            step = await self._load(session, self._clock.now())
+            base = len(step.events)
+            step.session = replace(step.session, confirmed_peer=True)
+            self._enqueue(step, "fulfilled", {"offer_hash": agreed})
+            await self._persist(step, base, None)
+            await self._note(step.session, "fulfilled")
+        return "Подтверждение отправлено"
 
     def _escalate(self, step: Step, offer: Offer, cause: int, kind: Any) -> None:
         if step.view.state is SessionState.NEGOTIATING:
@@ -1112,7 +1633,7 @@ class AgentFlow:
 
     async def on_owner_decision(self, data: str, user_id: int) -> str:
         parts = data.removeprefix(CALLBACK_PREFIX).split(":")
-        if len(parts) != 3 or parts[0] not in ("a", "d") or not parts[2].isdigit():
+        if len(parts) != 3 or parts[0] not in ("a", "d", "f", "x") or not parts[2].isdigit():
             return "Неизвестная команда"
         if owner_for_user(user_id) != self._owner:
             return "Решение уже не требуется"
@@ -1120,6 +1641,10 @@ class AgentFlow:
             sid = SessionId(UUID(hex=parts[1]))
         except ValueError:
             return "Неизвестная команда"
+        if parts[0] == "f":
+            return await self._confirm_counterpart(sid)
+        if parts[0] == "x":
+            return await self._open_dispute(sid)
         cause = int(parts[2])
         async with self._lock(sid):
             session = await self._repo.get(sid)
@@ -1214,6 +1739,7 @@ class AgentFlow:
                 )
             outbox.append(item)
         step.session = replace(session, outbox=tuple(outbox))
+        private = session.phase is Phase.PRIVACY
         for timer, due in sorted(session.timers.items(), key=lambda entry: entry[1]):
             if due <= now and timer in step.session.timers:
                 timers = {key: value for key, value in step.session.timers.items() if key != timer}
@@ -1221,9 +1747,12 @@ class AgentFlow:
                 if timer == "reply" and await self._switch_to_human(step):
                     break
                 self._apply(step, TimerFired(timer))  # type: ignore[arg-type]
-        if step.session.phase is Phase.NEGOTIATING and now >= step.session.deadline:
+        if private:
+            await self._open_bargaining(step)
+        bargaining = step.session.phase in (Phase.PRIVACY, Phase.NEGOTIATING)
+        if bargaining and now >= step.session.deadline:
             self._apply(step, LocalReject("session_deadline"))
-        elif step.session.phase in (Phase.NEGOTIATING, Phase.AGREED):
+        elif step.session.phase in (Phase.PRIVACY, Phase.NEGOTIATING, Phase.AGREED):
             await self._delegation_lost(step)
         step.sends[:0] = resend
         await self._persist(step, base, None)
