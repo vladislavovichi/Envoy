@@ -35,8 +35,8 @@ def test_env_example_lists_only_secrets() -> None:
     assert entries == {
         "ENVOY_" + name.upper(): ""
         for name, field in Settings.model_fields.items()
-        if field.annotation in (SecretStr, SecretStr | None)
-    } | {"ENVOY_POSTGRES_PASSWORD": ""}
+        if field.annotation in (SecretStr, SecretStr | None) and name != "database_url"
+    }
 
 
 def test_toml_options_and_environment_secrets(tmp_path, monkeypatch) -> None:
