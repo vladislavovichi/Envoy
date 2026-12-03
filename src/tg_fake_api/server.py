@@ -32,6 +32,7 @@ class FakeBotApiServer:
         self._updates: dict[int, dict[str, Any]] = {}
         self._failures: dict[str, deque[ApiFailure]] = defaultdict(deque)
         self._next_message_id = 1
+        self._text_messages: dict[tuple[int, int], dict[str, Any]] = {}
         self._runner: web.AppRunner | None = None
         self._injected = asyncio.Event()
         self.now: Callable[[], float] = time.time
@@ -539,24 +540,36 @@ class FakeBotApiServer:
                 "chat": {"id": target, "type": "private"},
                 "text": params["text"],
             }
-        elif method == "sendMessage":
-            if "chat_id" not in params or "text" not in params:
-                return _bad_request("chat_id and text required")
+        elif method in {"sendMessage", "sendRichMessage", "editMessageText"}:
+            rich = _json_param(params.get("rich_message"))
+            message_text = params.get("text")
+            if "chat_id" not in params or (not message_text and not isinstance(rich, dict)):
+                return _bad_request("chat_id and message content required")
             chat_id = int(params["chat_id"])
             connection = params.get("business_connection_id")
             if connection is not None and not self._window_open(str(connection), chat_id):
                 return _bad_request("Bad Request: business peer usage is missing")
+            if method == "editMessageText":
+                message_id = int(params.get("message_id", 0))
+                if (chat_id, message_id) not in self._text_messages:
+                    return _bad_request("Bad Request: message to edit not found")
+            else:
+                message_id = self._next_message_id
+                self._next_message_id += 1
             result = {
-                "message_id": self._next_message_id,
+                "message_id": message_id,
                 "date": 1_767_225_600,
                 "chat": {"id": chat_id, "type": "private"},
-                "text": params["text"],
             }
+            if isinstance(rich, dict):
+                result["rich_message"] = {"blocks": []}
+            else:
+                result["text"] = message_text
             if connection is not None:
                 result["business_connection_id"] = connection
             if "message_thread_id" in params:
                 result["message_thread_id"] = int(params["message_thread_id"])
-            self._next_message_id += 1
+            self._text_messages[(chat_id, message_id)] = result
         elif method == "createForumTopic":
             if "chat_id" not in params or not params.get("name"):
                 return _bad_request("chat_id and name required")

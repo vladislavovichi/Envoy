@@ -10,7 +10,7 @@ from envoy.domain.events import Closed, Decided, Escalated, IntentParsed, Outcom
 from envoy.domain.ids import SessionId
 from envoy.domain.intent import Propose
 from envoy.domain.offer import Offer
-from envoy.domain.telegram import ReplyMarkup
+from envoy.domain.telegram import ReplyMarkup, TextEntity
 from envoy.security.widget_projection import (
     CardOutcome,
     Dashboard,
@@ -18,6 +18,7 @@ from envoy.security.widget_projection import (
     SummaryRow,
     WidgetProjection,
 )
+from envoy.telegram.formatting import heading_entities
 from envoy.telegram.ports import MessageSender, SendRejected
 
 logger = structlog.get_logger()
@@ -72,17 +73,22 @@ class TextOwnerView:
         return self._renderer
 
     async def _send(
-        self, target: OwnerTarget, text: str, markup: ReplyMarkup | None, thread_id: int | None
+        self,
+        target: OwnerTarget,
+        text: str,
+        markup: ReplyMarkup | None,
+        thread_id: int | None,
+        entities: tuple[TextEntity, ...],
     ) -> int:
         try:
             message = await self._sender.send_message(
-                target.chat_id, text, reply_markup=markup, thread_id=thread_id
+                target.chat_id, text, reply_markup=markup, thread_id=thread_id, entities=entities
             )
         except SendRejected:
             if thread_id is None:
                 raise
             logger.warning("owner_topic_unavailable", chat=target.chat_id)
-            return await self._send(target, text, markup, None)
+            return await self._send(target, text, markup, None, entities)
         return message.message_id
 
     async def deliver(
@@ -94,7 +100,11 @@ class TextOwnerView:
             for index, chunk in enumerate(chunks):
                 last = index == len(chunks) - 1
                 message_id = await self._send(
-                    target, chunk, markup if last else None, target.thread_id
+                    target,
+                    chunk,
+                    markup if last else None,
+                    target.thread_id,
+                    heading_entities(chunk) if index == 0 else (),
                 )
         except SendRejected:
             logger.warning("owner_notify_failed", chat=target.chat_id)

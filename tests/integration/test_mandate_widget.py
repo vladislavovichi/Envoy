@@ -13,7 +13,7 @@ from envoy.widgets.projection import (
 from tests.support.harness import OWNER_USER, build_harness
 from tests.support.mandates import RESERVATION, WEIGHT_PLACE, WEIGHT_TIME
 
-MARKER = "Черновик мандата"
+MARKER = 'id="slots"'
 
 
 async def started(**options):

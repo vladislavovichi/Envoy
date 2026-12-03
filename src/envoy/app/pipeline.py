@@ -23,6 +23,7 @@ from envoy.app.mandate_widget import (
 from envoy.app.memory import InMemoryOwnerViewStore
 from envoy.app.owner_flow import OwnerFlow
 from envoy.app.owner_view import OwnerPresenter, OwnerView, TextOwnerView
+from envoy.app.personal_plan import FreePersonalPlans, PersonalPlans
 from envoy.app.ports import (
     BusinessConnectionRepository,
     OwnerViewStore,
@@ -90,6 +91,7 @@ class PipelineConfig:
     llm_daily_token_budget: int = 200_000
     summary_hour: int = SUMMARY_HOUR
     miniapp_url: str | None = None
+    personal_plans: PersonalPlans = field(default_factory=FreePersonalPlans)
 
 
 @dataclass(frozen=True)
@@ -324,6 +326,7 @@ def assemble_pipeline(
         agent_flow,
         invitations,
         mandate_widget,
+        personal_plans=config.personal_plans,
     )
     return Pipeline(
         processor,

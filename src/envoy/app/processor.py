@@ -11,6 +11,7 @@ from envoy.app.managed_bot_flow import ManagedBotFlow
 from envoy.app.mandate_widget import MandateWidgetFlow
 from envoy.app.owner_flow import OwnerFlow
 from envoy.app.payment_updates import PaymentUpdates
+from envoy.app.personal_plan import PersonalPlans
 from envoy.app.ports import (
     BusinessConnectionRepository,
     Job,
@@ -36,7 +37,7 @@ from envoy.domain.telegram import (
     Update,
     WidgetQueryUpdate,
 )
-from envoy.security.inbound import Dropped, InboundFilter
+from envoy.security.inbound import PERSONAL_ACTIONS, Dropped, InboundFilter, SenderClass
 
 __all__ = ["SessionLocks", "UpdateProcessor"]
 
@@ -52,6 +53,9 @@ class ConfiguredOwnerDirectory:
 
     async def is_owner(self, user_id: int) -> bool:
         return user_id in self._owner_ids
+
+    async def is_connected(self, user_id: int) -> bool:
+        return await self._connections.has_enabled(user_id)
 
     async def connection_owner(self, connection_id: str) -> int | None:
         connection = await self._connections.get(connection_id)
@@ -77,6 +81,8 @@ class UpdateProcessor:
         invitations: InvitationFlow | None = None,
         mandate_widget: MandateWidgetFlow | None = None,
         managed: ManagedBotFlow | None = None,
+        *,
+        personal_plans: PersonalPlans,
     ) -> None:
         self._ledger = ledger
         self._inbound = inbound
@@ -91,6 +97,7 @@ class UpdateProcessor:
         self._agents = agents
         self._invitations = invitations
         self._mandate_widget = mandate_widget
+        self._personal_plans = personal_plans
         self.managed = managed
         self.payments: PaymentUpdates | None = None
         self.disputes: DisputeFlow | None = None
@@ -140,10 +147,16 @@ class UpdateProcessor:
         await self._dispatch(result.update, result.sender)
         await self._ledger.complete(update.update_id)
 
-    async def _dispatch(self, update: Update, sender: str) -> None:
+    async def _dispatch(self, update: Update, sender: SenderClass) -> None:
         match update:
             case BusinessConnectionUpdate():
                 await self._connections.upsert(update.connection)
+                if sender == "personal" and not update.connection.enabled:
+                    owner = owner_for_user(update.connection.owner_user_id)
+                    for session in await self._sessions.list_active(owner):
+                        if session.connection_id == update.connection.id:
+                            async with self._locks.for_key(self._chat_key(session)):
+                                await self._sessions_flow.close_disconnected(session)
             case ManagedBotUpdate():
                 if self.managed is not None:
                     await self.managed.reconcile(update)
@@ -156,11 +169,20 @@ class UpdateProcessor:
             case MessageUpdate() if sender == "counterpart":
                 if self._invitations is not None:
                     await self._invitations.on_private(update)
+            case MessageUpdate() if sender == "personal":
+                text = (update.text or "").strip()
+                if text.split(maxsplit=1)[:1] in (["/start"], ["/menu"]):
+                    await self._personal_home(update.user_id)
+                else:
+                    await self._draft(update, text)
             case MessageUpdate():
                 text = (update.text or "").strip()
                 command = text.split(maxsplit=1)[:1]
                 if command == ["/start"]:
                     await self._owner_flow.on_start(update.chat_id)
+                elif command == ["/menu"]:
+                    if update.chat_id == update.user_id:
+                        await self._personal_home(update.user_id)
                 elif command == ["/agent"] and self._agents is not None:
                     await self._agents.on_command(update)
                 elif command == ["/draft"] and self._mandate_widget is not None:
@@ -168,12 +190,12 @@ class UpdateProcessor:
                 elif command == ["/mybot"] and self.managed is not None:
                     await self.managed.request(owner_for_user(update.user_id))
                 else:
-                    async with self._locks.for_key(("owner-draft", update.chat_id)):
-                        await self._owner_flow.on_text(
-                            owner_for_user(update.user_id), update.chat_id, text
-                        )
+                    await self._draft(update, text)
             case CallbackUpdate():
-                if update.data.startswith(CALLBACK_PREFIX) and self._agents is not None:
+                if update.data in PERSONAL_ACTIONS and update.chat_id == update.user_id:
+                    async with self._locks.for_key(("personal-cabinet", update.user_id)):
+                        await self._personal_home(update.user_id, update)
+                elif update.data.startswith(CALLBACK_PREFIX) and self._agents is not None:
                     await self._agents.on_callback(update)
                 elif update.data.startswith("mandate_"):
                     await self._owner_flow.on_callback(owner_for_user(update.user_id), update)
@@ -188,11 +210,34 @@ class UpdateProcessor:
                 if self._widgets is not None:
                     await self._widgets.handle(update)
 
-    async def _business(self, update: BusinessMessageUpdate, sender: str) -> None:
+    async def _draft(self, update: MessageUpdate, text: str) -> None:
+        async with self._locks.for_key(("owner-draft", update.chat_id)):
+            await self._owner_flow.on_text(owner_for_user(update.user_id), update.chat_id, text)
+
+    async def _personal_home(self, user_id: int, callback: CallbackUpdate | None = None) -> None:
+        connected = await self._connections.has_enabled(user_id)
+        can_reply = connected and await self._connections.has_enabled(user_id, require_reply=True)
+        plan = await self._personal_plans.for_user(user_id)
+        await self._owner_flow.on_personal_start(
+            user_id, plan, callback, connected=connected, can_reply=can_reply
+        )
+
+    async def _business(self, update: BusinessMessageUpdate, sender: SenderClass) -> None:
         key = (update.connection_id, update.chat_id)
         async with self._locks.for_key(key):
             if sender == "counterpart":
                 await self._window.record_incoming(update.connection_id, update.chat_id)
+            if sender == "personal_in_business_chat" and not update.done_task_ids:
+                command = (update.text or "").split(maxsplit=1)[:1]
+                if command and command[0].lower() == "/envoy":
+                    async with self._locks.for_key(("personal-meetings", update.user_id)):
+                        plan = await self._personal_plans.for_user(update.user_id)
+                        await self._sessions_flow.on_owner_command(
+                            update, active_limit=plan.active_meetings
+                        )
+                elif command and command[0].lower() == "/stop":
+                    await self._sessions_flow.on_owner_command(update)
+                return
             if sender == "owner_in_business_chat" and not update.done_task_ids:
                 if (update.text or "").strip() == "/invite" and self._invitations is not None:
                     active = await self._sessions.find_active(update.connection_id, update.chat_id)

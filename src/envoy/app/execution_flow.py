@@ -116,25 +116,25 @@ class ExecutionFlow:
                 await self._steps.append(ctx, CommitmentDone(party=party, index=index))
         if is_complete(ctx.view, self.plan(ctx)):
             await self._steps.close(ctx, Outcome.fulfilled, "all_commitments_done")
-            await self._steps.notify_owner(record, "Встреча состоялась: все пункты отмечены.")
+            await self._steps.notify_owner(record, "Встреча состоялась. Все пункты отмечены.")
 
     async def on_deadline(self, ctx: SessionContext) -> None:
         if ctx.view.state in (SessionState.AGREED, SessionState.EXECUTING):
             await self._steps.close(ctx, Outcome.expired, "execution_deadline")
             await self._steps.notify_owner(
-                ctx.record, "Срок исполнения истёк: не все пункты чек-листа отмечены."
+                ctx.record, "Срок встречи истёк. В списке остались открытые пункты."
             )
 
     async def on_reminder(self, ctx: SessionContext) -> None:
         if ctx.view.state is not SessionState.EXECUTING or ctx.view.agreed is None:
             return
-        text = f"Напоминание: {self._renderer.deal_summary(ctx.view.agreed)}"
+        text = self._renderer.reminder(ctx.view.agreed)
         await self._steps.notify_owner(ctx.record, text)
         if await self._steps.window_open(ctx.record):
             try:
                 await self._steps.sender.send_message(
                     ctx.record.counterpart_chat_id,
-                    f"Напоминаю о встрече. {self._renderer.accept(ctx.view.agreed)}",
+                    text,
                     business_connection_id=ctx.record.connection_id,
                 )
             except SendRejected:

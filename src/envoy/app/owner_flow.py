@@ -2,10 +2,12 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from envoy.app.journal import SessionJournal
+from envoy.app.personal_cabinet import personal_card
+from envoy.app.personal_plan import PersonalPlan
 from envoy.app.renderer import CardRenderer
 from envoy.crypto.keys import SigningKey
 from envoy.domain.events import MandateAttested
-from envoy.domain.ids import MandateId, OwnerId, owner_stream
+from envoy.domain.ids import MandateId, OwnerId, owner_for_user, owner_stream
 from envoy.domain.telegram import CallbackUpdate
 from envoy.llm.translator import (
     MandateDraftWire,
@@ -18,22 +20,21 @@ from envoy.mandate.commitment import attestation_bytes, commitment_digest
 from envoy.mandate.ports import MandateNotFound, MandateStateError, MandateStore
 from envoy.ports.clock import Clock
 from envoy.ports.rng import Rng
-from envoy.telegram.ports import CallbackAnswerer, MessageSender
+from envoy.telegram.formatting import heading_entities
+from envoy.telegram.ports import CallbackAnswerer, MessageEditor, MessageSender, SendRejected
 
 ONBOARDING = (
-    "Я Envoy — агент, который договаривается о встречах от вашего имени.\n\n"
-    "Как это работает:\n"
-    "1. Опишите здесь, когда и где вам удобно встретиться. Я покажу черновик мандата — "
-    "проверьте значения и подтвердите кнопкой. Без подтверждения я ничего не делаю.\n"
-    "2. Подключите меня как чат-бота: Настройки → Telegram для бизнеса → Чат-боты.\n"
-    "3. В чате с собеседником напишите /envoy — я представлюсь как ваш ИИ-агент и начну "
-    "переговоры. /stop там же останавливает сессию.\n\n"
-    "Модель доверия: собеседник видит только предложения, ваши границы и приоритеты "
-    "остаются приватными. Оператор платформы технически хранит данные обеих сторон; "
-    "решения и эскалации приходят только сюда, в личный чат."
+    "Добро пожаловать в Envoy\n\n"
+    "Вы выбираете удобные время и место. Envoy договаривается о встрече в Telegram.\n\n"
+    "1. Напишите, когда и где вам удобно. Проверьте и сохраните условия.\n"
+    "2. Добавьте Envoy через настройки Telegram для бизнеса → Чат-боты.\n"
+    "3. Отправьте /envoy в чате с собеседником. Чтобы остановить переговоры, отправьте /stop.\n\n"
+    "Модель доверия\n"
+    "Собеседник видит варианты, которые предлагает Envoy. Оператор хранит данные переговоров. "
+    "Когда понадобится ваше решение, я напишу сюда."
 )
-UNSUPPORTED = "Пока я умею договариваться только о встречах (время и место)."
-NOT_PARSED = "Не получилось разобрать описание. Перечислите удобные время и места."
+UNSUPPORTED = "Envoy помогает договариваться о встречах. Напишите, когда и где вам удобно."
+NOT_PARSED = "Не удалось определить условия встречи. Напишите удобное время и место."
 MISSING_TIME = (
     "Место понял. В какой день и во сколько вам удобно встретиться? "
     "Можно ответить отдельным сообщением."
@@ -72,7 +73,44 @@ class OwnerFlow:
         self._pending: dict[tuple[OwnerId, int], tuple[datetime, MandateDraftWire]] = {}
 
     async def on_start(self, chat_id: int) -> None:
-        await self._sender.send_message(chat_id, ONBOARDING)
+        await self._sender.send_message(
+            chat_id, ONBOARDING, entities=heading_entities(ONBOARDING, ("/envoy", "/stop"))
+        )
+
+    async def on_personal_start(
+        self,
+        user_id: int,
+        plan: PersonalPlan,
+        callback: CallbackUpdate | None,
+        *,
+        connected: bool,
+        can_reply: bool,
+    ) -> None:
+        if callback is not None:
+            await self._answerer.answer_callback(callback.callback_id)
+        card = personal_card(
+            None if callback is None else callback.data,
+            plan,
+            connected=connected,
+            can_reply=can_reply,
+            has_preferences=can_reply
+            and await self._mandates.active(owner_for_user(user_id)) is not None,
+        )
+        markup = card.markup()
+        entities = heading_entities(card.text, ("/envoy", "/stop"))
+        if (
+            callback is not None
+            and callback.message_id is not None
+            and isinstance(self._sender, MessageEditor)
+        ):
+            try:
+                await self._sender.edit_message(
+                    user_id, callback.message_id, card.text, reply_markup=markup, entities=entities
+                )
+                return
+            except SendRejected:
+                pass
+        await self._sender.send_message(user_id, card.text, reply_markup=markup, entities=entities)
 
     async def on_text(self, owner: OwnerId, chat_id: int, text: str) -> None:
         now = self._clock.now()
@@ -85,7 +123,7 @@ class OwnerFlow:
         if text.strip() == "/cancel":
             self._pending.pop(key, None)
             await self._sender.send_message(
-                chat_id, "Начнём заново. Когда и где хотите встретиться?"
+                chat_id, "Начнём заново. Когда и где вам удобно встретиться?"
             )
             return
         pending = self._pending.get(key)
@@ -117,7 +155,9 @@ class OwnerFlow:
         draft = await self._mandates.save_draft(owner, mandate, self._rng.token_bytes(32))
         self._pending.pop(key, None)
         card = self._renderer.mandate_draft(draft.mandate, draft.id)
-        await self._sender.send_message(chat_id, card.text, reply_markup=card.markup())
+        await self._sender.send_message(
+            chat_id, card.text, reply_markup=card.markup(), entities=heading_entities(card.text)
+        )
 
     async def on_callback(self, owner: OwnerId, callback: CallbackUpdate) -> None:
         action, _, raw_id = callback.data.partition(":")
@@ -144,10 +184,13 @@ class OwnerFlow:
             MandateAttested(mandate_id=active.id, version=active.version),
             commitment_digest(active.mandate, active.salt),
         )
-        await self._answerer.answer_callback(callback.callback_id, "Мандат активирован")
+        await self._answerer.answer_callback(callback.callback_id, "Условия сохранены")
         if callback.chat_id is not None:
+            text = (
+                "Условия сохранены\n\n"
+                "Чтобы начать переговоры, отправьте /envoy в чате с собеседником.\n\n"
+                f"Условия версии {active.version} действуют для новых встреч."
+            )
             await self._sender.send_message(
-                callback.chat_id,
-                f"Мандат версии {active.version} активирован. Новые сессии будут "
-                "использовать его; уже начатые продолжат со своей версией.",
+                callback.chat_id, text, entities=heading_entities(text, ("/envoy",))
             )

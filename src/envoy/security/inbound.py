@@ -20,14 +20,27 @@ from envoy.domain.telegram import (
 )
 from envoy.security.payment import redact_payment_details
 
-type SenderClass = Literal["owner", "counterpart", "owner_in_business_chat"]
+type SenderClass = Literal[
+    "owner", "personal", "counterpart", "owner_in_business_chat", "personal_in_business_chat"
+]
 type DropReason = Literal[
     "not_text", "too_long", "bot_sender", "rate_limited", "unknown_sender", "edited", "wrong_chat"
 ]
+PERSONAL_ACTIONS = frozenset(
+    {
+        "personal:home",
+        "personal:setup",
+        "personal:preferences",
+        "personal:meetings",
+        "personal:settings",
+    }
+)
+PERSONAL_SESSION_ACTIONS = frozenset({"mandate_confirm", "mandate_cancel", "approve", "decline"})
 
 
 class OwnerDirectory(Protocol):
     async def is_owner(self, user_id: int) -> bool: ...
+    async def is_connected(self, user_id: int) -> bool: ...
     async def connection_owner(self, connection_id: str) -> int | None: ...
 
 
@@ -62,27 +75,46 @@ class InboundFilter:
         return True
 
     async def check(self, update: Update) -> Passed | Dropped:
+        sender: SenderClass
         match update:
             case UnsupportedUpdate():
                 return Dropped("not_text")
             case BusinessConnectionUpdate():
-                if not await self._owners.is_owner(update.connection.owner_user_id):
-                    return Dropped("unknown_sender")
-                return Passed(update, "owner")
+                sender = (
+                    "owner"
+                    if await self._owners.is_owner(update.connection.owner_user_id)
+                    else "personal"
+                )
+                return Passed(update, sender)
             case CallbackUpdate():
-                if not await self._owners.is_owner(update.user_id):
+                if await self._owners.is_owner(update.user_id):
+                    sender = "owner"
+                elif update.chat_id != update.user_id:
+                    return Dropped("wrong_chat")
+                elif update.data in PERSONAL_ACTIONS or (
+                    update.data.partition(":")[0] in PERSONAL_SESSION_ACTIONS
+                    and await self._owners.is_connected(update.user_id)
+                ):
+                    sender = "personal"
+                else:
                     return Dropped("unknown_sender")
                 if not await self._admit(update.user_id):
                     return Dropped("rate_limited")
-                return Passed(update, "owner")
+                return Passed(update, sender)
             case WidgetQueryUpdate():
-                if not await self._owners.is_owner(update.user_id):
+                if await self._owners.is_owner(update.user_id):
+                    sender = "owner"
+                elif (update.data or "").startswith(("a:", "d:", "l:")) and (
+                    await self._owners.is_connected(update.user_id)
+                ):
+                    sender = "personal"
+                else:
                     return Dropped("unknown_sender")
                 if update.chat_id != update.user_id:
                     return Dropped("wrong_chat")
                 if not await self._admit(update.user_id):
                     return Dropped("rate_limited")
-                return Passed(update, "owner")
+                return Passed(update, sender)
             case ManagedBotUpdate():
                 if not await self._owners.is_owner(update.user_id):
                     return Dropped("unknown_sender")
@@ -92,24 +124,49 @@ class InboundFilter:
                     return Dropped("rate_limited")
                 return Passed(update, "counterpart")
             case MessageUpdate():
-                if not await self._owners.is_owner(update.user_id):
-                    parts = (update.text or "").split()
-                    if len(parts) == 2 and parts[0] in ("/start", "/authorize"):
-                        return await self._text(update, "counterpart")
-                    return Dropped("unknown_sender")
-                return await self._text(update, "owner")
+                if await self._owners.is_owner(update.user_id):
+                    return await self._text(update, "owner")
+                return await self._personal_message(update)
             case BotMessageUpdate() | PreCheckoutUpdate() | PaymentUpdate():
                 return Passed(update, "counterpart")
             case BusinessMessageUpdate():
                 owner = await self._owners.connection_owner(update.connection_id)
-                if owner is None or not await self._owners.is_owner(owner):
+                if owner is None:
                     return Dropped("unknown_sender")
-                sender: SenderClass = (
-                    "owner_in_business_chat" if update.user_id == owner else "counterpart"
-                )
+                sender = "counterpart"
+                if update.user_id == owner:
+                    sender = (
+                        "owner_in_business_chat"
+                        if await self._owners.is_owner(owner)
+                        else "personal_in_business_chat"
+                    )
                 if update.done_task_ids and not update.edited:
                     return Passed(update, sender)
                 return await self._text(update, sender)
+
+    async def _personal_message(self, update: MessageUpdate) -> Passed | Dropped:
+        if update.chat_id != update.user_id:
+            return Dropped("wrong_chat")
+        parts = (update.text or "").split()
+        command = parts[0] if parts else ""
+        if command == "/menu" and len(parts) == 1:
+            return await self._text(update, "personal")
+        if command == "/start" and (
+            len(parts) == 1
+            or (
+                len(parts) == 2
+                and parts[1].startswith("bizChat")
+                and parts[1][7:].lstrip("-").isdigit()
+            )
+        ):
+            return await self._text(update, "personal")
+        if len(parts) == 2 and command in ("/start", "/authorize"):
+            return await self._text(update, "counterpart")
+        if (
+            not command.startswith("/") or command == "/cancel"
+        ) and await self._owners.is_connected(update.user_id):
+            return await self._text(update, "personal")
+        return Dropped("unknown_sender")
 
     async def _text(
         self, update: MessageUpdate | BusinessMessageUpdate, sender: SenderClass

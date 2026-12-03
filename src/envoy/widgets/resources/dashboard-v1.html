@@ -20,14 +20,14 @@ body{margin:0;padding:10px 12px;font:var(--tg-text-font-size,14px)/1.35 system-u
 </head>
 <body>
 <div class="h"><span id="round"></span><span class="st" id="status"></span></div>
-<div class="row hd"><span></span><span>вы</span><span>они</span></div>
+<div class="row hd"><span></span><span>Вы</span><span>Собеседник</span></div>
 <div id="issues"></div>
 <div class="f" id="prox" hidden><span id="pt"></span><div class="bar"><i id="pb"></i></div></div>
 <div class="f" id="ver" hidden></div>
 <script>
 (function(){
 var W=window.TelegramWidget,R=-1;
-var S={counterpart:"ждёт ответа собеседника",owner:"ждёт вашего решения",agreed:"согласовано",fulfilled:"встреча состоялась",rejected:"закрыто без сделки",expired:"закрыто по сроку"};
+var S={counterpart:"ждёт ответа собеседника",owner:"ждёт вашего решения",agreed:"согласовано",fulfilled:"встреча состоялась",rejected:"без договорённости",expired:"время переговоров истекло"};
 function $(i){return document.getElementById(i)}
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;e.textContent=x==null?"—":String(x);return e}
 function draw(){
@@ -42,7 +42,7 @@ var same=x.ours!=null&&x.ours===x.theirs;
 r.appendChild(el("span","n",x.name));r.appendChild(el("span",same?"eq":"",x.ours));r.appendChild(el("span",same?"eq":"",x.theirs));
 box.appendChild(r)});
 var p=typeof d.proximity==="number";$("prox").hidden=!p;
-if(p){$("pt").textContent="Совпадение условий: "+d.proximity+"%";$("pb").style.width=Math.max(0,Math.min(100,d.proximity))+"%"}
+if(p){$("pt").textContent="Совпадение условий — "+d.proximity+"%";$("pb").style.width=Math.max(0,Math.min(100,d.proximity))+"%"}
 var v=$("ver");v.hidden=typeof d.verified!=="boolean";
 v.textContent=d.verified?"Журнал проверен":"Проверка журнала не пройдена";
 }

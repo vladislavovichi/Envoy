@@ -2,6 +2,7 @@ from unittest.mock import call
 
 from envoy.domain.events import Decided, Escalated, Outcome
 from envoy.domain.session import SessionState
+from envoy.domain.telegram import MessageUpdate
 from envoy.llm.ports import LanguageModel, LanguageModelError
 from envoy.llm.translator import IntentWire
 from envoy.security.authorizer import Authorizer, Deny
@@ -150,7 +151,7 @@ async def test_no_active_mandate_tells_owner_and_opens_nothing() -> None:
     await harness.counterpart("привет", IntentWire(kind="unclear"))
     await harness.owner_in_chat("/envoy")
     assert await harness.session() is None
-    assert "Нет активного мандата" in harness.to_owner()[-1]
+    assert "Сначала задайте условия встречи" in harness.to_owner()[-1]
     assert harness.to_counterpart() == []
 
 
@@ -159,16 +160,15 @@ async def test_second_envoy_in_same_chat_does_not_open_twice() -> None:
     await harness.owner_in_chat("/envoy")
     await harness.owner_in_chat("/envoy")
     assert len(await harness.pipeline.stores.sessions.list_active()) == 1
-    assert "уже идёт" in harness.to_owner()[-1]
+    assert "уже идут переговоры" in harness.to_owner()[-1]
 
 
-async def test_owner_private_messages_route_to_owner_flow() -> None:
+async def test_start_routes_to_owner_or_personal_onboarding() -> None:
     harness = build_harness()
     await harness.private("/start")
-    assert "Модель доверия" in harness.transport.messages[-1].text
-    stranger_updates = len(harness.transport.messages)
-    from envoy.domain.telegram import MessageUpdate
-
     await harness.feed(MessageUpdate(harness.update_id(), 99, 99, text="/start"))
-    assert len(harness.transport.messages) == stranger_updates
-    assert OWNER_USER == harness.transport.messages[-1].chat_id
+    owner, personal = harness.transport.sent
+    assert owner.message.chat_id == OWNER_USER
+    assert "Модель доверия" in owner.message.text
+    assert personal.message.chat_id == 99
+    assert personal.reply_markup.buttons[0][0].data == "personal:setup"

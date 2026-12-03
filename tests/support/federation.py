@@ -10,7 +10,7 @@ from envoy.crypto.keys import SigningKey
 from envoy.domain.ids import AgentId, OwnerId, SessionId, owner_for_user
 from envoy.domain.offer import Offer
 from envoy.domain.session import fold
-from envoy.domain.telegram import BotMessageUpdate, ReplyMarkup, SentMessage
+from envoy.domain.telegram import BotMessageUpdate, ReplyMarkup, SentMessage, TextEntity
 from envoy.journal.memory import InMemoryJournalStore
 from envoy.mandate.commitment import commitment_digest
 from envoy.mandate.ports import InMemoryMandateStore
@@ -145,6 +145,7 @@ class RoutedSender:
         reply_markup: ReplyMarkup | None = None,
         business_connection_id: str | None = None,
         thread_id: int | None = None,
+        entities: tuple[TextEntity, ...] = (),
     ) -> SentMessage:
         if self.crash_when is not None and self.crash_when(chat_id, text):
             self.crash_when = None

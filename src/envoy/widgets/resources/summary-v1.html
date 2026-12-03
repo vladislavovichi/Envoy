@@ -25,8 +25,8 @@ button:disabled{opacity:var(--tg-button-disabled-opacity,.5)}
 <script>
 (function(){
 var W=window.TelegramWidget,R=-1,D=null,busy=false;
-var S={counterpart:"ждёт ответа собеседника",owner:"ждёт вашего решения",agreed:"согласовано",fulfilled:"встреча состоялась",rejected:"закрыто без сделки",expired:"закрыто по сроку"};
-var A={ok:"Ссылка отправлена в чат",stale:"Сводка устарела",no:"Ссылка недоступна",error:"Не удалось, попробуйте ещё раз"};
+var S={counterpart:"ждёт ответа собеседника",owner:"ждёт вашего решения",agreed:"согласовано",fulfilled:"встреча состоялась",rejected:"без договорённости",expired:"время переговоров истекло"};
+var A={ok:"Ссылка отправлена в чат",stale:"Сводка устарела",no:"Ссылка недоступна",error:"Не удалось получить ссылку. Попробуйте ещё раз."};
 function $(i){return document.getElementById(i)}
 function msg(x){$("msg").textContent=x||""}
 function ask(i){
@@ -40,7 +40,7 @@ b.textContent=String(x.label);s.textContent=S[x.status]||String(x.status);
 o.appendChild(b);o.appendChild(s);r.appendChild(o);
 if(!x.url){o.disabled=true;return r}
 if(direct){
-o.onclick=function(){try{W.openTelegramLink(String(x.url))}catch(e){msg("Не удалось открыть, нажмите «Прислать ссылку»")}};
+o.onclick=function(){try{W.openTelegramLink(String(x.url))}catch(e){msg("Чтобы открыть чат, сначала нажмите «Прислать ссылку».")}};
 var l=document.createElement("button");l.className="l";l.type="button";l.textContent="Прислать ссылку";
 l.onclick=function(){ask(i)};r.appendChild(l)}
 else o.onclick=function(){ask(i)};
@@ -49,7 +49,7 @@ function draw(){
 var d;try{d=JSON.parse(W.chatData||"null")}catch(e){return}
 if(!d||typeof d.r!=="number"||d.r<R)return;R=d.r;D=d;
 var list=d.rows||[],box=$("rows");box.textContent="";
-$("title").textContent="Сводка Envoy · активных: "+(typeof d.total==="number"?d.total:list.length);
+$("title").textContent="Активные встречи · "+(typeof d.total==="number"?d.total:list.length);
 list.forEach(function(x,i){box.appendChild(row(x,i,d.links==="direct"))});
 }
 W.onEvent("chatDataChanged",draw);draw();if(W.ready)W.ready();
