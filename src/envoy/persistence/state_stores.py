@@ -231,9 +231,12 @@ class PgSessionRepository:
             )
             return None if row is None else _session(row)
 
-    async def list_active(self) -> list[SessionRecord]:
+    async def list_active(self, owner: OwnerId | None = None) -> list[SessionRecord]:
+        statement = select(SessionRow).where(SessionRow.closed_at.is_(None))
+        if owner is not None:
+            statement = statement.where(SessionRow.owner_id == owner)
         async with self._sessions() as db:
-            rows = await db.scalars(select(SessionRow).where(SessionRow.closed_at.is_(None)))
+            rows = await db.scalars(statement)
             return [_session(row) for row in rows]
 
     async def mark_closed(self, id: SessionId, at: datetime) -> None:
@@ -318,18 +321,16 @@ class PgBusinessConnectionRepository:
                 row.enabled,
             )
 
-    async def has_enabled(self, user_id: int) -> bool:
-        async with self._sessions() as db:
-            return bool(
-                await db.scalar(
-                    select(
-                        exists().where(
-                            BusinessConnectionRow.owner_user_id == user_id,
-                            BusinessConnectionRow.enabled,
-                        )
-                    )
-                )
+    async def has_enabled(self, user_id: int, *, require_reply: bool = False) -> bool:
+        enabled = exists().where(
+            BusinessConnectionRow.owner_user_id == user_id, BusinessConnectionRow.enabled
+        )
+        if require_reply:
+            enabled = enabled.where(
+                func.coalesce(BusinessConnectionRow.rights["can_reply"].as_boolean(), True)
             )
+        async with self._sessions() as db:
+            return bool(await db.scalar(select(enabled)))
 
     async def touch_chat(self, connection_id: str, chat_id: int, at: datetime) -> None:
         statement = insert(BusinessChatRow).values(

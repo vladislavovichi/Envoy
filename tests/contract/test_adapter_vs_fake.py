@@ -14,6 +14,7 @@ from envoy.domain.telegram import (
     UnsupportedUpdate,
 )
 from envoy.telegram.adapter import AiogramAdapter, BotApiError
+from envoy.telegram.formatting import heading_entities
 from envoy.telegram.mapping import ALLOWED_UPDATES
 from envoy.telegram.outbound import RetryAfter
 from envoy.telegram.ports import TopicUnavailable
@@ -35,6 +36,29 @@ async def test_adapter_sends_message_via_fake(adapter, fake_bot_api) -> None:
     assert message.chat_id == 42
     assert message.text == "hello"
     assert fake_bot_api.calls[-1].method == "sendMessage"
+
+
+async def test_adapter_preserves_rich_text_offsets_and_button_rows(adapter, fake_bot_api) -> None:
+    text = "🔔 Встреча\n\nОтправьте /envoy в чате."
+    markup = ReplyMarkup(
+        (
+            (InlineButton("Подтвердить", "approve:42", "success"),),
+            (InlineButton("Отказаться", "decline:42"),),
+        )
+    )
+    await adapter.send_message(
+        42, text, reply_markup=markup, entities=heading_entities(text, ("/envoy",))
+    )
+    params = fake_bot_api.calls[-1].params
+    assert params["text"] == text
+    assert params["entities"] == [
+        {"type": "bold", "offset": 0, "length": 10},
+        {"type": "code", "offset": 22, "length": 6},
+    ]
+    assert params["reply_markup"]["inline_keyboard"] == [
+        [{"text": "Подтвердить", "callback_data": "approve:42", "style": "success"}],
+        [{"text": "Отказаться", "callback_data": "decline:42"}],
+    ]
 
 
 async def test_adapter_yields_injected_update(adapter, fake_bot_api) -> None:

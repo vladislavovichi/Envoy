@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
-from envoy.domain.telegram import ReplyMarkup, SentMessage, SurfaceCapabilities, Update
+from envoy.domain.telegram import ReplyMarkup, SentMessage, SurfaceCapabilities, TextEntity, Update
 from envoy.telegram.ports import TopicUnavailable, WidgetRejected
 
 
@@ -41,6 +41,7 @@ class FakeTransport:
     def __init__(self, username: str = "envoy_bot", topics_available: bool = True) -> None:
         self.messages: list[SentMessage] = []
         self.sent: list[SentRecord] = []
+        self.message_entities: dict[int, tuple[TextEntity, ...]] = {}
         self.checklists: list[ChecklistRecord] = []
         self.topics: list[tuple[int, str, int]] = []
         self.callback_answers: list[tuple[str, str | None]] = []
@@ -69,8 +70,11 @@ class FakeTransport:
         reply_markup: ReplyMarkup | None = None,
         business_connection_id: str | None = None,
         thread_id: int | None = None,
+        entities: tuple[TextEntity, ...] = (),
     ) -> SentMessage:
         message = self._next_message(chat_id, text)
+        if entities:
+            self.message_entities[message.message_id] = entities
         self.sent.append(SentRecord(message, reply_markup, business_connection_id, thread_id))
         return message
 

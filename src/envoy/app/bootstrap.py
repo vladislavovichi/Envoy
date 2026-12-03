@@ -45,7 +45,7 @@ from envoy.app.storage import Resources, Storage, stores_registry
 from envoy.crypto.aead import ContentCipher
 from envoy.crypto.keys import SigningKey
 from envoy.domain.ids import AgentId, SessionId
-from envoy.domain.telegram import BotMessageUpdate, ReplyMarkup, SentMessage, Update
+from envoy.domain.telegram import BotMessageUpdate, ReplyMarkup, SentMessage, TextEntity, Update
 from envoy.execution.reputation import DecayingCounters
 from envoy.journal.chain import JournalAuthor
 from envoy.journal.verifier import JournalVerifier
@@ -103,6 +103,7 @@ class QueuedSender:
         reply_markup: ReplyMarkup | None = None,
         business_connection_id: str | None = None,
         thread_id: int | None = None,
+        entities: tuple[TextEntity, ...] = (),
     ) -> SentMessage:
         return await self._queue.submit(
             chat_id,
@@ -110,6 +111,7 @@ class QueuedSender:
             reply_markup=reply_markup,
             business_connection_id=business_connection_id,
             thread_id=thread_id,
+            entities=entities,
         )
 
 

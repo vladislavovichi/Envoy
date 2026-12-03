@@ -94,13 +94,19 @@ class InboundFilter:
                     return Dropped("rate_limited")
                 return Passed(update, sender)
             case WidgetQueryUpdate():
-                if not await self._owners.is_owner(update.user_id):
+                if await self._owners.is_owner(update.user_id):
+                    sender = "owner"
+                elif (update.data or "").startswith(("a:", "d:", "l:")) and (
+                    await self._owners.is_connected(update.user_id)
+                ):
+                    sender = "personal"
+                else:
                     return Dropped("unknown_sender")
                 if update.chat_id != update.user_id:
                     return Dropped("wrong_chat")
                 if not await self._admit(update.user_id):
                     return Dropped("rate_limited")
-                return Passed(update, "owner")
+                return Passed(update, sender)
             case ManagedBotUpdate():
                 if not await self._owners.is_owner(update.user_id):
                     return Dropped("unknown_sender")

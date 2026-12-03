@@ -212,14 +212,15 @@ def _map(raw: dict[str, Any], received_at: datetime) -> Update:
         )
     connection = raw.get("business_connection")
     if isinstance(connection, dict):
-        rights = connection.get("rights") or {}
+        rights = {str(key): bool(value) for key, value in (connection.get("rights") or {}).items()}
+        rights.setdefault("can_reply", bool(connection.get("can_reply")))
         return BusinessConnectionUpdate(
             update_id,
             BusinessConnection(
                 id=str(connection["id"]),
                 owner_user_id=int(connection["user"]["id"]),
                 user_chat_id=int(connection["user_chat_id"]),
-                rights={str(key): bool(value) for key, value in rights.items()},
+                rights=rights,
                 enabled=bool(connection.get("is_enabled", False)),
             ),
         )

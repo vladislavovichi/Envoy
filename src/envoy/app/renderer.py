@@ -10,14 +10,18 @@ from envoy.domain.ids import MandateId
 from envoy.domain.offer import IssueValue, Offer
 from envoy.domain.telegram import InlineButton, ReplyMarkup
 from envoy.mandate.schema import Mandate
-from envoy.security.widget_projection import Dashboard, EscalationCard, IssueRow, SummaryRow
+from envoy.security.widget_projection import Dashboard, EscalationCard, SummaryRow
 
 ISSUE_LABELS = {"time": "время", "place": "место"}
+REPLY_PERMISSION = (
+    "В настройках Telegram для бизнеса откройте Envoy и дайте ему разрешение отвечать."
+)
 REASON_TEXT = {
     "confirm_action": "нужно ваше подтверждение сделки",
     "reply_window_closed": "окно ответа в чате закрыто: собеседник не писал больше 24 часов",
     "translator_failed": "не удалось разобрать сообщение собеседника",
     "counterpart_unclear": "собеседник трижды ответил неясно",
+    "daily_deal_limit": "достигнут лимит подтверждённых встреч за последние 24 часа",
 }
 
 STATUS_TEXT = {
@@ -82,16 +86,24 @@ class TemplateRenderer:
         return value.astimezone(self._zone).strftime("%d.%m.%Y %H:%M")
 
     def _terms(self, values: Mapping[str, IssueValue | JsonValue]) -> str:
-        return ", ".join(
-            f"{ISSUE_LABELS.get(issue, issue)}: {self._value(value)}"
-            for issue, value in sorted(values.items())
+        return (
+            "\n".join(
+                self._term(ISSUE_LABELS.get(issue, issue), self._value(values[issue]))
+                for issue in (*ISSUE_LABELS, *sorted(values.keys() - ISSUE_LABELS.keys()))
+                if issue in values
+            )
+            or "—"
         )
 
+    @staticmethod
+    def _term(label: str, value: str) -> str:
+        return f"{label[:1].upper()}{label[1:]} — {' '.join(value.split())}"
+
     def offer(self, offer: Offer) -> str:
-        return f"Предлагаю так — {self._terms(offer.values)}. Подходит?"
+        return f"Предлагаю встретиться\n\n{self._terms(offer.values)}\n\nВам подходит?"
 
     def accept(self, offer: Offer) -> str:
-        return f"Договорились: {self._terms(offer.values)}."
+        return f"Договорились о встрече\n\n{self._terms(offer.values)}"
 
     def clarification(self, missing: Sequence[str]) -> str:
         names = ", ".join(ISSUE_LABELS.get(issue, issue) for issue in missing)
@@ -108,35 +120,42 @@ class TemplateRenderer:
         )
 
     def deal_summary(self, offer: Offer) -> str:
-        return f"Сделка согласована: {self._terms(offer.values)}."
+        return f"Сделка согласована\n\n{self._terms(offer.values)}"
 
     def owner_notice(self, reason: str, link: str | None = None) -> str:
         text = f"Envoy: {REASON_TEXT.get(reason, reason)}."
         return text if link is None else f"{text}\n{link}"
 
     def mandate_draft(self, mandate: Mandate, draft_id: MandateId) -> RenderedCard:
-        lines = ["Черновик мандата «встреча»:"]
+        lines = ["Условия встречи", ""]
         for issue in mandate.issues:
             values = ", ".join(self._value(value) for value in issue.values())
-            lines.append(f"• {ISSUE_LABELS.get(issue.id, issue.id)} (по приоритету): {values}")
+            lines.append(self._term(ISSUE_LABELS.get(issue.id, issue.id), values))
         excluded: list[str] = []
         for predicate in mandate.hard_constraints:
             if predicate.kind == "cmp" and predicate.op == "not_in":
                 if isinstance(predicate.value, tuple):
                     excluded += [str(item) for item in predicate.value]
         if excluded:
-            lines.append(f"• исключить: {', '.join(excluded)}")
-        lines.append(f"• раундов не больше: {mandate.limits.max_rounds}")
-        confirm = "да" if "accept_deal" in mandate.escalation.always else "нет"
-        lines.append(f"• спрашивать вас перед согласием: {confirm}")
-        lines.append("Проверьте значения — после подтверждения агент начнёт действовать.")
+            lines.append(self._term("Исключить", ", ".join(excluded)))
+        lines.append(self._term("Максимум раундов", str(mandate.limits.max_rounds)))
+        confirm = "accept_deal" in mandate.escalation.always
+        lines.extend(
+            (
+                "",
+                (
+                    "Я спрошу вас перед подтверждением встречи."
+                    if confirm
+                    else "Я смогу подтвердить встречу в пределах этих условий."
+                ),
+                "Проверьте и сохраните условия.",
+            )
+        )
         return RenderedCard(
             "\n".join(lines),
             (
-                (
-                    InlineButton("Подтвердить", f"mandate_confirm:{draft_id}", "success"),
-                    InlineButton("Отменить", f"mandate_cancel:{draft_id}", "danger"),
-                ),
+                (InlineButton("Сохранить условия", f"mandate_confirm:{draft_id}", "primary"),),
+                (InlineButton("Отменить", f"mandate_cancel:{draft_id}"),),
             ),
         )
 
@@ -154,23 +173,16 @@ class TemplateRenderer:
             ),
         )
 
-    @staticmethod
-    def _rows(rows: tuple[IssueRow, ...]) -> str:
-        return ", ".join(f"{row.name}: {row.ours or '—'}" for row in rows) or "—"
-
     def owner_escalation(self, card: EscalationCard) -> RenderedCard:
-        text = (
-            f"Нужно решение: {REASON_TEXT['confirm_action']}.\nУсловия: {self._rows(card.issues)}"
-        )
+        terms = "\n".join(self._term(row.name, row.ours or "—") for row in card.issues) or "—"
+        text = f"Нужно решение по встрече\n\n{terms}"
         if card.outcome != "pending":
-            return RenderedCard(f"{text}\nИтог: {OUTCOME_TEXT[card.outcome]}.")
+            return RenderedCard(f"{text}\n\nИтог — {OUTCOME_TEXT[card.outcome]}.")
         return RenderedCard(
-            f"{text}\nРешение нужно до {self._moment(card.expires_at)}.",
+            f"{text}\n\nПодтвердите встречу до {self._moment(card.expires_at)}.",
             (
-                (
-                    InlineButton("Одобрить", f"approve:{card.cause}", "success"),
-                    InlineButton("Отклонить", f"decline:{card.cause}", "danger"),
-                ),
+                (InlineButton("Подтвердить встречу", f"approve:{card.cause}", "success"),),
+                (InlineButton("Отказаться", f"decline:{card.cause}"),),
             ),
         )
 
@@ -192,5 +204,5 @@ class TemplateRenderer:
         return line if row.topic_url is None else f"{line} — {row.topic_url}"
 
     def owner_summary(self, day: date, rows: tuple[SummaryRow, ...], total: int) -> str:
-        head = f"Сводка Envoy за {day.strftime('%d.%m.%Y')}, активных сделок: {total}"
+        head = f"Сводка Envoy за {day.strftime('%d.%m.%Y')}\n\nАктивных встреч — {total}"
         return "\n".join([head, *(self.summary_row(row) for row in rows)])
