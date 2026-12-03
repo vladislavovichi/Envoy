@@ -124,8 +124,9 @@ async def test_guest_and_inline_queries_get_one_disclosure_card() -> None:
     assert len(harness.transport.guest_answers) == 1
     query, article = harness.transport.guest_answers[0]
     assert query == "gq1"
-    assert "ИИ-агент" in article["input_message_content"]["message_text"]
-    assert article["reply_markup"]["inline_keyboard"][0][0]["url"] == "https://t.me/envoy_bot"
+    html = article["input_message_content"]["rich_message"]["html"]
+    assert "ИИ-агент" in html
+    assert 'url="https://t.me/envoy_bot">Открыть Envoy</tg-button>' in html
     await harness.feed(InlineQueryUpdate(harness.update_id(), "iq1", 42, ""))
     assert harness.transport.inline_answers[0][1][0]["type"] == "article"
 
@@ -173,7 +174,7 @@ async def test_invalid_bindings_do_not_change_route(case) -> None:
         await private(harness, COUNTERPART, f"/authorize {PEER_BOT}")
     if case == "wrong_user":
         await private(harness, 55, f"/start {token}")
-        assert "wrong_user" in harness.transport.sent[-1].message.text
+        assert "другому участнику" in harness.transport.sent[-1].message.text
     if case == "expired":
         harness.clock.advance(record.deadline - harness.clock.now())
     if case == "reused":

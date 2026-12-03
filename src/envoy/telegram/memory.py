@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from envoy.domain.telegram import ReplyMarkup, SentMessage, SurfaceCapabilities, TextEntity, Update
-from envoy.telegram.ports import TopicUnavailable, WidgetRejected
+from envoy.telegram.ports import SendRejected, TopicUnavailable, WidgetRejected
 
 
 @dataclass(frozen=True)
@@ -77,6 +77,24 @@ class FakeTransport:
             self.message_entities[message.message_id] = entities
         self.sent.append(SentRecord(message, reply_markup, business_connection_id, thread_id))
         return message
+
+    async def edit_message(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        *,
+        reply_markup: ReplyMarkup | None,
+        entities: tuple[TextEntity, ...] = (),
+    ) -> None:
+        for index, record in enumerate(self.sent):
+            if (record.message.chat_id, record.message.message_id) == (chat_id, message_id):
+                message = replace(record.message, text=text)
+                self.messages[message_id - 1] = message
+                self.sent[index] = replace(record, message=message, reply_markup=reply_markup)
+                self.message_entities[message_id] = entities
+                return
+        raise SendRejected("Message unavailable")
 
     async def create_topic(self, chat_id: int, title: str) -> int:
         if not self.topics_available:

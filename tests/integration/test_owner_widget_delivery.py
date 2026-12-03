@@ -44,7 +44,7 @@ async def test_dashboard_is_one_message_updated_with_growing_revisions() -> None
     dashboard = dashboards[0]
     assert dashboard.thread_id == 1000
     assert dashboard.allow_queries is False
-    assert dashboard.caption.startswith("Ход сделки: раунд 1 из 6")
+    assert dashboard.caption.startswith("Ход переговоров\n\nРаунд 1 из 6")
     dashboard_revisions = [state["r"] for state in states(harness, dashboard.message.message_id)]
     assert dashboard_revisions == sorted(set(dashboard_revisions))
     assert len(dashboard_revisions) >= 3
@@ -70,13 +70,13 @@ async def test_escalation_widget_has_text_caption_buttons_and_is_resolved_by_edi
     assert len(cards) == 1
     card = cards[0]
     assert card.allow_queries is True
-    assert card.caption.startswith("Нужно решение")
+    assert card.caption.startswith("Подтверждение встречи")
     cause = (await harness.view()).pending.cause
     assert [[button.data for button in row] for row in card.reply_markup.buttons] == [
         [f"approve:{cause}"],
         [f"decline:{cause}"],
     ]
-    assert not [text for text in harness.to_owner() if text.startswith("Нужно решение")]
+    assert not [text for text in harness.to_owner() if text.startswith("Подтверждение встречи")]
     state = state_of(harness, card.message.message_id)
     assert (state["cause"], state["outcome"], state["remaining"]) == (cause, "pending", 3600)
     assert state["expires_at"].endswith("Z")
@@ -94,7 +94,7 @@ async def test_send_widget_rejection_delivers_escalation_as_text() -> None:
     await harness.counterpart("ок", IntentWire(kind="accept"))
     cause = (await harness.view()).pending.cause
     cards = [record for record in harness.transport.sent if record.reply_markup is not None]
-    assert cards[-1].message.text.startswith("Нужно решение")
+    assert cards[-1].message.text.startswith("Подтверждение встречи")
     assert cards[-1].reply_markup.buttons[0][0].data == f"approve:{cause}"
     await harness.callback(f"approve:{cause}")
     assert (await harness.view()).state is SessionState.EXECUTING

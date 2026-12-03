@@ -33,6 +33,7 @@ from envoy.payments.stars_api import (
     StarsUnavailable,
     StarTransaction,
 )
+from envoy.telegram.formatting import rich_card_html
 from envoy.telegram.mapping import ALLOWED_UPDATES, map_update
 from envoy.telegram.outbound import RetryAfter, TransientSendError, bounded_retry_wait
 from envoy.telegram.ports import QueryExpired, SendRejected, TopicUnavailable, WidgetRejected
@@ -123,19 +124,68 @@ class AiogramAdapter:
         thread_id: int | None = None,
         entities: tuple[TextEntity, ...] = (),
     ) -> SentMessage:
-        params: dict[str, Any] = {"chat_id": chat_id, "text": text}
-        if entities:
-            params["entities"] = [asdict(entity) for entity in entities]
-        if reply_markup is not None:
-            params["reply_markup"] = self._markup(reply_markup)
+        params: dict[str, Any] = {"chat_id": chat_id}
         if business_connection_id is not None:
             params["business_connection_id"] = business_connection_id
         if thread_id is not None:
             params["message_thread_id"] = thread_id
-        response = await self.call_raw("sendMessage", **params)
+        if reply_markup is not None and reply_markup.rich:
+            try:
+                response = await self.call_raw(
+                    "sendRichMessage",
+                    rich_message={"html": rich_card_html(text, reply_markup, entities)},
+                    **params,
+                )
+            except BotApiError:
+                pass
+            else:
+                return SentMessage(int(response["message_id"]), int(response["chat"]["id"]), text)
+        response = await self.call_raw(
+            "sendMessage", **params, **self._text_content(text, reply_markup, entities)
+        )
         return SentMessage(
             int(response["message_id"]), int(response["chat"]["id"]), str(response["text"])
         )
+
+    def _text_content(
+        self, text: str, reply_markup: ReplyMarkup | None, entities: tuple[TextEntity, ...]
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"text": text}
+        if entities:
+            params["entities"] = [asdict(entity) for entity in entities]
+        if reply_markup is not None:
+            params["reply_markup"] = self._markup(reply_markup)
+        return params
+
+    async def edit_message(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        *,
+        reply_markup: ReplyMarkup | None,
+        entities: tuple[TextEntity, ...] = (),
+    ) -> None:
+        params = {"chat_id": chat_id, "message_id": message_id}
+        if reply_markup is not None and reply_markup.rich:
+            try:
+                await self.call_raw(
+                    "editMessageText",
+                    rich_message={"html": rich_card_html(text, reply_markup, entities)},
+                    **params,
+                )
+            except BotApiError as exc:
+                if NOT_MODIFIED in exc.description.lower():
+                    return
+            else:
+                return
+        try:
+            await self.call_raw(
+                "editMessageText", **params, **self._text_content(text, reply_markup, entities)
+            )
+        except BotApiError as exc:
+            if NOT_MODIFIED not in exc.description.lower():
+                raise
 
     async def create_topic(self, chat_id: int, title: str) -> int:
         try:

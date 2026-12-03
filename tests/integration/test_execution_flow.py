@@ -84,7 +84,7 @@ async def test_reminder_scheduled_before_meeting() -> None:
     )
     await harness.pipeline.processor.run_job(jobs["commitment_reminder"])
     assert harness.to_owner()[-1].startswith("Напоминание")
-    assert harness.to_counterpart()[-1].startswith("Напоминаю")
+    assert harness.to_counterpart()[-1].startswith("Напоминание о встрече")
 
 
 async def test_checklist_parked_when_window_closed() -> None:

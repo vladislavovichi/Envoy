@@ -26,7 +26,15 @@ type SenderClass = Literal[
 type DropReason = Literal[
     "not_text", "too_long", "bot_sender", "rate_limited", "unknown_sender", "edited", "wrong_chat"
 ]
-PERSONAL_ACTIONS = frozenset({"personal:home", "personal:setup", "personal:preferences"})
+PERSONAL_ACTIONS = frozenset(
+    {
+        "personal:home",
+        "personal:setup",
+        "personal:preferences",
+        "personal:meetings",
+        "personal:settings",
+    }
+)
 PERSONAL_SESSION_ACTIONS = frozenset({"mandate_confirm", "mandate_cancel", "approve", "decline"})
 
 
@@ -141,6 +149,8 @@ class InboundFilter:
             return Dropped("wrong_chat")
         parts = (update.text or "").split()
         command = parts[0] if parts else ""
+        if command == "/menu" and len(parts) == 1:
+            return await self._text(update, "personal")
         if command == "/start" and (
             len(parts) == 1
             or (

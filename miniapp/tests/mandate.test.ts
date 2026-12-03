@@ -93,8 +93,8 @@ describe("shared vectors", () => {
   });
 
   it("refuses a deposit that is not a whole number of Stars in range", () => {
-    expect(() => buildMandate({ ...STATE, deposit_stars: 1.5 })).toThrow("Залог");
-    expect(() => buildMandate({ ...STATE, deposit_stars: 10001 })).toThrow("Залог");
+    expect(() => buildMandate({ ...STATE, deposit_stars: 1.5 })).toThrow("Укажите залог целым числом");
+    expect(() => buildMandate({ ...STATE, deposit_stars: 10001 })).toThrow("Укажите залог целым числом");
   });
 
   it("warns that compensation is a gift, not a refund", () => {
@@ -145,8 +145,8 @@ describe("owner signing", () => {
     const { app } = build(new MemoryStore(false), device);
     await app.init();
     expect(app.mode).toBe("view");
-    await expect(app.prepareEnroll()).rejects.toThrow("SecureStorage");
-    await expect(app.preparePublish(STATE)).rejects.toThrow("SecureStorage");
+    await expect(app.prepareEnroll()).rejects.toThrow("в актуальной версии Telegram");
+    await expect(app.preparePublish(STATE)).rejects.toThrow("в актуальной версии Telegram");
     await app.saveDraft({ ...STATE, reservation: 0.4321, time_weight: 37 });
     const stored = device.values.get(DRAFT_KEY)!;
     expect(stored).not.toContain("0.4321");

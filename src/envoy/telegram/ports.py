@@ -1,6 +1,6 @@
 from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from envoy.domain.telegram import ReplyMarkup, SentMessage, SurfaceCapabilities, TextEntity, Update
 
@@ -36,6 +36,19 @@ class MessageSender(Protocol):
         thread_id: int | None = None,
         entities: tuple[TextEntity, ...] = (),
     ) -> SentMessage: ...
+
+
+@runtime_checkable
+class MessageEditor(Protocol):
+    async def edit_message(
+        self,
+        chat_id: int,
+        message_id: int,
+        text: str,
+        *,
+        reply_markup: ReplyMarkup | None,
+        entities: tuple[TextEntity, ...] = (),
+    ) -> None: ...
 
 
 class TopicCreator(Protocol):

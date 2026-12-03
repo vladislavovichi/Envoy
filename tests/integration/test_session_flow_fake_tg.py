@@ -70,7 +70,7 @@ async def test_reply_parked_when_window_closed_and_sent_once_after_reopen() -> N
     view = await harness.view()
     assert not view.disclosed
     assert harness.to_counterpart() == []
-    assert any("24 часов" in text for text in harness.to_owner())
+    assert any("больше суток" in text for text in harness.to_owner())
     assert any(isinstance(event, Escalated) for event in await harness.events())
     await harness.counterpart("я тут", propose(SLOTS[1].isoformat(), "cafe"))
     texts = harness.to_counterpart()
@@ -127,7 +127,7 @@ async def test_approve_executes_accept_once_on_double_click() -> None:
     assert view.state is SessionState.PENDING_OWNER
     cause = view.pending.cause
     card = next(record for record in harness.transport.sent if record.reply_markup is not None)
-    assert card.message.text.startswith("Нужно решение")
+    assert card.message.text.startswith("Подтверждение встречи")
     assert card.thread_id == 1000
     await harness.callback(f"approve:{cause}")
     await harness.callback(f"approve:{cause}")
@@ -171,7 +171,7 @@ async def test_decline_rejects_and_closes() -> None:
     view = await harness.view()
     assert view.state is SessionState.CLOSED
     assert view.outcome is Outcome.rejected
-    assert "договориться не получится" in harness.to_counterpart()[-1]
+    assert "встречу согласовать не удалось" in harness.to_counterpart()[-1]
 
 
 async def test_escalation_timeout_job_denies_and_closes_expired() -> None:

@@ -179,7 +179,15 @@ VERDICTS = {
     "favor_counterpart": "в пользу собеседника",
     "refund_both": "залог вернуть",
 }
-DEPOSIT_NOTICE = f"Залог удерживает платформа Envoy, не Telegram. {GIFT_WARNING}"
+DEPOSIT_NOTICE = f"Залог удерживает Envoy. {GIFT_WARNING}"
+DEPOSIT_STATUS = {
+    DepositState.RESERVED: "ожидает оплаты",
+    DepositState.PAID: "оплачен",
+    DepositState.HELD: "удерживается до завершения сделки",
+    DepositState.REFUNDED: "возвращён",
+    DepositState.FORFEITED: "удержан по итогам сделки",
+    DepositState.VOID: "отменён",
+}
 DAY = timedelta(hours=24)
 TERMINAL_OUTCOMES = {
     "rejected": Outcome.rejected,
@@ -543,15 +551,15 @@ class AgentFlow:
         if step.view.state is SessionState.AGREED:
             self._journal_event(step, ChecklistOpened(items=items))
         terms = ", ".join(f"{issue}: {value}" for issue, value in sorted(offer.values.items()))
-        lines = [f"Сделка с агентом закреплена: {terms}.", *(f"• {item}" for item in items)]
+        lines = [f"Сделка с агентом закреплена\n\n{terms}", *(f"• {item}" for item in items)]
         buttons = []
         data = f"{CALLBACK_PREFIX}{{}}:{step.session.id.hex}:0"
         if step.session.deposit_opened:
-            buttons.append((InlineButton("Собеседник выполнил", data.format("f"), "success"),))
-            lines.append("Когда собеседник выполнит свою часть, подтвердите: это вернёт его залог.")
+            buttons.append((InlineButton("Подтвердить выполнение", data.format("f"), "success"),))
+            lines.append("Подтвердите выполнение, чтобы вернуть залог собеседнику.")
         if self._disputes is not None:
-            buttons.append((InlineButton("Сделка сорвана", data.format("x"), "danger"),))
-        markup = ReplyMarkup(tuple(buttons)) if buttons else None
+            buttons.append((InlineButton("Открыть спор", data.format("x"), "danger"),))
+        markup = ReplyMarkup(tuple(buttons), rich=True) if buttons else None
         step.notices.append(("\n".join(lines), markup))
 
     def _settle(self, step: Step) -> None:
@@ -563,7 +571,7 @@ class AgentFlow:
         outcome = TERMINAL_OUTCOMES.get(state.outcome or "rejected", Outcome.rejected)
         self._journal_event(step, Closed(outcome=outcome, reason=state.outcome or "closed"))
         step.session = replace(step.session, closed=True, timers=MappingProxyType({}))
-        step.notices.append(("Переговоры с агентом завершены без сделки.", None))
+        step.notices.append(("Переговоры с агентом завершились без договорённости.", None))
 
     def _announce_capabilities(self, step: Step) -> None:
         items = list(self._advertised(step.compiled).items())
@@ -867,7 +875,7 @@ class AgentFlow:
         step.notices.append(
             (
                 f"Envoy: агент собеседника из чата {record.counterpart_chat_id} подключился "
-                "к переговорам; история и условия сохранены.",
+                "к переговорам. История и условия сохранены.",
                 None,
             )
         )
@@ -891,14 +899,14 @@ class AgentFlow:
             timers=MappingProxyType({}),
             outbox=(),
         )
-        text = "Агент не ответил вовремя — продолжаем переговоры здесь, с вами."
+        text = "Агент не ответил вовремя. Продолжим переговоры здесь."
         try:
             await self._sender.send_message(
                 session.human_chat, text, business_connection_id=session.human_connection
             )
         except SendRejected:
             logger.warning("agent_switch_notice_failed", sid=str(session.id))
-        step.notices.append(("Envoy: агент собеседника молчит, переговоры вернулись в чат.", None))
+        step.notices.append(("Агент собеседника не ответил. Переговоры продолжатся в чате.", None))
         return True
 
     async def _key_changed(self, bot_id: int, presented: bytes) -> None:
@@ -908,7 +916,7 @@ class AgentFlow:
         fingerprint = PublicKey.from_bytes(presented).fingerprint()
         text = (
             f"Envoy: агент бота {bot_id} предъявил новый ключ {fingerprint} без доказательства "
-            "смены. Переговоры не начаты; сверьте отпечаток по внешнему каналу."
+            "смены. Сверьте отпечаток по независимому каналу, прежде чем начать переговоры."
         )
         try:
             await self._sender.send_message(self._owner_user, text)
@@ -1360,7 +1368,8 @@ class AgentFlow:
                     payer=record.deposit.payer, state=state.value, amount=record.deposit.amount
                 ),
             )
-            step.notices.append((f"Envoy: залог {record.deposit.amount} — {state.value}.", None))
+            text = f"Залог · {record.deposit.amount} — {DEPOSIT_STATUS[state]}."
+            step.notices.append((text, None))
             await self._react_to_deposit(step, state)
             await self._persist(step, base, None)
 
@@ -1568,9 +1577,7 @@ class AgentFlow:
         if self._deposits is None or not step.session.deposit_opened:
             return
         await self._deposits.fulfilled(step.session.id, self._owner_user)
-        step.notices.append(
-            ("Envoy: собеседник подтвердил выполнение, ваш залог возвращается.", None)
-        )
+        step.notices.append(("Собеседник подтвердил выполнение. Ваш залог возвращается.", None))
 
     async def _confirm_counterpart(self, sid: SessionId) -> str:
         async with self._lock(sid):
@@ -1606,14 +1613,15 @@ class AgentFlow:
         data = f"{CALLBACK_PREFIX}{{}}:{step.session.id.hex}:{cause}"
         step.notices.append(
             (
-                f"Нужно решение по сделке с агентом: {terms}.",
+                f"Решение по сделке с агентом\n\n{terms}",
                 ReplyMarkup(
                     (
                         (
                             InlineButton("Одобрить", data.format("a"), "success"),
                             InlineButton("Отклонить", data.format("d"), "danger"),
                         ),
-                    )
+                    ),
+                    rich=True,
                 ),
             )
         )
@@ -1690,7 +1698,7 @@ class AgentFlow:
             except PermissionError as error:
                 reply = f"Не удалось начать переговоры с агентом: {error}."
             else:
-                reply = "Отправил приглашение агенту собеседника."
+                reply = "Приглашение отправлено агенту собеседника."
         try:
             await self._sender.send_message(update.chat_id, reply)
         except SendRejected:

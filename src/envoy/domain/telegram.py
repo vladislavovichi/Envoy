@@ -18,6 +18,7 @@ class InlineButton:
 @dataclass(frozen=True)
 class ReplyMarkup:
     buttons: tuple[tuple[tuple[str, str] | InlineButton, ...], ...]
+    rich: bool = False
 
 
 @dataclass(frozen=True)
