@@ -4,7 +4,7 @@ from datetime import date, datetime
 from types import MappingProxyType
 from typing import cast
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -265,6 +265,15 @@ class PgSessionRepository:
                 )
             )
 
+    async def count_active(self, owner: OwnerId) -> int:
+        async with self._sessions() as db:
+            count = await db.scalar(
+                select(func.count())
+                .select_from(SessionRow)
+                .where(SessionRow.owner_id == owner, SessionRow.closed_at.is_(None))
+            )
+            return int(count or 0)
+
     async def count_agreed_since(self, owner: OwnerId, since: datetime) -> int:
         async with self._sessions() as db:
             count = await db.scalar(
@@ -307,6 +316,19 @@ class PgBusinessConnectionRepository:
                 row.user_chat_id,
                 MappingProxyType(dict(row.rights)),
                 row.enabled,
+            )
+
+    async def has_enabled(self, user_id: int) -> bool:
+        async with self._sessions() as db:
+            return bool(
+                await db.scalar(
+                    select(
+                        exists().where(
+                            BusinessConnectionRow.owner_user_id == user_id,
+                            BusinessConnectionRow.enabled,
+                        )
+                    )
+                )
             )
 
     async def touch_chat(self, connection_id: str, chat_id: int, at: datetime) -> None:

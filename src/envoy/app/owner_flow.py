@@ -2,11 +2,12 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from envoy.app.journal import SessionJournal
+from envoy.app.personal_plan import PersonalPlan
 from envoy.app.renderer import CardRenderer
 from envoy.crypto.keys import SigningKey
 from envoy.domain.events import MandateAttested
 from envoy.domain.ids import MandateId, OwnerId, owner_stream
-from envoy.domain.telegram import CallbackUpdate
+from envoy.domain.telegram import CallbackUpdate, InlineButton, ReplyMarkup
 from envoy.llm.translator import (
     MandateDraftWire,
     MissingMeetingDetails,
@@ -73,6 +74,47 @@ class OwnerFlow:
 
     async def on_start(self, chat_id: int) -> None:
         await self._sender.send_message(chat_id, ONBOARDING)
+
+    async def on_personal_start(
+        self, user_id: int, connected: bool, plan: PersonalPlan, callback: CallbackUpdate | None
+    ) -> None:
+        action = None if callback is None else callback.data
+        if callback is not None:
+            await self._answerer.answer_callback(callback.callback_id)
+        if action == "personal:setup":
+            text = (
+                "Подключение Envoy\n\n"
+                "1. В Telegram откройте Настройки → Telegram для бизнеса → Чат-боты.\n"
+                "2. Выберите этого бота и укажите чаты, где он сможет отвечать от вашего имени.\n"
+                "3. Вернитесь сюда и проверьте подключение."
+            )
+            button = InlineButton("Проверить подключение", "personal:home", "primary")
+        elif action == "personal:preferences" and connected:
+            text = (
+                "Когда и где вам удобно?\n\n"
+                "Напишите сюда подходящие варианты одним сообщением. "
+                "Я соберу их в карточку, которую вы сможете проверить перед сохранением.\n\n"
+                "Например, завтра в 18:00 или 19:00, в кафе «Север»."
+            )
+            button = InlineButton("К началу", "personal:home")
+        elif connected:
+            text = (
+                "Envoy подключён\n\n"
+                "Задайте время и место, затем отправьте /envoy в чате с собеседником. "
+                "Решения о встрече будут приходить сюда.\n\n"
+                f"Активных встреч одновременно: до {plan.active_meetings}. "
+                "Чтобы остановить переговоры, отправьте /stop в том же чате."
+            )
+            button = InlineButton("Задать время и место", "personal:preferences", "primary")
+        else:
+            text = (
+                "Envoy для ваших встреч\n\n"
+                "Я согласую время и место с собеседником в Telegram. "
+                "Вы выбираете удобные варианты и подтверждаете встречу.\n\n"
+                "Для начала подключите Envoy к своему аккаунту Telegram."
+            )
+            button = InlineButton("Как подключить Envoy", "personal:setup", "primary")
+        await self._sender.send_message(user_id, text, reply_markup=ReplyMarkup(((button,),)))
 
     async def on_text(self, owner: OwnerId, chat_id: int, text: str) -> None:
         now = self._clock.now()

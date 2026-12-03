@@ -89,7 +89,12 @@ class SessionFlow:
         self._agent_name = agent_name
 
     async def open(
-        self, connection: BusinessConnection, chat_id: int, cause: int
+        self,
+        connection: BusinessConnection,
+        chat_id: int,
+        cause: int,
+        *,
+        active_limit: int | None = None,
     ) -> SessionId | None:
         steps = self._steps
         owner = owner_for_user(connection.owner_user_id)
@@ -107,6 +112,21 @@ class SessionFlow:
                     "Нет активного мандата. Опишите здесь, когда и где вам удобно встретиться, "
                     "и подтвердите черновик — затем снова напишите /envoy в чате.",
                 )
+                return None
+            if (
+                active_limit is not None
+                and await steps.sessions.count_active(owner) >= active_limit
+            ):
+                if active_limit == 0:
+                    text = "Ваш тариф сейчас не позволяет начать встречу."
+                else:
+                    title = (
+                        "Одна активная встреча уже в работе"
+                        if active_limit == 1
+                        else f"Достигнут лимит активных встреч ({active_limit})"
+                    )
+                    text = f"{title}.\n\nЗавершите встречу или отправьте /stop в её чате."
+                await steps.sender.send_message(connection.user_chat_id, text)
                 return None
             try:
                 topic = await self._topics.create_topic(
@@ -418,7 +438,9 @@ class SessionFlow:
                     return None
                 return Action("ask_clarification", missing=missing or ctx.compiled.grid.ids)
 
-    async def on_owner_command(self, update: BusinessMessageUpdate) -> None:
+    async def on_owner_command(
+        self, update: BusinessMessageUpdate, *, active_limit: int | None = None
+    ) -> None:
         command = (update.text or "").strip().split(maxsplit=1)
         name = command[0].lower() if command else ""
         if name == "/envoy":
@@ -427,7 +449,7 @@ class SessionFlow:
                 connection = BusinessConnection(
                     update.connection_id, update.user_id, update.user_id
                 )
-            await self.open(connection, update.chat_id, update.update_id)
+            await self.open(connection, update.chat_id, update.update_id, active_limit=active_limit)
         elif name == "/stop":
             record = await self._steps.sessions.find_active(update.connection_id, update.chat_id)
             if record is not None:
