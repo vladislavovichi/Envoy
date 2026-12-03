@@ -72,9 +72,9 @@ async def test_escalation_widget_has_text_caption_buttons_and_is_resolved_by_edi
     assert card.allow_queries is True
     assert card.caption.startswith("Нужно решение")
     cause = (await harness.view()).pending.cause
-    assert [button.data for button in card.reply_markup.buttons[0]] == [
-        f"approve:{cause}",
-        f"decline:{cause}",
+    assert [[button.data for button in row] for row in card.reply_markup.buttons] == [
+        [f"approve:{cause}"],
+        [f"decline:{cause}"],
     ]
     assert not [text for text in harness.to_owner() if text.startswith("Нужно решение")]
     state = state_of(harness, card.message.message_id)
