@@ -38,7 +38,9 @@ update_envoy() (
     awk -v wheel="$wheel" '$2 == wheel {print}' SHA256SUMS | sha256sum --strict --check
   )
 
-  "$envoy_bin" stop all
+  # Leave Compose services running. "up all" reconciles changes after the upgrade.
+  "$envoy_bin" stop bot
+  "$envoy_bin" stop caila
   install_wheel "$download_dir/$wheel"
   if [[ "$("$envoy_bin" --version)" != "$version" ]]; then
     printf 'Expected Envoy version %s after installation.\n' "$version" >&2
