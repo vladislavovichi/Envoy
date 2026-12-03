@@ -133,7 +133,7 @@ async def test_two_operators_agree_commit_and_survive_restart(
     endpoint_a, endpoint_b = make_url(url_a), make_url(url_b)
     assert (endpoint_a.host, endpoint_a.port) != (endpoint_b.host, endpoint_b.port)
     for bot in (A_BOT, B_BOT):
-        fake_bot_api.register_bot(f"{bot}:token-{bot}")
+        fake_bot_api.register_bot(f"{bot}:token-{bot}", username=f"envoy_{bot}_bot")
     fake_bot_api.drop_bot_messages.append(
         lambda sender, target, text: sender == A_BOT
         and decode_message(text).envelope.type == "commit"
@@ -157,7 +157,7 @@ async def test_two_operators_agree_commit_and_survive_restart(
                     "date": 1,
                     "chat": {"id": A_OWNER, "type": "private"},
                     "from": {"id": A_OWNER, "is_bot": False, "first_name": "A"},
-                    "text": f"/agent {B_BOT}",
+                    "text": f"/agent {B_BOT} @envoy_{B_BOT}_bot",
                 }
             },
         )

@@ -86,6 +86,19 @@ class InMemoryBusinessConnectionRepository:
             for connection in self._connections.values()
         )
 
+    async def recent_chat(
+        self, owner: int, chat_id: int, since: datetime
+    ) -> BusinessConnection | None:
+        candidates = [
+            (at, connection.id, connection)
+            for connection in self._connections.values()
+            if connection.owner_user_id == owner
+            and connection.can_reply
+            and (at := self._chats.get((connection.id, chat_id))) is not None
+            and at >= since
+        ]
+        return max(candidates)[2] if candidates else None
+
     async def touch_chat(self, connection_id: str, chat_id: int, at: datetime) -> None:
         previous = self._chats.get((connection_id, chat_id))
         if previous is None or at > previous:

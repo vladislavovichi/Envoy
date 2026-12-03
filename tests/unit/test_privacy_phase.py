@@ -27,12 +27,14 @@ def test_a_private_opening_waits_in_the_privacy_phase() -> None:
     state = NegotiationState(role="coordinator", me=b"a", peer=b"b")
     result = transition(state, Opened(private=True))
     assert result.state.phase is Phase.PRIVACY
-    assert result.effects == (Schedule("privacy"),)
+    assert result.effects == (Cancel("reply"), Schedule("privacy"))
 
 
 def test_a_plain_opening_goes_straight_to_negotiation() -> None:
     state = NegotiationState(role="coordinator", me=b"a", peer=b"b")
-    assert transition(state, Opened()).state.phase is Phase.NEGOTIATING
+    result = transition(state, Opened())
+    assert result.state.phase is Phase.NEGOTIATING
+    assert result.effects == (Cancel("reply"),)
 
 
 def test_completion_and_timeout_both_continue_with_ordinary_offers() -> None:

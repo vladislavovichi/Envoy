@@ -15,6 +15,7 @@ from aiohttp import web
 from pydantic import TypeAdapter, ValidationError
 
 from envoy.app.admin_invites import PAGE_SIZE, USERNAME, AccessRole
+from envoy.app.meeting_preferences import MeetingPreferenceOverrides, MeetingPreferenceStore
 from envoy.app.owner_signing import (
     ActivateMandate,
     CancelMandate,
@@ -62,6 +63,7 @@ logger = structlog.get_logger()
 CHALLENGE_TTL = timedelta(minutes=10)
 INIT_DATA_MAX_AGE = timedelta(hours=1)
 DELEGATION_TTL = timedelta(days=30)
+MEETING_PREFERENCE_OVERRIDES = TypeAdapter(MeetingPreferenceOverrides)
 SUMMARY_OVERRIDES = TypeAdapter(SummaryOverrides)
 
 
@@ -172,6 +174,7 @@ class OwnerApi:
         delegation_ttl: timedelta = DELEGATION_TTL,
         access: PersonalAccess | None = None,
         calendar_links: CalendarLinks | None = None,
+        meeting_preferences: MeetingPreferenceStore | None = None,
         summary_settings: SummarySettings | None = None,
         summary_timezone: str = "UTC",
         grafana_url: str | None = None,
@@ -191,6 +194,7 @@ class OwnerApi:
         self._delegation_ttl = delegation_ttl
         self._access = access
         self._calendar_links = calendar_links
+        self._meeting_preferences = meeting_preferences
         self._summary_settings = summary_settings
         self._summary_timezone = summary_timezone
         self._grafana_url = grafana_url
@@ -503,6 +507,9 @@ class OwnerApi:
             app.router.add_delete(path, self._http_admin_users)
         if self._meetings is not None:
             app.router.add_get("/miniapp/meetings", self._http_meetings)
+        if self._meeting_preferences is not None:
+            app.router.add_get("/miniapp/meeting-preferences", self._http_meeting_preferences)
+            app.router.add_patch("/miniapp/meeting-preferences", self._http_meeting_preferences)
         app.router.add_get("/miniapp/mandates/schema", self._http_schema)
         app.router.add_get("/miniapp/mandates/active", self._http_active)
         app.router.add_post("/miniapp/challenges", self._http_challenge)
@@ -590,6 +597,37 @@ class OwnerApi:
             {"users": [asdict(user) for user in users[:PAGE_SIZE]], "more": len(users) > PAGE_SIZE},
             headers=headers,
         )
+
+    async def _http_meeting_preferences(self, request: web.Request) -> web.Response:
+        owner = await self._owner(request)
+        preferences = self._meeting_preferences
+        assert preferences is not None
+        if request.method == "PATCH":
+            body = await self._json(request)
+            try:
+                changes = MEETING_PREFERENCE_OVERRIDES.validate_python(
+                    body, strict=True, extra="forbid"
+                )
+            except ValidationError:
+                raise web.HTTPBadRequest() from None
+            await preferences.update(owner, changes)
+
+        overrides = await preferences.get(owner)
+        defaults = {
+            "confirm_before_agreeing": True,
+            "private_calendar": False,
+            "keep_across_weeks": False,
+        }
+        if len(overrides) < len(defaults):
+            stored = await self._mandates.active(owner)
+            if stored is not None and stored.mandate.template == "meeting":
+                mandate = stored.mandate
+                defaults = {
+                    "confirm_before_agreeing": "accept_deal" in mandate.escalation.always,
+                    "private_calendar": mandate.privacy is not None and mandate.privacy.psi_slots,
+                    "keep_across_weeks": mandate.keep_across_weeks,
+                }
+        return web.json_response({**defaults, **overrides}, headers={"Cache-Control": "no-store"})
 
     async def _http_admin_settings(self, request: web.Request) -> web.Response:
         user = self._user(request)

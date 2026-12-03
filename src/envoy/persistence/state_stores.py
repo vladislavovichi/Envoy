@@ -213,6 +213,7 @@ def _session(row: SessionRow) -> SessionRecord:
         closed_at=row.closed_at,
         agreed_at=row.agreed_at,
         dashboard_widget=_dashboard(row),
+        shared_with=None if row.shared_with is None else SessionId(row.shared_with),
     )
 
 
@@ -250,6 +251,7 @@ class PgSessionRepository:
                     deadline=record.deadline,
                     closed_at=record.closed_at,
                     agreed_at=record.agreed_at,
+                    shared_with=record.shared_with,
                 )
             )
 
@@ -379,6 +381,30 @@ class PgBusinessConnectionRepository:
             )
         async with self._sessions() as db:
             return bool(await db.scalar(select(enabled)))
+
+    async def recent_chat(
+        self, owner: int, chat_id: int, since: datetime
+    ) -> BusinessConnection | None:
+        query = (
+            select(BusinessConnectionRow)
+            .join(BusinessChatRow, BusinessChatRow.connection_id == BusinessConnectionRow.id)
+            .where(
+                BusinessConnectionRow.owner_user_id == owner,
+                BusinessConnectionRow.enabled,
+                func.coalesce(BusinessConnectionRow.rights["can_reply"].as_boolean(), True),
+                BusinessChatRow.chat_id == chat_id,
+                BusinessChatRow.last_incoming_at >= since,
+            )
+            .order_by(BusinessChatRow.last_incoming_at.desc(), BusinessConnectionRow.id.desc())
+            .limit(1)
+        )
+        async with self._sessions() as db:
+            row = await db.scalar(query)
+            if row is None:
+                return None
+            return BusinessConnection(
+                row.id, row.owner_user_id, row.user_chat_id, MappingProxyType(dict(row.rights))
+            )
 
     async def touch_chat(self, connection_id: str, chat_id: int, at: datetime) -> None:
         statement = insert(BusinessChatRow).values(

@@ -22,6 +22,7 @@ from envoy.app.ports import (
     UpdateLedger,
 )
 from envoy.app.session_flow import SessionFlow
+from envoy.app.shared_meeting import MeetingRequest, SharedMeetingFlow, pair_id
 from envoy.app.widget_queries import WidgetQueryFlow
 from envoy.app.window import ReplyWindow
 from envoy.domain.ids import owner_for_user
@@ -111,6 +112,7 @@ class UpdateProcessor:
         calendar_url: str | None = None,
         admin_url: str | None = None,
         dialogs: DialogMachine | None = None,
+        shared_meetings: SharedMeetingFlow | None = None,
     ) -> None:
         self._ledger = ledger
         self._inbound = inbound
@@ -128,6 +130,7 @@ class UpdateProcessor:
         self._mandate_widget = mandate_widget
         self._personal_plans = personal_plans
         self._access = access
+        self._shared_meetings = shared_meetings
         self._calendar_url = calendar_url
         self._admin_url = admin_url
         self.managed = managed
@@ -287,12 +290,24 @@ class UpdateProcessor:
                 )
             case BusinessConnectionUpdate():
                 await self._connections.upsert(update.connection)
-                if sender == "personal" and not update.connection.enabled:
+                if not update.connection.enabled:
                     owner = owner_for_user(update.connection.owner_user_id)
                     for session in await self._sessions.list_active(owner):
                         if session.connection_id == update.connection.id:
                             async with self._dialogs.work(session_key(session)):
-                                await self._sessions_flow.close_disconnected(session)
+                                if (
+                                    session.shared_with is not None
+                                    and self._shared_meetings is not None
+                                ):
+                                    group = pair_id(
+                                        update.connection.owner_user_id, session.counterpart_chat_id
+                                    )
+                                    async with self._locks.for_key(group):
+                                        await self._shared_meetings.disconnect(
+                                            session, update.connection.owner_user_id
+                                        )
+                                elif sender == "personal":
+                                    await self._sessions_flow.close_disconnected(session)
             case ManagedBotUpdate():
                 if self.managed is not None:
                     await self.managed.reconcile(update)
@@ -430,11 +445,18 @@ class UpdateProcessor:
             update
         ):
             async with self._dialogs.stop(key):
-                await self._sessions_flow.on_owner_command(update)
+                group = pair_id(update.user_id, update.chat_id)
+                async with self._locks.for_key(group):
+                    if self._shared_meetings is None or not await self._shared_meetings.stop(
+                        update
+                    ):
+                        await self._sessions_flow.on_owner_command(update)
             return
         async with self._dialogs.work(key, admission):
             if sender == "counterpart":
                 await self._window.record_incoming(update.connection_id, update.chat_id)
+                if (update.text or "").lower().split(maxsplit=1)[:1] == ["/envoy"]:
+                    return
             if (
                 sender in ("owner_in_business_chat", "personal_in_business_chat")
                 and not update.done_task_ids
@@ -442,23 +464,18 @@ class UpdateProcessor:
                 and self._invitations is not None
             ):
                 active = await self._sessions.find_active(update.connection_id, update.chat_id)
-                if active is not None:
+                if active is not None and active.shared_with is None:
                     await self._invitations.invite(active)
                 return
-            if sender == "personal_in_business_chat" and not update.done_task_ids:
-                command = (update.text or "").split(maxsplit=1)[:1]
-                if command and command[0].lower() == "/envoy":
-                    async with self._locks.for_key(("personal-meetings", update.user_id)):
-                        plan = await self._personal_plans.for_user(update.user_id)
-                        await self._sessions_flow.on_owner_command(
-                            update, active_limit=plan.active_meetings
-                        )
-                return
-            if sender == "owner_in_business_chat" and not update.done_task_ids:
-                await self._sessions_flow.on_owner_command(update)
+            if (
+                sender in ("owner_in_business_chat", "personal_in_business_chat")
+                and not update.done_task_ids
+            ):
+                if (update.text or "").lower().split(maxsplit=1)[:1] == ["/envoy"]:
+                    await self._start_meeting(update, sender == "personal_in_business_chat")
                 return
             record = await self._sessions.find_active(update.connection_id, update.chat_id)
-            if record is None:
+            if record is None or record.shared_with is not None:
                 return
             if self._invitations is not None:
                 route = await self._invitations.repo.route(record.id)
@@ -477,9 +494,26 @@ class UpdateProcessor:
                 assert isinstance(checked.update, BusinessMessageUpdate)
                 await self._sessions_flow.on_counterpart(record, checked.update)
 
+    async def _start_meeting(self, update: BusinessMessageUpdate, limited: bool) -> None:
+        async with self._locks.for_key(("personal-meetings", update.user_id)):
+            limit = (
+                (await self._personal_plans.for_user(update.user_id)).active_meetings
+                if limited
+                else None
+            )
+            if self._shared_meetings is not None:
+                async with self._locks.for_key(pair_id(update.user_id, update.chat_id)):
+                    if await self._shared_meetings.defer(update, limit):
+                        return
+            await self._sessions_flow.on_owner_command(update, active_limit=limit)
+
     async def resume(self, record: SessionRecord) -> None:
         try:
             async with self._dialogs.work(session_key(record)):
+                if record.shared_with is not None:
+                    if record.agreed_at is not None:
+                        await self._sessions_flow.ensure_jobs(record)
+                    return
                 await self._sessions_flow.ensure_jobs(record)
                 if self._access is not None:
                     connection = await self._connections.get(record.connection_id)
@@ -493,6 +527,20 @@ class UpdateProcessor:
             return
 
     async def run_job(self, job: Job) -> None:
+        if job.kind == "shared_meeting" and self._shared_meetings is not None:
+            request = MeetingRequest.model_validate(dict(job.payload))
+            try:
+                async with self._dialogs.work((request.connection, request.counterpart)):
+                    first, second = sorted((request.initiator, request.counterpart))
+                    async with (
+                        self._locks.for_key(("personal-meetings", first)),
+                        self._locks.for_key(("personal-meetings", second)),
+                        self._locks.for_key(job.session),
+                    ):
+                        await self._shared_meetings.run(job)
+            except DialogStopped:
+                return
+            return
         record = await self._sessions.get(job.session)
         if record is None:
             await self._sessions_flow.on_job(job)

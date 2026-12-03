@@ -21,7 +21,8 @@ ALL_TABLES = (
     "agent_authorizations, mandate_widgets, managed_bots, deposits, payment_events, "
     "stars_charges, stars_gifts, disputes, reputation_events, "
     "personal_subscriptions, personal_calendars, personal_admins, admin_invites, summary_settings, "
-    "personal_users, meeting_bookings, mandate_widget_slots, managed_bot_trusted_users"
+    "meeting_preferences, personal_users, meeting_bookings, mandate_widget_slots, "
+    "managed_bot_trusted_users"
 )
 
 

@@ -189,6 +189,23 @@ async def test_fourth_concurrent_session_with_same_pair_is_rejected() -> None:
     assert reasons(peer) == ["too_many_sessions"]
 
 
+async def test_unanswered_handshakes_expire_and_free_the_pair_limit() -> None:
+    router, a, b = await two_operators()
+    router.operators.pop(b.bot_id)
+    sessions = [await a.flow.open(b.bot_id, a.owner_id) for _ in range(3)]
+
+    await router.tick(seconds=60)
+
+    for sid in sessions:
+        session = await a.repo.get(sid)
+        assert session is not None
+        assert session.closed
+        assert session.state.outcome == "expired"
+        assert not session.outbox
+    assert await a.repo.active_with(a.bot_id, b.bot_id) == []
+    await a.flow.open(b.bot_id, a.owner_id)
+
+
 async def test_replay_gap_and_stale_messages_do_not_advance() -> None:
     router, a, _ = await two_operators()
     peer = ManualPeer(router)

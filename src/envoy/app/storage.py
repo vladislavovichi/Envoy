@@ -14,6 +14,7 @@ from envoy.app.managed_bot_flow import (
 )
 from envoy.app.mandate_widget import InMemoryMandateCardStore, MandateCardStore
 from envoy.app.meeting_bookings import InMemoryMeetingBookings, MeetingBookings
+from envoy.app.meeting_preferences import InMemoryMeetingPreferences, MeetingPreferenceStore
 from envoy.app.memory import (
     InMemoryBusinessConnectionRepository,
     InMemoryOwnerViewStore,
@@ -54,6 +55,7 @@ from envoy.persistence.key_registry import PgKeyRegistry
 from envoy.persistence.key_vault import PgKeyVault
 from envoy.persistence.managed_bot_repo import PgManagedBotRepository
 from envoy.persistence.meeting_bookings import PgMeetingBookings
+from envoy.persistence.meeting_preferences import PgMeetingPreferences
 from envoy.persistence.owner_signing import PgOwnerSigningStore
 from envoy.persistence.owner_views import PgMandateCardStore, PgOwnerViewStore
 from envoy.persistence.payment_repo import PgDepositRepository
@@ -104,6 +106,7 @@ class Storage:
     calendar_links: CalendarLinks
     meeting_bookings: MeetingBookings
     admin_invites: AdminInvites
+    meeting_preferences: MeetingPreferenceStore
     summary_settings: SummarySettingsStore
 
 
@@ -139,6 +142,7 @@ def stores_registry() -> Registry[Storage]:
             calendar_links=InMemoryCalendarLinks(),
             meeting_bookings=InMemoryMeetingBookings(),
             admin_invites=InMemoryAdminInvites(),
+            meeting_preferences=InMemoryMeetingPreferences(),
             summary_settings=InMemorySummarySettings(),
         )
 
@@ -184,6 +188,7 @@ def stores_registry() -> Registry[Storage]:
             calendar_links=PgCalendarLinks(sessions, cipher, master_key),
             meeting_bookings=PgMeetingBookings(sessions),
             admin_invites=PgAdminInvites(sessions),
+            meeting_preferences=PgMeetingPreferences(sessions),
             summary_settings=PgSummarySettings(sessions),
         )
 

@@ -57,6 +57,7 @@ class FakeBotApiServer:
         self.bot_events: dict[int, asyncio.Event] = {}
         self.bot_traffic: list[tuple[int, int, str]] = []
         self.bot_tokens: dict[str, int] = {}
+        self.bot_usernames: dict[int, str] = {}
         self.drop_bot_messages: list[Callable[[int, int, str], bool]] = []
         self.revoked_tokens: set[str] = set()
         self.access: dict[int, dict[str, Any]] = {}
@@ -169,9 +170,10 @@ class FakeBotApiServer:
         )
         return identity
 
-    def register_bot(self, token: str) -> int:
+    def register_bot(self, token: str, *, username: str | None = None) -> int:
         bot_id = int(token.split(":", 1)[0])
         self.bot_tokens[token] = bot_id
+        self.bot_usernames[bot_id] = username or f"envoy_{bot_id}_bot"
         self.bot_queues.setdefault(bot_id, {})
         self.bot_events.setdefault(bot_id, asyncio.Event())
         return bot_id
@@ -490,20 +492,31 @@ class FakeBotApiServer:
                     {"ok": False, "error_code": 502, "description": "Bad Gateway"}, status=502
                 )
             return web.json_response({"ok": True, "result": outcome})
+        sender = self._bot_of(token)
+        chat = str(params.get("chat_id", ""))
+        target = (
+            next(
+                (
+                    bot
+                    for bot, username in self.bot_usernames.items()
+                    if chat.lower() == f"@{username.lower()}"
+                ),
+                None,
+            )
+            if method == "sendMessage" and sender is not None and chat.startswith("@")
+            else None
+        )
+        if method == "sendMessage" and sender is not None and target is None:
+            if chat.startswith("@") or (chat.isdigit() and int(chat) in self.bot_queues):
+                return _bad_request("Bad Request: bot chats require a known @username")
         if method == "getMe":
             result: Any = {
-                "id": 123,
+                "id": 123 if sender is None else sender,
                 "is_bot": True,
                 "first_name": "Envoy",
-                "username": "envoy_bot",
+                "username": "envoy_bot" if sender is None else self.bot_usernames[sender],
             }
-        elif (
-            method == "sendMessage"
-            and self._bot_of(token) is not None
-            and (int(params.get("chat_id", 0)) in self.bot_queues)
-        ):
-            sender = self._bot_of(token) or 0
-            target = int(params["chat_id"])
+        elif sender is not None and target is not None:
             text = str(params["text"])
             self.bot_traffic.append((sender, target, text))
             dropped = next(
@@ -529,7 +542,12 @@ class FakeBotApiServer:
                     "message_id": self.bot_counters[target],
                     "date": int(self.now()),
                     "chat": {"id": sender, "type": "private"},
-                    "from": {"id": sender, "is_bot": True, "first_name": f"bot{sender}"},
+                    "from": {
+                        "id": sender,
+                        "is_bot": True,
+                        "first_name": f"bot{sender}",
+                        "username": self.bot_usernames[sender],
+                    },
                     "text": str(params["text"]),
                 },
             }

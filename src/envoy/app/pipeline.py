@@ -40,6 +40,7 @@ from envoy.app.psi_flow import PrivacyNegotiation
 from envoy.app.renderer import TemplateRenderer
 from envoy.app.reputation import ReputationBook
 from envoy.app.session_flow import SessionFlow
+from envoy.app.shared_meeting import SharedMeetingFlow
 from envoy.app.steps import SessionSteps
 from envoy.app.summary_settings import SummarySettings
 from envoy.app.widget_queries import WidgetQueryFlow
@@ -356,6 +357,17 @@ def assemble_pipeline(
         admin_url=config.admin_url,
         access=access,
         dialogs=dialogs,
+        shared_meetings=SharedMeetingFlow(
+            steps,
+            stores.connections,
+            session_flow,
+            execution,
+            renderer,
+            stores.meeting_bookings,
+            config.personal_plans,
+            access,
+            config.calendar_links,
+        ),
     )
     return Pipeline(
         processor,
