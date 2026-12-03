@@ -17,7 +17,10 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from envoy.app.meeting_preferences import MeetingPreferenceOverrides
 
 
 class Base(DeclarativeBase):
@@ -71,6 +74,7 @@ class SessionRow(Base):
     deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     agreed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    shared_with: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
     dashboard_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     dashboard_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     dashboard_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -425,6 +429,12 @@ class CalendarLinkRow(Base):
     __tablename__ = "personal_calendars"
     owner_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     credentials: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class MeetingPreferencesRow(Base):
+    __tablename__ = "meeting_preferences"
+    owner_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    preferences: Mapped[MeetingPreferenceOverrides] = mapped_column(JSONB)
 
 
 class MeetingBookingRow(Base):

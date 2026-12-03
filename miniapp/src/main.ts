@@ -1,4 +1,4 @@
-import { ApiClient, ApiError, type ActiveStatus } from "./api";
+import { ApiClient, ApiError, type ActiveStatus, type MeetingPreferences } from "./api";
 import { adminDeviceReset, adminPanels } from "./admin";
 import { adminAccess } from "./admin-access";
 import { MiniApp, SIGNING_UNAVAILABLE, type PendingConfirmation } from "./app";
@@ -160,10 +160,16 @@ async function start(root: HTMLElement): Promise<void> {
   const { secure, device } = stores(telegram);
   const drafts = new DraftStore(device, secure);
   const entry = new URLSearchParams(location.search).get("view");
-  let editorLoad: Promise<void> | undefined;
-  const openEditor = () => editorLoad ??= showEditor(
-    editor, api, new OwnerKey(secure), drafts, device.available,
-  );
+  let editorLoad: Promise<(() => Promise<void>) | undefined> | undefined;
+  async function openEditor(): Promise<void> {
+    if (editorLoad) {
+      const refreshPreferences = await editorLoad;
+      await refreshPreferences?.();
+      return;
+    }
+    editorLoad = showEditor(editor, api, new OwnerKey(secure), drafts, device.available);
+    await editorLoad;
+  }
   const tabs = element("nav", undefined, { class: "app-tabs", "aria-label": "Разделы Envoy" });
   const profile = element("section", undefined, { class: "content" });
   const user = telegram.initDataUnsafe?.user;
@@ -247,7 +253,9 @@ async function start(root: HTMLElement): Promise<void> {
   await checkAdmin();
   if (!selected) select(meetings.panel);
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) void checkAdmin();
+    if (document.hidden) return;
+    void checkAdmin();
+    if (selected === editor) void openEditor();
   });
 }
 
@@ -268,12 +276,13 @@ async function showEditor(
   key: OwnerKey,
   drafts: DraftStore,
   draftStorageAvailable: boolean,
-): Promise<void> {
+): Promise<(() => Promise<void>) | undefined> {
   const { content, header, loading } = page(root, "Условия встречи", "Загружаем условия…");
   const app = new MiniApp(api, key, drafts);
   let initial: ActiveStatus;
+  let preferences: MeetingPreferences;
   try {
-    initial = await app.init();
+    [initial, preferences] = await Promise.all([app.init(), api.meetingPreferences()]);
   } catch (error) {
     loading.textContent = explain(error);
     const retry = button("Повторить загрузку");
@@ -314,9 +323,33 @@ async function showEditor(
     feedback.classList.toggle("error", error);
   }
   announce(draftProblem, Boolean(draftProblem));
-  const editor = meetingEditor(state, () => {
+  const preferenceFeedback = element("p", undefined, { class: "feedback", role: "status" });
+  let syncingPreferences = false;
+  const editor = meetingEditor({ ...state, ...preferences }, () => {
     if (feedback.textContent) announce("");
-  });
+  }, (changes) => void syncPreferences(changes));
+  editor.node.append(preferenceFeedback);
+
+  async function syncPreferences(changes?: Partial<MeetingPreferences>): Promise<void> {
+    if (syncingPreferences) return;
+    syncingPreferences = true;
+    editor.setPreferencesDisabled(true);
+    preferenceFeedback.classList.remove("error");
+    preferenceFeedback.textContent = changes ? "Сохраняем настройки…" : "";
+    try {
+      preferences = await (changes ? api.updateMeetingPreferences(changes) : api.meetingPreferences());
+      preferenceFeedback.textContent = changes ? "Настройки сохранены." : "";
+    } catch (error) {
+      preferenceFeedback.classList.add("error");
+      preferenceFeedback.textContent = changes
+        ? `Не удалось подтвердить сохранение. ${explain(error)}`
+        : `Не удалось обновить настройки. ${explain(error)}`;
+    } finally {
+      editor.setPreferences(preferences);
+      editor.setPreferencesDisabled(false);
+      syncingPreferences = false;
+    }
+  }
 
   const agent = disclosure("Переговоры между агентами");
   const agentContent = element("div", undefined, { class: "disclosure-content" });
@@ -604,6 +637,7 @@ async function showEditor(
   if (app.mode === "sign") {
     actions.append(publish);
     operation(publish, async () => {
+      if (syncingPreferences) throw new Error("Дождитесь синхронизации настроек.");
       editor.check();
       const draft = editor.current();
       buildMandate(draft);
@@ -620,6 +654,7 @@ async function showEditor(
   renderStatus(initial);
   content.prepend(editor.node, active, activeDetails, security, agent);
   root.append(controls, dialog);
+  return syncPreferences;
 }
 
 void start(document.getElementById("app")!);

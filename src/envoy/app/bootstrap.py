@@ -106,7 +106,7 @@ class QueuedSender:
 
     async def send_message(
         self,
-        chat_id: int,
+        chat_id: int | str,
         text: str,
         *,
         reply_markup: ReplyMarkup | None = None,
@@ -424,6 +424,7 @@ def _miniapp(
             storage.subscriptions, settings.owner_ids, clock, storage.admin_invites
         ),
         calendar_links=storage.calendar_links,
+        meeting_preferences=storage.meeting_preferences,
         summary_settings=summary_settings,
         summary_timezone=settings.default_timezone,
         grafana_url=None if settings.grafana_url is None else str(settings.grafana_url),

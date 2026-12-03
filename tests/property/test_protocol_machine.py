@@ -252,7 +252,10 @@ TestFaults = Faults.TestCase
 TestFaults.settings = settings(max_examples=400, stateful_step_count=40, deadline=None)
 
 
-def test_timer_events_in_handshake_are_ignored() -> None:
+def test_only_reply_timeout_closes_the_handshake() -> None:
     state = NegotiationState(role="participant", me=b"a", peer=b"b")
-    assert transition(state, TimerFired("reply")).rejected == "handshake_pending"
+    result = transition(state, TimerFired("reply"))
+    assert result.state.phase is Phase.CLOSED
+    assert result.state.outcome == "expired"
+    assert transition(state, TimerFired("ready")).rejected == "handshake_pending"
     assert transition(state, LocalReady(offer("x"))).rejected == "handshake_pending"

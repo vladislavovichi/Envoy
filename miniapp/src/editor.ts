@@ -1,3 +1,4 @@
+import type { MeetingPreferences } from "./api";
 import { DEPOSIT_WARNING, formBounds, type MeetingState } from "./mandate";
 import { dayChoices } from "./schedule";
 
@@ -106,11 +107,11 @@ function toggle(label: string, description: string, checked: boolean): { node: H
   return { node, input, hint };
 }
 
-export function meetingEditor(state: MeetingState, onChange: () => void): {
-  node: HTMLElement;
-  current: () => MeetingState;
-  check: () => void;
-} {
+export function meetingEditor(
+  state: MeetingState,
+  onChange: () => void,
+  onPreferenceChange: (changes: Partial<MeetingPreferences>) => void,
+) {
   const node = element("div", undefined, { class: "meeting-editor" });
   const timezone = element("input", undefined, {
     id: "timezone", value: state.timezone, spellcheck: "false", autocapitalize: "none", list: "timezones",
@@ -128,7 +129,6 @@ export function meetingEditor(state: MeetingState, onChange: () => void): {
       ? "Агент дождётся вашего решения."
       : "Агент сможет подтвердить встречу сам.";
   };
-  confirm.input.addEventListener("change", describeConfirmation);
   describeConfirmation();
   const privacy = toggle("Скрыть расписание", "Оператору Envoy расписание доступно.", state.private_calendar ?? false);
   const keep = toggle("Сохранять условия между неделями", "", state.keep_across_weeks ?? false);
@@ -137,13 +137,26 @@ export function meetingEditor(state: MeetingState, onChange: () => void): {
       ? "Условия действуют до отмены или следующей публикации."
       : "Условия действуют до понедельника, 00:00 по часовому поясу встречи.";
   };
-  keep.input.addEventListener("change", describeKeep);
   const advanced = disclosure("Дополнительно");
   const advancedContent = element("div", undefined, { class: "disclosure-content" });
   const zoneField = field("Часовой пояс", timezone);
   advancedContent.append(zoneField, zones, privacy.node);
   advanced.append(advancedContent);
   describeKeep();
+  const switches = {
+    confirm_before_agreeing: confirm.input,
+    private_calendar: privacy.input,
+    keep_across_weeks: keep.input,
+  };
+  const preferenceKeys = Object.keys(switches) as (keyof MeetingPreferences)[];
+  for (const key of preferenceKeys) {
+    const input = switches[key];
+    input.addEventListener("change", () => {
+      describeConfirmation();
+      describeKeep();
+      onPreferenceChange({ [key]: input.checked });
+    });
+  }
   rules.append(confirm.node, keep.node, advanced);
 
   const bounds = formBounds();
@@ -189,6 +202,14 @@ export function meetingEditor(state: MeetingState, onChange: () => void): {
 
   return {
     node,
+    setPreferences: (preferences: MeetingPreferences) => {
+      for (const key of preferenceKeys) switches[key].checked = preferences[key];
+      describeConfirmation();
+      describeKeep();
+    },
+    setPreferencesDisabled: (disabled: boolean) => {
+      for (const input of Object.values(switches)) input.disabled = disabled;
+    },
     check: () => {
       try {
         dayChoices(timezone.value.trim());

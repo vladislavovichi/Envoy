@@ -161,6 +161,7 @@ def _map(raw: dict[str, Any], received_at: datetime) -> Update:
                 bot_id=0,
                 update_id=update_id,
                 from_bot_id=int(sender["id"]),
+                from_username=sender.get("username"),
                 chat_id=int(chat["id"]),
                 text=text,
                 received_at=received_at,

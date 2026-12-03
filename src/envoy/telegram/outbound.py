@@ -68,15 +68,15 @@ class OutboundQueue:
         self._per_chat_rate = per_chat_rate
         self._max_retry_after = max_retry_after
         self._clock = clock
-        self._limiters: dict[int, AsyncLimiter] = {}
-        self._queues: dict[int, asyncio.Queue[PendingCall]] = {}
-        self._workers: dict[int, asyncio.Task[None]] = {}
+        self._limiters: dict[int | str, AsyncLimiter] = {}
+        self._queues: dict[int | str, asyncio.Queue[PendingCall]] = {}
+        self._workers: dict[int | str, asyncio.Task[None]] = {}
         self._closing = False
         self._closed = asyncio.Event()
 
     async def submit(
         self,
-        chat_id: int,
+        chat_id: int | str,
         text: str,
         *,
         reply_markup: ReplyMarkup | None = None,
@@ -99,7 +99,7 @@ class OutboundQueue:
 
         return await self.call(chat_id, send)
 
-    async def call[T](self, chat_id: int, operation: Callable[[], Awaitable[T]]) -> T:
+    async def call[T](self, chat_id: int | str, operation: Callable[[], Awaitable[T]]) -> T:
         if self._closing:
             raise RuntimeError("Outbound queue is closed")
         result: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
@@ -134,7 +134,7 @@ class OutboundQueue:
         await limiter.acquire()
         self._admission_changed.set()
 
-    async def _drain(self, chat_id: int, queue: asyncio.Queue[PendingCall]) -> None:
+    async def _drain(self, chat_id: int | str, queue: asyncio.Queue[PendingCall]) -> None:
         limiter = self._limiters.setdefault(chat_id, AsyncLimiter(1, 1 / self._per_chat_rate))
         while not queue.empty():
             pending = queue.get_nowait()

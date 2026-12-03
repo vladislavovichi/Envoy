@@ -120,6 +120,7 @@ class BotMessageUpdate:
     chat_id: int
     text: str
     received_at: datetime
+    from_username: str | None = None
 
 
 @dataclass(frozen=True)

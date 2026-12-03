@@ -159,7 +159,11 @@ class ExecutionFlow:
             return
         text = self._renderer.reminder(ctx.view.agreed)
         await self.notify_meeting(ctx.record, text)
-        if not owner_only and await self._steps.window_open(ctx.record):
+        if (
+            not owner_only
+            and ctx.record.shared_with is None
+            and await self._steps.window_open(ctx.record)
+        ):
             try:
                 await self._steps.sender.send_message(
                     ctx.record.counterpart_chat_id,
