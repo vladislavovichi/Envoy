@@ -28,8 +28,10 @@ function field(label: string, control: HTMLInputElement | HTMLTextAreaElement, h
 
 function section(title: string, description?: string): HTMLElement {
   const node = element("section", undefined, { class: "section" });
-  node.append(element("h2", title));
-  if (description !== undefined) node.append(element("p", description, { class: "muted" }));
+  const intro = element("div", undefined, { class: "section-intro" });
+  intro.append(element("h2", title));
+  if (description !== undefined) intro.append(element("p", description, { class: "muted" }));
+  node.append(intro);
   return node;
 }
 
@@ -140,7 +142,9 @@ export function meetingEditor(state: MeetingState, onChange: () => void): {
   for (const zone of new Set([state.timezone, "UTC", ...(Intl.supportedValuesOf?.("timeZone") ?? [])])) {
     zones.append(element("option", undefined, { value: zone }));
   }
-  timeSection.append(slots.node, field("Часовой пояс", timezone), zones);
+  const timeFields = element("div", undefined, { class: "entry-fields" });
+  timeFields.append(slots.node, field("Часовой пояс", timezone), zones);
+  timeSection.append(timeFields);
   placeSection.append(places.node);
 
   const grid = element("div", undefined, { class: "meeting-grid" });
