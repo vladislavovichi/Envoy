@@ -10,6 +10,8 @@ if TYPE_CHECKING:
 app = typer.Typer(
     help="Configure and run Envoy.", no_args_is_help=True, pretty_exceptions_show_locals=False
 )
+init_app = typer.Typer(help="Prepare Envoy for deployment.", no_args_is_help=True)
+app.add_typer(init_app, name="init")
 
 
 def show_version(value: bool) -> None:
@@ -38,8 +40,8 @@ async def run_application(settings: Settings) -> None:
         await application.close()
 
 
-@app.command()
-def init(
+@init_app.command("bot")
+def init_bot(
     owner_id: Annotated[int | None, typer.Option(min=1, help="Telegram ID of the owner.")] = None,
     miniapp_url: Annotated[
         str | None, typer.Option(help="Public HTTPS URL for the Mini App.")
@@ -50,12 +52,33 @@ def init(
     ] = False,
 ) -> None:
     """Prepare envoy.toml and .env for deployment."""
-    from envoy.setup import initialize
+    from envoy.setup import initialize_bot
 
     try:
-        initialize(owner_id, miniapp_url, no_input, replace_invalid_keys)
+        initialize_bot(owner_id, miniapp_url, no_input, replace_invalid_keys)
     except (ValueError, OSError) as exc:
         raise typer.BadParameter(str(exc)) from None
+
+
+@init_app.command("db")
+def init_db(
+    no_input: Annotated[
+        bool, typer.Option(help="Use the configured URL without prompting.")
+    ] = False,
+) -> None:
+    """Create the PostgreSQL database if needed and apply migrations."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from envoy.setup import initialize_database
+
+    try:
+        initialize_database(no_input)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from None
+    except (OSError, SQLAlchemyError) as exc:
+        typer.echo(f"PostgreSQL initialization failed ({type(exc).__name__}).", err=True)
+        raise typer.Exit(1) from None
+    typer.echo("PostgreSQL schema is up to date.")
 
 
 @app.command()
@@ -70,9 +93,9 @@ def run(
     try:
         settings = Settings()
     except ValueError as exc:
-        raise typer.BadParameter(f"{exc}\nRun envoy init to configure this directory.") from None
+        raise typer.BadParameter(f"{exc}\nSee envoy init --help for setup commands.") from None
     if settings.caila_api_key is None:
-        raise typer.BadParameter("ENVOY_CAILA_API_KEY is required. Run envoy init.")
+        raise typer.BadParameter("ENVOY_CAILA_API_KEY is required. Run envoy init bot.")
     if migrate_first and settings.journal_store == "postgres":
         migrate()
     asyncio.run(run_application(settings))

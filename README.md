@@ -35,12 +35,13 @@ curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/
 
 ## Быстрый старт
 
-Подготовьте базу PostgreSQL, токен Telegram-бота, свой Telegram ID и API-ключ Caila.
+Подготовьте URL сервера PostgreSQL с именем базы, токен Telegram-бота, свой Telegram ID и API-ключ Caila.
 
 ```bash
 cd ~/envoy
-envoy init
-envoy run --migrate
+envoy init db
+envoy init bot
+envoy run
 ```
 
 ## Документация
