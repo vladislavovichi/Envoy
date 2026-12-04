@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_USER: envoy
+      POSTGRES_DB: envoy
+      POSTGRES_PASSWORD: ${ENVOY_LOCAL_POSTGRES_PASSWORD:?}
+    ports:
+      - '127.0.0.1::5432'
+    volumes:
+      - data:/var/lib/postgresql
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, envoy, -d, envoy]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+volumes:
+  data:
