@@ -1,13 +1,14 @@
-import { ApiClient } from "./api";
+import { ApiClient, ApiError, type ActiveStatus } from "./api";
 import { MiniApp, type PendingConfirmation } from "./app";
 import { OwnerKey } from "./crypto";
 import { DraftStore } from "./draft";
-import { DEPOSIT_WARNING, formBounds, validate, type MeetingState } from "./mandate";
+import { button, disclosure, element, meetingEditor } from "./editor";
+import { buildMandate, type MeetingState } from "./mandate";
 import { stores, webApp } from "./telegram";
 
 const DEFAULTS: MeetingState = {
   slots: [],
-  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
   places: [],
   excluded: [],
   time_weight: 50,
@@ -18,175 +19,371 @@ const DEFAULTS: MeetingState = {
   deposit_stars: 0,
 };
 
-function element<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text?: string,
-  attributes: Record<string, string> = {},
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
-  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+const DATE = new Intl.DateTimeFormat("ru", { dateStyle: "long", timeStyle: "short", timeZone: "UTC" });
+const LOCAL_DATE = new Intl.DateTimeFormat("ru", { dateStyle: "long", timeStyle: "short" });
+const DAY = new Intl.DateTimeFormat("ru", { dateStyle: "long" });
+
+function explain(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 401 || error.status === 403) {
+      return "Откройте Mini App заново из чата с ботом владельца.";
+    }
+    const messages: Record<string, string> = {
+      already_enrolled: "Ключ владельца уже зарегистрирован. Используйте устройство, на котором он был создан.",
+      invalid_mandate: "Проверьте время, места и ограничения, затем попробуйте ещё раз.",
+      challenge_expired: "Время на подпись истекло. Закройте окно и запустите проверку снова.",
+      stale_version: "Условия уже изменились. Обновите статус и проверьте действующую версию.",
+    };
+    return messages[error.reason] ?? "Envoy отклонил действие. Обновите статус и попробуйте снова.";
+  }
+  if (error instanceof TypeError) return "Не удалось связаться с Envoy. Проверьте подключение и повторите.";
+  return error instanceof Error ? error.message : "Попробуйте ещё раз.";
+}
+
+function formatDate(value: string, formatter: Intl.DateTimeFormat): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : formatter.format(date);
+}
+
+function review(state: MeetingState): HTMLElement {
+  const node = element("dl", undefined, { class: "review" });
+  const row = (label: string, values: string[]) => {
+    node.append(element("dt", label));
+    const details = element("dd");
+    if (values.length === 1) {
+      details.textContent = values[0]!;
+    } else {
+      const list = element("ol");
+      list.append(...values.map((value) => element("li", value)));
+      details.append(list);
+    }
+    node.append(details);
+  };
+  row("Когда", state.slots.map((slot) => formatDate(`${slot}Z`, DATE)));
+  row("Часовой пояс", [state.timezone]);
+  row("Где", state.places);
+  if (state.excluded.length) row("Исключённые места", state.excluded);
+  row("Приоритеты", [`Время ${state.time_weight}%, место ${100 - state.time_weight}%`]);
+  row("Отбор предложений", [`Оценка от ${state.reservation}, до ${state.max_rounds} раундов`]);
+  row("Подтверждение", [state.confirm_before_agreeing ? "Вручную" : "По правилам встречи"]);
+  row("Расписание", [state.private_calendar ? "Скрыто от собеседника" : "Доступно собеседнику"]);
+  row("Залог", [state.deposit_stars ? `${state.deposit_stars} Stars` : "Без залога"]);
   return node;
 }
 
-function lines(value: string): string[] {
-  return value.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+function activeChoices(mandate: NonNullable<ActiveStatus["mandate"]>): HTMLElement | null {
+  const issues = mandate.body.issues;
+  if (!Array.isArray(issues)) return null;
+  const node = element("div", undefined, { class: "active-choices" });
+  for (const [id, label] of [["time", "Когда"], ["place", "Где"]]) {
+    const choices: unknown = issues.find((issue: unknown) =>
+      issue && typeof issue === "object" && "id" in issue && issue.id === id && "choices" in issue,
+    )?.choices;
+    if (!Array.isArray(choices)) continue;
+    const values = choices.filter((choice): choice is string => typeof choice === "string");
+    if (!values.length) continue;
+    const group = element("div");
+    const list = element("ul");
+    list.append(...values.map((value) => element("li", id === "time" ? formatDate(value, LOCAL_DATE) : value)));
+    group.append(element("strong", label), list);
+    node.append(group);
+  }
+  return node.childElementCount ? node : null;
 }
 
-function field(root: HTMLElement, label: string, input: HTMLInputElement | HTMLTextAreaElement): void {
-  root.append(element("label", label), input);
+function statusText(status: ActiveStatus): string {
+  if (!status.mandate) return "Условия ещё не опубликованы";
+  const signer = status.mandate.attestation === "owner" ? "ваша подпись" : "подпись Envoy";
+  return `Версия ${status.mandate.version} · ${signer}`;
 }
 
-async function start(): Promise<void> {
+async function start(root: HTMLElement): Promise<void> {
   const telegram = webApp();
+  const theme = () => {
+    const scheme = telegram?.colorScheme;
+    if (scheme === "light" || scheme === "dark") document.documentElement.dataset.theme = scheme;
+  };
+  theme();
+  telegram?.onEvent?.("themeChanged", theme);
   telegram?.ready();
-  const root = document.getElementById("app")!;
+
+  const content = element("div", undefined, { class: "content" });
+  const header = element("header", undefined, { class: "page-header" });
+  header.append(element("p", "Envoy", { class: "brand" }), element("h1", "Условия встречи"));
+  content.append(header);
+  root.replaceChildren(content);
+  const loading = element("p", "Загружаем условия…", { role: "status", class: "notice" });
+  content.append(loading);
+
+  if (!telegram?.initData) {
+    loading.textContent = "Откройте Mini App из чата с ботом Envoy.";
+    return;
+  }
+
   const { secure, device } = stores(telegram);
+  const key = new OwnerKey(secure);
   const app = new MiniApp(
-    new ApiClient(location.origin, telegram?.initData ?? "", (input, init) => fetch(input, init)),
-    new OwnerKey(secure),
+    new ApiClient(location.origin, telegram.initData, (input, init) => fetch(input, init)),
+    key,
     new DraftStore(device, secure),
   );
-  const status = await app.init();
-  const state = await app.loadDraft(DEFAULTS);
-  const bounds = formBounds();
-  root.replaceChildren();
-  root.append(element("h2", "Условия встречи"));
+  let initial: ActiveStatus;
+  try {
+    initial = await app.init();
+  } catch (error) {
+    loading.textContent = explain(error);
+    const retry = button("Повторить загрузку");
+    retry.onclick = () => location.reload();
+    content.append(retry);
+    return;
+  }
+
+  let state = DEFAULTS;
+  let draftProblem = "";
+  try {
+    state = await app.loadDraft(DEFAULTS);
+  } catch {
+    draftProblem = "Черновик не удалось прочитать. Можно заполнить условия заново.";
+  }
+
+  loading.remove();
+  const active = element("div", undefined, { class: "active-status" });
+  const activeLabel = element("span", "Действующие условия", { class: "muted" });
+  const activeVersion = element("strong");
+  const refresh = button("Обновить статус", "text-button");
+  refresh.hidden = true;
+  active.append(activeLabel, activeVersion, refresh);
+  const activeDetails = disclosure("Посмотреть время и места");
+  activeDetails.classList.add("active-details");
+  header.append(active, activeDetails);
+  const draftHeading = element("p", "Черновик", { class: "draft-heading" });
+  const controls = element("footer", undefined, { class: "action-bar" });
+  const controlContent = element("div", undefined, { class: "action-content" });
+  const feedback = element("p", draftProblem, { class: "feedback", role: "status" });
+  const actions = element("div", undefined, { class: "actions" });
+  const save = button("Сохранить черновик");
+  const publish = button("Проверить и подписать", "primary");
+  controlContent.append(feedback, actions);
+  controls.append(controlContent);
+
+  function announce(message: string, error = false): void {
+    feedback.textContent = message;
+    feedback.classList.toggle("error", error);
+  }
+  announce(draftProblem, Boolean(draftProblem));
+  const editor = meetingEditor(state, () => {
+    if (feedback.textContent !== "Есть несохранённые изменения.") announce("Есть несохранённые изменения.");
+  });
+
+  const agent = disclosure("Доступ агента");
+  const agentContent = element("div", undefined, { class: "disclosure-content" });
+  agent.append(agentContent);
+  const dialog = element("dialog", undefined, { "aria-labelledby": "dialog-title", class: "confirmation" });
+  const dialogContent = element("div", undefined, { class: "dialog-content" });
+  dialog.append(dialogContent);
+  let busy = false;
+  dialog.addEventListener("cancel", (event) => {
+    if (busy) event.preventDefault();
+  });
+
+  function showDialog(
+    title: string,
+    body: Node[],
+    actionLabel: string,
+    run: () => Promise<void>,
+  ): void {
+    const heading = element("h2", title, { id: "dialog-title", tabindex: "-1" });
+    const error = element("p", undefined, { class: "feedback error", role: "alert" });
+    const buttons = element("div", undefined, { class: "actions dialog-actions" });
+    const close = button("Назад");
+    const next = button(actionLabel, "primary");
+    close.onclick = () => dialog.close();
+    next.onclick = async () => {
+      busy = true;
+      close.disabled = next.disabled = true;
+      next.textContent = "Подождите…";
+      error.textContent = "";
+      try {
+        await run();
+      } catch (failure) {
+        if (failure instanceof ApiError && failure.reason === "stale_version") {
+          dialog.close();
+          markStale(explain(failure));
+        } else {
+          error.textContent = explain(failure);
+        }
+      } finally {
+        busy = false;
+        close.disabled = next.disabled = false;
+        next.textContent = actionLabel;
+        if (dialog.open && dialogContent.contains(next)) next.focus();
+      }
+    };
+    buttons.append(close, next);
+    dialogContent.replaceChildren(heading, ...body, error, buttons);
+    dialogContent.scrollTop = 0;
+    if (!dialog.open) dialog.showModal();
+    heading.focus();
+  }
+
+  function confirm(
+    pending: PendingConfirmation,
+    action: string,
+    success: string,
+    extra: Node[] = [],
+    after?: () => Promise<void>,
+  ): void {
+    showDialog(pending.title, [...pending.details.map((line) => element("p", line)), ...extra], action, async () => {
+      const outcome = await app.approve(pending);
+      if (!outcome.active) {
+        dialog.close();
+        markStale(outcome.status === "confirmed"
+          ? "Подпись принята. Обновите статус, чтобы увидеть результат."
+          : "Ответ на подпись потерялся. Обновите статус перед повтором.");
+        return;
+      }
+      renderStatus(outcome.active);
+      if (outcome.status === "unknown") {
+        dialog.close();
+        announce("Ответ на подпись потерялся. Проверьте действующие условия и доступ агента перед повтором.", true);
+      } else if (after) {
+        await after();
+      } else {
+        dialog.close();
+        announce(success);
+      }
+    });
+  }
+
+  function operation(trigger: HTMLButtonElement, run: () => Promise<void>): void {
+    trigger.onclick = async () => {
+      trigger.disabled = true;
+      try {
+        await run();
+      } catch (error) {
+        if (error instanceof ApiError && error.reason === "stale_version") markStale(explain(error));
+        else announce(explain(error), true);
+      } finally {
+        trigger.disabled = false;
+      }
+    };
+  }
+
+  async function withKey(next: () => Promise<void>): Promise<void> {
+    if (app.status?.enrolled) {
+      if (!(await key.exists())) throw new Error("Для подписи используйте устройство, на котором создан ключ владельца.");
+      await next();
+      return;
+    }
+    const pending = await app.prepareEnroll();
+    confirm(pending, "Подтвердить ключ", "", [
+      element("p", "Ключ хранится на этом устройстве. После регистрации вы отдельно подпишете условия."),
+    ], async () => {
+      await next();
+    });
+  }
+
+  function markStale(message: string): void {
+    activeVersion.textContent = "Статус требует обновления";
+    activeDetails.hidden = true;
+    refresh.hidden = false;
+    publish.disabled = true;
+    agentContent.replaceChildren(element("p", "Обновите статус, чтобы проверить доступ.", { class: "muted" }));
+    announce(message, true);
+  }
+
+  operation(refresh, async () => {
+    renderStatus(await app.init());
+    announce("Статус обновлён.");
+  });
+
+  function renderStatus(status: ActiveStatus): void {
+    refresh.hidden = true;
+    publish.disabled = false;
+    activeVersion.textContent = statusText(status);
+    const choices = status.mandate && activeChoices(status.mandate);
+    activeDetails.hidden = !choices;
+    activeDetails.replaceChildren(element("summary", "Посмотреть время и места"));
+    if (choices) activeDetails.append(choices);
+    const access = status.delegation;
+    const valid = access && access.mandate_id === status.mandate?.id
+      && access.version === status.mandate?.version && Date.parse(access.expires_at) > Date.now();
+    const label = valid
+      ? `Доступ к версии ${access.version} до ${formatDate(access.expires_at, DAY)}.`
+      : access
+        ? "Прежний доступ больше не действует для текущих условий."
+        : "Доступ к переговорам не выдан.";
+    agentContent.replaceChildren(element("p", label, { class: "muted" }));
+
+    if (app.mode !== "sign") return;
+    if (status.mandate?.attestation === "platform") {
+      const copy = button("Подписать действующие условия");
+      operation(copy, () => withKey(async () => {
+        const values = activeChoices(status.mandate!);
+        confirm(await app.prepareCopy(), "Подписать и опубликовать", "Условия опубликованы с вашей подписью.", values ? [values] : []);
+      }));
+      agentContent.append(copy);
+    }
+    if (status.mandate?.attestation === "owner" && !valid) {
+      const grant = button("Выдать доступ");
+      operation(grant, () => withKey(async () => {
+        confirm(await app.prepare("delegate"), "Подписать доступ", "Доступ выдан.", [
+          element("p", `Агент сможет вести переговоры по версии ${status.mandate!.version}.`),
+        ]);
+      }));
+      agentContent.append(grant);
+    }
+    if (access) {
+      const revoke = button("Отозвать доступ");
+      operation(revoke, () => withKey(async () => {
+        confirm(await app.prepare("revoke_key"), "Подписать отзыв", "Доступ отозван.", [
+          element("p", "Агент потеряет выданный ему доступ к переговорам."),
+        ]);
+      }));
+      agentContent.append(revoke);
+    }
+    if (!status.mandate) {
+      agentContent.append(element("p", "Сначала подпишите и опубликуйте условия встречи.", { class: "muted" }));
+    }
+  }
+
   if (app.mode === "view") {
-    root.append(
-      element(
-        "p",
-        "Здесь можно просматривать условия и сохранять черновики. Для подписи откройте Mini App в актуальной версии Telegram.",
-        { class: "notice" },
-      ),
-    );
+    content.append(element("p", "Для подписи откройте Mini App в актуальной версии Telegram.", { class: "notice" }));
   }
-  root.append(
-    element(
-      "p",
-      status.mandate
-        ? `Действует версия ${status.mandate.version} · ${status.mandate.attestation === "owner" ? "ваша подпись" : "подпись Envoy"}`
-        : "Условия ещё не опубликованы.",
-      { class: "hint" },
-    ),
-  );
-  const slots = element("textarea", state.slots.join("\n"), { rows: "4", placeholder: "2026-12-03T10:00" });
-  const timezone = element("input", undefined, { value: state.timezone });
-  const places = element("textarea", state.places.join("\n"), { rows: "3" });
-  const excluded = element("textarea", state.excluded.join("\n"), { rows: "2" });
-  const weight = element("input", undefined, { type: "number", min: "0", max: "100", value: String(state.time_weight) });
-  const reservation = element("input", undefined, {
-    type: "number",
-    step: "0.05",
-    min: String(bounds.reservation.min),
-    max: String(bounds.reservation.max),
-    value: String(state.reservation),
-  });
-  const rounds = element("input", undefined, {
-    type: "number",
-    min: String(bounds.maxRounds.min),
-    max: String(bounds.maxRounds.max),
-    value: String(state.max_rounds),
-  });
-  const confirm = element("input", undefined, { type: "checkbox" });
-  confirm.checked = state.confirm_before_agreeing;
-  const calendar = element("input", undefined, { type: "checkbox" });
-  calendar.checked = state.private_calendar ?? false;
-  const deposit = element("input", undefined, {
-    type: "number",
-    min: String(bounds.deposit.min),
-    max: String(bounds.deposit.max),
-    value: String(state.deposit_stars ?? 0),
-  });
-  field(root, "Удобное время · по одному варианту на строку", slots);
-  field(root, "Часовой пояс", timezone);
-  field(root, "Места · в порядке предпочтения", places);
-  field(root, "Исключённые места", excluded);
-  field(root, "Приоритет времени, % · остаток для места", weight);
-  field(root, "Минимальная оценка предложения · от 0 до 1", reservation);
-  field(root, "Лимит раундов", rounds);
-  root.append(element("label", "Подтверждать каждую встречу вручную"), confirm);
-  root.append(element("label", "Скрывать расписание от собеседника"), calendar);
-  root.append(
-    element(
-      "p",
-      "Данные обеих сторон доступны оператору Envoy.",
-      { class: "hint" },
-    ),
-  );
-  field(root, "Залог в Stars · 0, если залог не нужен", deposit);
-  root.append(element("p", DEPOSIT_WARNING, { class: "notice" }));
-  const messages = element("div", undefined, { class: "hint" });
-  const panel = element("section");
-  root.append(messages, panel);
-
-  const current = (): MeetingState => ({
-    slots: lines(slots.value),
-    timezone: timezone.value.trim(),
-    places: lines(places.value),
-    excluded: lines(excluded.value),
-    time_weight: Number(weight.value),
-    reservation: Number(reservation.value),
-    max_rounds: Number(rounds.value),
-    confirm_before_agreeing: confirm.checked,
-    private_calendar: calendar.checked,
-    deposit_stars: Number(deposit.value),
-  });
-
-  const show = (pending: PendingConfirmation): void => {
-    panel.replaceChildren(element("h3", pending.title), ...pending.details.map((line) => element("p", line)));
-    const sign = element("button", "Подписать на этом устройстве");
-    const cancel = element("button", "Отменить", { class: "secondary" });
-    sign.onclick = async () => {
-      sign.disabled = true;
-      try {
-        const outcome = await app.approve(pending);
-        messages.textContent =
-          outcome.status === "confirmed"
-            ? "Подпись сохранена."
-            : "Связь прервалась. Статус обновлён.";
-        const details = element("details");
-        details.append(
-          element("summary", "Сведения о подписи"),
-          element("pre", JSON.stringify(outcome.active, null, 2)),
-        );
-        panel.replaceChildren(details);
-      } catch (error) {
-        messages.textContent = error instanceof Error ? error.message : "Попробуйте ещё раз.";
-        sign.disabled = false;
+  if (!device.available) {
+    content.append(element("p", "Этот клиент Telegram не поддерживает сохранение черновиков.", { class: "notice" }));
+  } else {
+    actions.append(save);
+    operation(save, async () => {
+      const draft = editor.current();
+      if (![draft.reservation, draft.max_rounds, draft.deposit_stars].every(Number.isFinite)) {
+        throw new Error("Заполните числовые поля в настройках или верните их исходные значения.");
       }
-    };
-    cancel.onclick = () => panel.replaceChildren();
-    panel.append(sign, cancel);
-  };
-
-  const action = (label: string, run: () => Promise<PendingConfirmation>, secondary = false): void => {
-    const button = element("button", label, secondary ? { class: "secondary" } : {});
-    button.onclick = async () => {
-      messages.textContent = "";
-      try {
-        show(await run());
-      } catch (error) {
-        messages.textContent = error instanceof Error ? error.message : "Попробуйте ещё раз.";
+      const edited = feedback.textContent;
+      await app.saveDraft(draft);
+      if (feedback.textContent === edited && JSON.stringify(editor.current()) === JSON.stringify(draft)) {
+        announce("Черновик сохранён на устройстве.");
       }
-    };
-    root.append(button);
-  };
-
-  const save = element("button", "Сохранить черновик", { class: "secondary" });
-  save.onclick = async () => {
-    const errors = validate(current());
-    await app.saveDraft(current());
-    messages.textContent = errors.length ? errors.join("\n") : "Черновик сохранён на устройстве.";
-  };
-  root.append(save);
+    });
+  }
   if (app.mode === "sign") {
-    if (!status.enrolled) action("Создать ключ владельца", () => app.prepareEnroll());
-    action("Подписать и опубликовать", () => app.preparePublish(current()));
-    if (status.mandate?.attestation === "platform") action("Опубликовать с моей подписью", () => app.prepareCopy(), true);
-    action("Делегировать агенту", () => app.prepare("delegate"), true);
-    if (status.delegation) action("Отозвать ключ агента", () => app.prepare("revoke_key"), true);
+    actions.append(publish);
+    operation(publish, async () => {
+      const draft = editor.current();
+      buildMandate(draft);
+      const signDraft = async () => {
+        confirm(await app.preparePublish(draft), "Подписать и опубликовать", "Условия опубликованы.", [review(draft)]);
+      };
+      if (app.status?.enrolled) {
+        await withKey(signDraft);
+      } else {
+        showDialog("Проверка условий", [review(draft)], "Создать ключ и продолжить", () => withKey(signDraft));
+      }
+    });
   }
+  renderStatus(initial);
+  content.append(draftHeading, editor.node, agent);
+  root.append(controls, dialog);
 }
 
-void start();
+void start(document.getElementById("app")!);
