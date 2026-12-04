@@ -102,6 +102,22 @@ describe("shared vectors", () => {
     expect(DEPOSIT_WARNING).toContain("не возврат суммы залога");
   });
 
+  it("rejects calendar dates that would silently roll into a different day", () => {
+    expect(() => buildMandate({ ...STATE, slots: ["2026-02-30T10:00"] })).toThrow("Проверьте дату и время");
+  });
+
+  it("explains how to correct an unknown time zone", () => {
+    expect(() => buildMandate({ ...STATE, timezone: "unknown" })).toThrow("Укажите часовой пояс");
+  });
+
+  it("rejects a time skipped by the daylight-saving transition", () => {
+    expect(() => zonedIso("2026-03-29T02:30", "Europe/Berlin")).toThrow("не существует");
+  });
+
+  it("requires a whole number of negotiation rounds", () => {
+    expect(() => buildMandate({ ...STATE, max_rounds: 2.5 })).toThrow("Укажите лимит раундов");
+  });
+
   it("builds the meeting mandate the server validates", () => {
     expect(buildMandate(STATE)).toEqual(vectors.meeting.mandate);
   });
@@ -177,6 +193,22 @@ describe("owner signing", () => {
     const confirms = server.requests.filter((r) => r.url.endsWith("/signature"));
     expect(confirms).toHaveLength(2);
     expect(new Set(confirms.map((r) => r.body)).size).toBe(1);
+  });
+
+  it("reports missing active status when the signature succeeds but refreshing fails", async () => {
+    const { server, secure } = build();
+    const app = new MiniApp(
+      new ApiClient("https://envoy.example", "x", async (url, init) => {
+        if (url.endsWith("/active") && server.active.enrolled) throw new TypeError("offline");
+        return server.fetch(url, init);
+      }),
+      new OwnerKey(secure),
+      new DraftStore(new MemoryStore(), new MemoryStore()),
+    );
+    await app.init();
+    const outcome = await app.approve(await app.prepareEnroll());
+    expect(outcome.status).toBe("confirmed");
+    expect(outcome.active).toBeNull();
   });
 
   it("reports unknown status when every retry fails and refreshes from the server", async () => {

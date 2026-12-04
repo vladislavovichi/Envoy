@@ -226,9 +226,19 @@ class OwnerApi:
         await self._store.put_challenge(challenge)
         return SigningChallenge(challenge_id, challenge.purpose, payload, challenge.expires_at)
 
-    async def _draft(self, owner: OwnerId, params: Mapping[str, Any]) -> StoredMandate:
+    async def _active_for_preview(
+        self, owner: OwnerId, params: Mapping[str, Any]
+    ) -> StoredMandate | None:
+        active = await self._mandates.active(owner)
+        actual = None if active is None else str(active.id)
+        if "expected_mandate_id" in params and params["expected_mandate_id"] != actual:
+            raise SigningRejected("stale_version")
+        return active
+
+    async def _draft(
+        self, owner: OwnerId, params: Mapping[str, Any], active: StoredMandate | None
+    ) -> StoredMandate:
         if params.get("copy_active"):
-            active = await self._mandates.active(owner)
             if active is None:
                 raise SigningRejected("no_active_mandate")
             return await self._mandates.save_draft(owner, active.mandate, self._rng.token_bytes(32))
@@ -264,15 +274,15 @@ class OwnerApi:
                     raise SigningRejected("already_enrolled")
                 return enroll_bytes(owner, key, challenge, nonce), {"public_key": key}
             case "mandate":
-                draft = await self._draft(owner, params)
-                active = await self._mandates.active(owner)
+                active = await self._active_for_preview(owner, params)
+                draft = await self._draft(owner, params, active)
                 expected = None if active is None else active.version
                 payload = mandate_bytes(
                     owner, draft.id, draft.version, draft.mandate, challenge, nonce
                 )
                 return payload, {"mandate_id": draft.id, "expected_version": expected}
             case "delegate":
-                delegation = await self._delegation(owner)
+                delegation = await self._delegation(owner, params)
                 return delegation_bytes(delegation), {"delegation": delegation_map(delegation)}
             case "escalation":
                 return await self._escalation(owner, params, challenge, nonce)
@@ -284,9 +294,9 @@ class OwnerApi:
                 payload = revoke_key_bytes(owner, current.agent_key, revision, challenge, nonce)
                 return payload, {"agent_key": current.agent_key}
 
-    async def _delegation(self, owner: OwnerId) -> Delegation:
+    async def _delegation(self, owner: OwnerId, params: Mapping[str, Any]) -> Delegation:
         key = await self._store.owner_key(owner)
-        active = await self._mandates.active(owner)
+        active = await self._active_for_preview(owner, params)
         if key is None:
             raise SigningRejected("not_enrolled")
         if active is None or active.attestation != "owner":

@@ -3,6 +3,8 @@ import { TelegramStore, type TelegramStorageApi } from "./storage";
 export interface TelegramWebApp {
   initData: string;
   version: string;
+  colorScheme?: "light" | "dark";
+  onEvent?(event: "themeChanged", callback: () => void): void;
   isVersionAtLeast(version: string): boolean;
   ready(): void;
   SecureStorage?: TelegramStorageApi;
