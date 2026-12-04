@@ -13,6 +13,7 @@ from pydantic import SecretStr
 from pydantic_settings import DotEnvSettingsSource, EnvSettingsSource
 
 from envoy.app.settings import DatabaseSettings, Settings, configured_secrets
+from envoy.persistence.local_postgres import LocalPostgres
 
 DEPLOYMENT_DEFAULTS = {
     "journal_store": "postgres",
@@ -43,10 +44,19 @@ def write_file(path: Path, content: str, mode: int, updates: dict[str, str] | No
         temporary.unlink(missing_ok=True)
 
 
-def initialize_database() -> None:
+def configured_local_postgres() -> LocalPostgres | None:
+    if DatabaseSettings(_env_file=None).database_url is not None:
+        return None
+    directory = Path.cwd()
+    password = dotenv_values(directory / ".env", interpolate=False).get(
+        "ENVOY_LOCAL_POSTGRES_PASSWORD"
+    )
+    return LocalPostgres(directory, password) if password is not None else None
+
+
+def configure_database(*, initialize: bool) -> None:
     from fcntl import LOCK_EX, flock
 
-    from envoy.persistence.local_postgres import start_postgres
     from envoy.persistence.provision import prepare_database
 
     directory = Path.cwd()
@@ -54,24 +64,24 @@ def initialize_database() -> None:
     directory_fd = os.open(directory, os.O_RDONLY)
     try:
         flock(directory_fd, LOCK_EX)
-        dotenv = dotenv_values(env_path, interpolate=False)
-        password = dotenv.get("ENVOY_LOCAL_POSTGRES_PASSWORD")
-        external_url = DatabaseSettings(_env_file=None).database_url
-        if external_url is None and password is None:
+        postgres = configured_local_postgres()
+        if postgres is None:
+            if not initialize:
+                return
             external_url = DatabaseSettings().database_url
-        if external_url is not None:
-            asyncio.run(prepare_database(external_url.get_secret_value()))
-            return
-
-        if password is None:
+            if external_url is not None:
+                asyncio.run(prepare_database(external_url.get_secret_value()))
+                return
             password = token_hex(32)
             write_file(
                 env_path, existing_text(env_path), 0o600, {"local_postgres_password": password}
             )
+            postgres = LocalPostgres(directory, password)
         typer.echo("Starting local PostgreSQL with Docker Compose...")
-        url = start_postgres(directory, password)
-        asyncio.run(prepare_database(url))
-        if dotenv.get("ENVOY_DATABASE_URL") != url:
+        url = postgres.start()
+        if initialize:
+            asyncio.run(prepare_database(url))
+        if dotenv_values(env_path, interpolate=False).get("ENVOY_DATABASE_URL") != url:
             write_file(env_path, existing_text(env_path), 0o600, {"database_url": url})
     finally:
         os.close(directory_fd)
