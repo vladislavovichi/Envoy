@@ -26,12 +26,9 @@ function field(label: string, control: HTMLInputElement | HTMLTextAreaElement, h
   return node;
 }
 
-function section(title: string, description?: string): HTMLElement {
+function section(title: string): HTMLElement {
   const node = element("section", undefined, { class: "section" });
-  const intro = element("div", undefined, { class: "section-intro" });
-  intro.append(element("h2", title));
-  if (description !== undefined) intro.append(element("p", description, { class: "muted" }));
-  node.append(intro);
+  node.append(element("h2", title));
   return node;
 }
 
@@ -60,7 +57,7 @@ function orderedFields(
       input.setAttribute("aria-label", `${label} ${index + 1}`);
       const actions = element("div", undefined, { class: "row-actions" });
       const move = (offset: number, title: string, symbol: string): HTMLButtonElement => {
-        const action = button(symbol, "icon-button");
+        const action = button(symbol, "icon-button move-button");
         action.setAttribute("aria-label", `${title} ${label.toLowerCase()} ${index + 1}`);
         action.disabled = inputs[index + offset] === undefined;
         action.onclick = () => {
@@ -133,8 +130,8 @@ export function meetingEditor(state: MeetingState, onChange: () => void): {
   const node = element("div", undefined, { class: "meeting-editor" });
   const slots = orderedFields(state.slots, "time", onChange);
   const places = orderedFields(state.places, "place", onChange);
-  const timeSection = section("Когда", "Сверху — самый удобный вариант.");
-  const placeSection = section("Где", "Сверху — самое удобное место.");
+  const timeSection = section("Время");
+  const placeSection = section("Места");
   const timezone = element("input", undefined, {
     id: "timezone", value: state.timezone, spellcheck: "false", autocapitalize: "none", list: "timezones",
   });
@@ -147,8 +144,7 @@ export function meetingEditor(state: MeetingState, onChange: () => void): {
   timeSection.append(timeFields);
   placeSection.append(places.node);
 
-  const grid = element("div", undefined, { class: "meeting-grid" });
-  grid.append(timeSection, placeSection);
+
 
   const rules = section("Правила встречи");
   const confirm = toggle("Подтверждать встречу вручную", "Агент спросит вас перед согласованием.", state.confirm_before_agreeing);
@@ -189,7 +185,8 @@ export function meetingEditor(state: MeetingState, onChange: () => void): {
   depositContent.append(field("Сумма в Stars", deposit, "Укажите 0, если залог не нужен."), element("p", DEPOSIT_WARNING, { class: "notice" }));
   depositSection.append(depositContent);
   rules.append(preferences, depositSection);
-  node.append(grid, rules);
+  const priority = element("p", "Расположите время и места в порядке предпочтения.", { class: "muted priority-hint" });
+  node.append(priority, timeSection, placeSection, rules);
   node.addEventListener("input", onChange);
 
   return {
