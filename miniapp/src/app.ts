@@ -70,10 +70,13 @@ export class MiniApp {
     return { challenge, title: TITLES.enroll, details: [`Отпечаток ключа — ${publicKey.slice(0, 16)}…`] };
   }
 
-  async preparePublish(state: MeetingState): Promise<PendingConfirmation> {
+  async preparePublish(
+    state: MeetingState,
+    current = this.status?.mandate ?? null,
+    defaultTimezone = state.timezone,
+  ): Promise<PendingConfirmation> {
     this.requireSigning();
-    const body = buildMandate(state);
-    const current = this.status?.mandate ?? null;
+    const body = buildMandate(state, current?.body, defaultTimezone);
     const challenge = await this.api.challenge("mandate", { body, expected_mandate_id: current?.id ?? null });
     return {
       challenge,

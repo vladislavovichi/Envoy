@@ -47,9 +47,9 @@ function card(event: Meeting, zone: string, now: Date, featured: boolean): HTMLE
   const row = element("summary");
   const title = element("strong", event.place || "Встреча");
   const start = element("time", time(event.start, zone), { datetime: event.start });
-  const info = element("span", `Чат · ${event.chat_id}`);
+  const info = element("small", `Чат ${event.chat_id}`, { class: "meeting-meta" });
   if (featured) {
-    const date = element("b", dateLabel(event.start, zone, now).join(" · "));
+    const date = element("span", dateLabel(event.start, zone, now).join(" · "), { class: "hero-date" });
     date.prepend(icon("calendar", 17));
     if (event.end) info.append(` · ${Math.round((Date.parse(event.end) - Date.parse(event.start)) / 60000)} мин`);
     row.append(date, start, title, info);
@@ -59,7 +59,10 @@ function card(event: Meeting, zone: string, now: Date, featured: boolean): HTMLE
     text.append(title, info);
     row.append(start, text);
   }
-  if (event.reminder) row.append(icon("bell", 17));
+  const indicators = element("span", undefined, { class: "meeting-indicators" });
+  if (event.reminder) indicators.append(icon("bell", 17));
+  indicators.append(icon("chevron", 16));
+  row.append(indicators);
   item.append(row, element("p", meetingTimes(event.start, event.end, zone)));
   item.append(element("p", event.reminder
     ? `Напоминание в ЛС · ${day(event.reminder, zone)} ${time(event.reminder, zone)}`
@@ -67,26 +70,24 @@ function card(event: Meeting, zone: string, now: Date, featured: boolean): HTMLE
   return item;
 }
 
-export function meetingsPanel(api: ApiClient, initials: string, edit: () => void, profile: () => void) {
+export function meetingsPanel(api: ApiClient, edit: () => void) {
   const panel = element("section", undefined, { class: "content meetings-panel" });
-  const brand = element("header", undefined, { class: "brand" });
-  const refresh = button("", "icon-button");
+  const refresh = button("", "secondary");
   refresh.setAttribute("aria-label", "Обновить встречи");
   refresh.append(icon("refresh", 19));
-  const avatar = button(initials, "avatar");
-  if (!initials) avatar.append(icon("person"));
-  avatar.setAttribute("aria-label", "Профиль");
-  avatar.onclick = profile;
-  brand.append(element("strong", "Envoy"), refresh, avatar);
   const header = element("div", undefined, { class: "agenda-title" });
+  const heading = element("div");
+  const actions = element("div", undefined, { class: "agenda-actions" });
   const add = button("", "primary");
   add.append(icon("plus"));
   add.setAttribute("aria-label", "Задать условия встречи");
   add.onclick = edit;
   const status = element("p", undefined, { class: "muted", role: "status" });
-  header.append(element("h1", "Мои встречи"), add, status);
+  heading.append(element("h1", "Мои встречи"), status);
+  actions.append(refresh, add);
+  header.append(heading, actions);
   const body = element("div");
-  panel.append(brand, header, body);
+  panel.append(header, body);
   let revision = 0;
   let week: Week = "all";
 
@@ -95,7 +96,7 @@ export function meetingsPanel(api: ApiClient, initials: string, edit: () => void
     const [first, ...rest] = filterMeetings(events, zone, week, now);
     body.replaceChildren();
     if (first) body.append(card(first, zone, now, true));
-    const filters = element("div", undefined, { class: "week-filter" });
+    const filters = element("div", undefined, { class: "week-filter", role: "group", "aria-label": "Период" });
     for (const [key, label] of [["this", "Эта неделя"], ["next", "Следующая"], ["all", "Все"]] as const) {
       const tab = button(label, "text-button");
       tab.setAttribute("aria-pressed", String(key === week));
