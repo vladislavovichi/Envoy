@@ -68,6 +68,7 @@ from envoy.ports.rng import Rng, SeededRng, SystemRng
 from envoy.protocol.delegation import fingerprint_description
 from envoy.protocol.limits import ProtocolLimits
 from envoy.telegram.adapter import AiogramAdapter
+from envoy.telegram.formatting import heading_entities
 from envoy.telegram.memory import FakeTransport
 from envoy.telegram.outbound import OutboundQueue, QueuedWidgetTransport
 from envoy.telegram.ports import (
@@ -114,6 +115,8 @@ class QueuedSender:
         thread_id: int | None = None,
         entities: tuple[TextEntity, ...] = (),
     ) -> SentMessage:
+        if not entities and business_connection_id is None:
+            entities = heading_entities(text)
         sent = await self._queue.submit(
             chat_id,
             text,
@@ -141,7 +144,11 @@ class QueuedSender:
         await self._queue.call(
             chat_id,
             lambda: editor.edit_message(
-                chat_id, message_id, text, reply_markup=reply_markup, entities=entities
+                chat_id,
+                message_id,
+                text,
+                reply_markup=reply_markup,
+                entities=entities or heading_entities(text),
             ),
         )
 
@@ -277,21 +284,16 @@ def _telegram_startup(
     surface: TelegramSurface,
     raw_sender: MessageSender,
     signing_key: SigningKey,
-    managed: ManagedBotFlow | None,
 ) -> list[Callable[[], Awaitable[None]]]:
     if isinstance(raw_sender, AiogramAdapter):
         profile = load_profile()
         if profile is None:
             return []
         description = profile.description
-        names = ["start", "menu", "draft"]
         if pipeline.agent_flow is not None:
-            names.append("agent")
             suffix = fingerprint_description(signing_key.public(), "")
             description = description[: 512 - len(suffix)].rstrip() + suffix
-        if managed is not None:
-            names.append("mybot")
-        commands = {name: hint for name, hint in profile.commands.items() if name in names}
+        commands = {"start": profile.commands.get("start", "Начать работу с Envoy")}
 
         hooks: list[Callable[[], Awaitable[None]]] = [
             partial(_publish_telegram_setting, raw_sender.set_private_commands, commands),
@@ -640,7 +642,7 @@ def build_application(
                 resources,
                 summary_settings,
             ),
-            *_telegram_startup(settings, pipeline, surface, raw_sender, signing_key, managed),
+            *_telegram_startup(settings, pipeline, surface, raw_sender, signing_key),
             *startup,
         ],
         ticks=ticks,

@@ -59,6 +59,7 @@ def settings(url: str, bot: int, owner: int, seed: int, api: str) -> Settings:
         master_key=f"{seed + 1:02x}" * 32,
         owner_ids=frozenset({owner}),
         default_timezone="UTC",
+        miniapp_url=None,
         agent_protocol=True,
         agent_session_rate=600,
         agent_pair_rate=600,

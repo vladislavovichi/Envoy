@@ -34,6 +34,10 @@ export interface AdminSettings extends SummarySettings {
 
 export type AccessRole = "user" | "admin";
 
+type Subscription =
+  | { included: true }
+  | { included: false; active: boolean; expires_at: string | null; price: number };
+
 export interface DirectoryUser {
   user_id: number;
   name: string | null;
@@ -116,6 +120,14 @@ export class ApiClient {
 
   calendar(): Promise<{ connected: boolean }> {
     return this.request("/miniapp/profile/calendar");
+  }
+
+  subscription(): Promise<Subscription> {
+    return this.request("/miniapp/profile/subscription", { cache: "no-store" });
+  }
+
+  paySubscription(): Promise<Subscription> {
+    return this.request("/miniapp/profile/subscription", { method: "POST" });
   }
 
   connectCalendar(url: string, login: string, password: string): Promise<{ connected: boolean }> {

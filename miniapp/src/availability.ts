@@ -207,8 +207,10 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
       overnightLabel.append(overnight, "Окончание на следующий день");
       const remove = button("×", "icon-button");
       remove.setAttribute("aria-label", `Удалить время ${sequence}`);
+      const actions = element("div", undefined, { class: "day-time-actions" });
+      actions.append(overnightLabel, remove);
       const row = element("div", undefined, { class: "day-time" });
-      row.append(field("Время начала", input), field("Время окончания", end), remove, overnightLabel);
+      row.append(field("Начало", input), field("Окончание", end), actions);
       const entry = { index, input, end, overnight, row };
       entries.push(entry);
       fields.append(row);
