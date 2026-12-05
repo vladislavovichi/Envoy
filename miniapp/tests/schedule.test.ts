@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calendarDay, dayChoices, replaceDaySlots, slotError, splitSlot, weekStart } from "../src/schedule";
+import { calendarDay, dayChoices, replaceDaySlots, slotError, slotIssue, splitSlot, weekStart } from "../src/schedule";
 
 describe("time editor", () => {
   it("uses the meeting timezone at midnight and across New Year", () => {
@@ -58,5 +58,12 @@ describe("time editor", () => {
     expect(slotError("2026-12-12T23:03", "Europe/Moscow", now)).toMatch(/прошло/);
     expect(slotError("2026-12-12T23:04", "Europe/Moscow", now)).toBe("");
     expect(slotError("2027-03-28T02:30", "Europe/Berlin", now)).toMatch(/не существует/);
+  });
+
+  it("allows an unchanged signed slot while rejecting new past times and duplicates", () => {
+    const old = "2000-01-03T10:00/11:00";
+    expect(slotIssue([old], "Europe/Moscow", [old])).toBeUndefined();
+    expect(slotIssue([old, "2000-01-03T11:00"], "Europe/Moscow", [old])?.index).toBe(1);
+    expect(slotIssue([old, old], "Europe/Moscow", [old])?.message).toContain("уже добавлено");
   });
 });
