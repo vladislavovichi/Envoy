@@ -449,14 +449,25 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .day-sheet-body h2 { font-size: clamp(1.19rem, 5.2vw, 1.55rem); padding-right: 36px; font-weight: 750; line-height: 1.2; }
 .day-sheet-body > .muted { margin-top: 4px; }
 .day-close { position: absolute; top: 17px; right: 7px; }
-.day-fields { display: grid; gap: 10px; margin-block: 16px 12px; }
-.day-time { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) 44px; align-items: end; gap: 5px; }
+.day-fields { display: grid; gap: 12px; margin-block: 16px 12px; }
+.day-time { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) 44px; align-items: end; gap: 8px; }
+.day-time + .day-time { padding-top: 12px; border-top: 1px solid var(--line); }
+.day-time-actions { display: contents; }
 .day-fields-new .day-time:only-child { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.day-fields-new .day-time:only-child > button { display: none; }
+.day-fields-new .day-time:only-child .icon-button { display: none; }
 .day-time .field label { color: var(--ink); font-size: .9rem; }
-.day-time input[type="time"] { text-align: left; border-color: var(--line); border-radius: var(--radius); }
+.day-time input[type="time"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  max-width: 100%;
+  padding-inline: 8px;
+  text-align: left;
+  border-color: var(--line);
+  border-radius: var(--radius);
+}
 .day-time input::-webkit-date-and-time-value { text-align: left; }
-.day-time > button { min-height: 48px; }
+.day-time .icon-button { grid-column: 3; grid-row: 1; min-height: 48px; }
 .day-overnight { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: .9rem; }
 .day-more { width: 100%; margin: 0; padding-inline: 12px; text-align: left; background: var(--tint); border-radius: var(--radius); }
 .day-sheet-body .feedback:not(:empty) { margin-top: 8px; }
@@ -589,4 +600,7 @@ details[open] > summary .meeting-indicators svg:last-child { transform: rotate(1
   .field-grid { grid-template-columns: minmax(0, 1fr); }
   .action-content .actions button { flex-basis: 7rem; padding-inline: 4px; font-size: .82rem; }
   .availability-row { grid-template-columns: 4.6rem minmax(0, 1fr) 12px; }
+  .day-time { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 4px; }
+  .day-time-actions { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .day-time .icon-button { flex: none; min-height: 44px; }
 }

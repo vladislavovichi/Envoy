@@ -25,7 +25,7 @@ def settings(**kwargs):
 
 
 TOKEN = "123456:TEST"
-PANEL_URL = "https://envoy.example.org/app/?lang=ru&view=admin"
+APP_URL = "https://envoy.example.org/app/?lang=ru#draft"
 
 
 def authorization(user_id, *, age=timedelta()):
@@ -39,7 +39,28 @@ def authorization(user_id, *, age=timedelta()):
     return {"Authorization": f"tma {data}"}
 
 
-async def test_miniapp_admin_rights_and_live_settings(unused_tcp_port_factory) -> None:
+async def start_ready(app, monkeypatch):
+    ready = asyncio.Event()
+    original_updates = app.updates.updates
+
+    async def updates():
+        ready.set()
+        async for update in original_updates():
+            yield update
+
+    monkeypatch.setattr(app.updates, "updates", updates)
+    task = asyncio.create_task(app.runtime.run())
+    try:
+        await asyncio.wait_for(ready.wait(), timeout=5)
+    except BaseException:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await app.close()
+        raise
+    return task
+
+
+async def test_miniapp_admin_rights_and_live_settings(unused_tcp_port_factory, monkeypatch) -> None:
     miniapp_port, metrics_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     app = build_application(
         settings(
@@ -47,33 +68,29 @@ async def test_miniapp_admin_rights_and_live_settings(unused_tcp_port_factory) -
             bot_token=TOKEN,
             miniapp_port=miniapp_port,
             metrics_port=metrics_port,
-            miniapp_url="https://envoy.example.org/app/?lang=ru#draft",
+            miniapp_url=APP_URL,
             grafana_url="https://monitor.example.org/d/envoy",
             summary_hour=18,
         )
     )
     processor = app.pipeline.processor
     transport = app.updates
-    task = asyncio.create_task(app.runtime.run())
+    task = await start_ready(app, monkeypatch)
     endpoint = f"http://127.0.0.1:{miniapp_port}/miniapp/admin/settings"
     try:
-        await processor.process(CallbackUpdate(1, "1", 42, 42, None, "personal:admin_invite"))
-        command = transport.sent[-1].message.text.splitlines()[-1]
-        await processor.process(MessageUpdate(2, 43, 43, text=command))
-        await processor.process(CallbackUpdate(3, "3", 43, 43, None, "personal:settings"))
-        assert any(
-            button.web_app_url == PANEL_URL
-            for row in transport.sent[-1].reply_markup.buttons
-            for button in row
-        )
-        await processor.process(CallbackUpdate(4, "4", 99, 99, None, "personal:settings"))
-        assert all(
-            button.web_app_url != PANEL_URL
-            for row in transport.sent[-1].reply_markup.buttons
-            for button in row
-        )
-
         async with aiohttp.ClientSession() as client:
+            async with client.post(
+                endpoint.removesuffix("/settings") + "/invites",
+                headers=authorization(42),
+                json={"username": "next_admin"},
+            ) as response:
+                assert response.status == 200
+                command = (await response.json())["command"]
+            await processor.process(MessageUpdate(2, 43, 43, text=command, username="next_admin"))
+            assert transport.sent[-1].message.text.startswith("Права администратора получены")
+            assert transport.sent[-1].reply_markup.buttons[0][0].web_app_url == APP_URL
+            await processor.process(CallbackUpdate(3, "3", 43, 43, None, "personal:settings"))
+            assert transport.sent[-1].reply_markup.buttons[0][0].web_app_url == APP_URL
 
             async def request(method="GET", headers=None, body=None):
                 async with client.request(method, endpoint, headers=headers, json=body) as response:
@@ -189,30 +206,41 @@ async def test_admin_picker_grants_and_revokes_without_a_mandate(unused_tcp_port
         await app.close()
 
 
-async def test_reset_admin_invites_keeps_current_admins(unused_tcp_port) -> None:
+async def test_reset_admin_invites_keeps_current_admins(unused_tcp_port, monkeypatch) -> None:
     app = build_application(settings(owner_ids={42}, bot_token=TOKEN, miniapp_port=unused_tcp_port))
     processor = app.pipeline.processor
-    task = asyncio.create_task(app.runtime.run())
+    task = await start_ready(app, monkeypatch)
     base = f"http://127.0.0.1:{unused_tcp_port}/miniapp/admin"
 
-    async def invite(i):
-        await processor.process(CallbackUpdate(i, str(i), 42, 42, None, "personal:admin_invite"))
-        return app.updates.sent[-1].message.text.splitlines()[-1]
+    async def invite(client, username):
+        async with client.post(
+            base + "/invites", headers=authorization(42), json={"username": username}
+        ) as res:
+            assert res.status == 200
+            return (await res.json())["command"]
 
     try:
-        await processor.process(MessageUpdate(2, 43, 43, text=await invite(1)))
-        old = await invite(3)
         async with aiohttp.ClientSession() as client:
+            await processor.process(
+                MessageUpdate(
+                    2, 43, 43, username="next_admin", text=await invite(client, "next_admin")
+                )
+            )
+            old = await invite(client, "other_admin")
             async with client.delete(base + "/invites", headers=authorization(44)) as res:
                 assert res.status == 403
             async with client.delete(base + "/invites", headers=authorization(43)) as res:
                 assert res.status == 200
-            await processor.process(MessageUpdate(4, 44, 44, text=old))
+            await processor.process(MessageUpdate(4, 44, 44, username="other_admin", text=old))
             async with client.get(base + "/settings", headers=authorization(44)) as res:
                 assert res.status == 403
             async with client.get(base + "/settings", headers=authorization(43)) as res:
                 assert res.status == 200
-            await processor.process(MessageUpdate(6, 44, 44, text=await invite(5)))
+            await processor.process(
+                MessageUpdate(
+                    6, 44, 44, username="other_admin", text=await invite(client, "other_admin")
+                )
+            )
             async with client.get(base + "/settings", headers=authorization(44)) as res:
                 assert res.status == 200
     finally:
@@ -221,13 +249,15 @@ async def test_reset_admin_invites_keeps_current_admins(unused_tcp_port) -> None
         await app.close()
 
 
-async def test_username_invite_only_grants_matching_account_then_revokes(unused_tcp_port):
+async def test_username_invite_only_grants_matching_account_then_revokes(
+    unused_tcp_port, monkeypatch
+):
     app = build_application(settings(owner_ids={42}, bot_token=TOKEN, miniapp_port=unused_tcp_port))
     processor = app.pipeline.processor
-    task = asyncio.create_task(app.runtime.run())
+    task = await start_ready(app, monkeypatch)
     base = f"http://127.0.0.1:{unused_tcp_port}/miniapp/admin"
     try:
-        await processor.process(MessageUpdate(1, 42, 42, text="/menu"))
+        await processor.process(MessageUpdate(1, 42, 42, text="/start"))
         async with aiohttp.ClientSession() as client:
             owner = authorization(42)
             payload = {"username": "@New_User"}
@@ -258,19 +288,20 @@ async def test_username_invite_only_grants_matching_account_then_revokes(unused_
 
 @pytest.mark.parametrize("backend", ["memory", "postgres"])
 async def test_member_access_and_promotion_are_separate(
-    backend, pg_url, pg_session_factory, unused_tcp_port
+    backend, pg_url, pg_session_factory, unused_tcp_port, monkeypatch
 ):
     app = build_application(
         settings(
             owner_ids={42},
             bot_token=TOKEN,
             miniapp_port=unused_tcp_port,
+            miniapp_url=APP_URL,
             journal_store=backend,
             database_url=pg_url,
         )
     )
     processor = app.pipeline.processor
-    task = asyncio.create_task(app.runtime.run())
+    task = await start_ready(app, monkeypatch)
     base = f"http://127.0.0.1:{unused_tcp_port}/miniapp"
     try:
         await processor.process(MessageUpdate(1, 55, 55, text="/start", username="first"))
@@ -293,12 +324,10 @@ async def test_member_access_and_promotion_are_separate(
             await check("admin/members/42", 403, owner, "DELETE")
             await processor.process(CallbackUpdate(2, "2", 55, 55, None, "personal:settings"))
             settings_card = app.updates.sent[-1]
-            assert "Настройки" in settings_card.message.text
-            assert not any(
-                b.data == "personal:admin_invite"
-                for row in settings_card.reply_markup.buttons
-                for b in row
-            )
+            [row] = settings_card.reply_markup.buttons
+            [open_app] = row
+            assert open_app.text == "Открыть Mini App"
+            assert open_app.web_app_url == APP_URL
             await check("admin/users/55", 200, owner, "PUT")
             await check("admin/settings", 200)
             await check("admin/users/55", 200, owner, "DELETE")

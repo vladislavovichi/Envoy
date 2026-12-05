@@ -35,7 +35,7 @@ function explain(error: unknown): string {
   }
   if (error instanceof ApiError) {
     if (error.reason === "subscription_required") {
-      return "Для редактирования условий встречи нужна активная подписка. Оплатите её в чате с Envoy.";
+      return "Для редактирования условий нужна активная подписка. Откройте раздел «Профиль».";
     }
     if (error.status === 401 || error.status === 403) {
       return "Откройте Mini App заново из чата с ботом владельца.";
@@ -183,6 +183,50 @@ async function start(root: HTMLElement): Promise<void> {
   account.append(element("h2", name || "Пользователь Telegram"));
   if (user?.username) account.append(element("p", "@" + user.username, { class: "muted" }));
   identity.append(avatar, account);
+  const business = disclosure("Telegram Business");
+  const commands = element("p");
+  commands.append("В чате с собеседником отправьте ", element("code", "/envoy"),
+    ", чтобы начать переговоры, или ", element("code", "/stop"), ", чтобы их остановить.");
+  business.append(
+    element("p", "Откройте настройки Telegram → Telegram для бизнеса → Чат-боты. Добавьте Envoy, выберите чаты и разрешите боту отвечать от вашего имени."),
+    commands,
+  );
+  const subscription = disclosure("Подписка");
+  const status = element("p", "Проверяем подписку…", { role: "status" });
+  const pay = button("Тестовая оплата", "primary");
+  pay.hidden = true;
+  const retrySubscription = button("Повторить");
+  retrySubscription.hidden = true;
+  subscription.append(status, pay, retrySubscription);
+  async function loadSubscription(activate = false): Promise<void> {
+    pay.disabled = true;
+    retrySubscription.hidden = true;
+    try {
+      const state = activate ? await api.paySubscription() : await api.subscription();
+      pay.hidden = state.included || state.active;
+      if (state.included) {
+        status.textContent = "Доступ уже предоставлен.";
+      } else if (state.active && state.expires_at) {
+        status.textContent = `Подписка активна до ${formatDate(state.expires_at, DAY)}.`;
+      } else {
+        status.textContent = `${state.price} ₽ в месяц. В тестовом режиме деньги не списываются.`;
+        pay.textContent = `Тестовая оплата · ${state.price} ₽`;
+      }
+      if (activate && await editorLoad === undefined) editorLoad = undefined;
+    } catch (error) {
+      status.textContent = explain(error);
+      retrySubscription.hidden = !pay.hidden;
+    } finally {
+      pay.disabled = false;
+    }
+  }
+  subscription.ontoggle = () => {
+    if (!subscription.open) return;
+    subscription.ontoggle = null;
+    void loadSubscription();
+  };
+  pay.onclick = () => void loadSubscription(true);
+  retrySubscription.onclick = () => void loadSubscription();
   const connection = disclosure("Яндекс Календарь");
   connection.ontoggle = () => {
     if (!connection.open) return;
@@ -191,7 +235,7 @@ async function start(root: HTMLElement): Promise<void> {
     connection.append(loading);
     void showCalendar(connection, loading, api);
   };
-  profile.append(element("h1", "Профиль", { class: "page-header" }), identity, connection);
+  profile.append(element("h1", "Профиль", { class: "page-header" }), identity, business, subscription, connection);
   const meetings = meetingsPanel(api, () => select(editor));
   const views: { label: string; panel: HTMLElement; tab: HTMLButtonElement }[] = [];
   let selected: HTMLElement | undefined;

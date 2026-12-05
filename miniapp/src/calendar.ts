@@ -2,7 +2,7 @@ import { ApiClient, ApiError } from "./api";
 import { button, element, field } from "./editor";
 
 const errors: Record<string, string> = {
-  subscription_required: "Для подключения нужна активная подписка. Оплатите её в чате с Envoy.",
+  subscription_required: "Для подключения нужна активная подписка. Откройте раздел «Профиль».",
   invalid_calendar: "Проверьте ссылку CalDAV, логин и пароль приложения.",
   calendar_unavailable: "Не удалось проверить календарь. Проверьте ссылку и доступ в Яндексе.",
 };

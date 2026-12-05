@@ -202,8 +202,7 @@ async def test_read_only_connection_cannot_start_a_meeting_and_disconnect_frees_
 
 
 async def test_subscription_unlocks_personal_bot_and_expires() -> None:
-    miniapp_url = "https://envoy.example.org/app/"
-    harness = build_harness(paid=True, owner_ids=frozenset({USER + 1}), miniapp_url=miniapp_url)
+    harness = build_harness(paid=True, owner_ids=frozenset({USER + 1}))
     await connect(harness)
     await private(harness, "/start")
     assert "199 ₽" in harness.transport.messages[-1].text
@@ -228,10 +227,6 @@ async def test_subscription_unlocks_personal_bot_and_expires() -> None:
     await private(harness, text)
     await callback(harness, harness.transport.sent[-1].reply_markup.buttons[0][0].data)
     assert await mandates.active(owner_for_user(USER)) is not None
-    await private(harness, "/draft")
-    assert (
-        harness.transport.sent[-1].reply_markup.buttons[0][0].web_app_url == miniapp_url + "#draft"
-    )
     await harness.feed(
         harness.business(USER, "/envoy", chat_id=10, connection_id=f"personal-{USER}")
     )
@@ -397,42 +392,41 @@ async def test_calendar_timeout_does_not_consume_approval(mocker) -> None:
     assert not harness.transport.checklists
 
 
-@pytest.mark.parametrize("invited", [False, True])
-async def test_admin_can_open_the_personal_cabinet_and_create_a_meeting_draft(invited) -> None:
-    first_admin = USER + 1 if invited else USER
-    editor_url = "https://envoy.example.org/app/"
-    harness = build_harness(paid=True, owner_ids=frozenset({first_admin}), miniapp_url=editor_url)
-    if invited:
-        await callback(harness, "personal:admin_invite", first_admin)
-        command = harness.transport.messages[-1].text.splitlines()[-1]
-        await private(harness, command)
+@pytest.mark.parametrize("admin", [False, True])
+async def test_miniapp_is_the_only_personal_cabinet(admin) -> None:
+    url = "https://envoy.example.org/app/"
+    harness = build_harness(
+        paid=True, owner_ids=frozenset({USER if admin else USER + 1}), miniapp_url=url
+    )
     await connect(harness)
+    await private(harness, "/start", chat=-100)
+    assert not harness.transport.sent
     await private(harness, "/start")
-    cabinet = harness.transport.sent[-1]
-    assert cabinet.message.text.startswith("Личный кабинет")
-    assert any(
-        button.data == "personal:meetings" for row in cabinet.reply_markup.buttons for button in row
+    welcome = harness.transport.sent[-1]
+    assert "помощник для встреч" in welcome.message.text
+    assert "Условия, встречи и настройки" in welcome.message.text
+    [row] = welcome.reply_markup.buttons
+    [open_app] = row
+    assert (open_app.text, open_app.web_app_url, open_app.style) == (
+        "Открыть Mini App",
+        url,
+        "primary",
+    )
+    assert harness.transport.message_entities[welcome.message.message_id] == (
+        TextEntity("bold", 0, len(welcome.message.text.splitlines()[0])),
     )
 
-    await private(harness, "/draft")
-    assert (
-        harness.transport.sent[-1].reply_markup.buttons[0][0].web_app_url == editor_url + "#draft"
-    )
-    text = "Завтра в 12:00 в кафе"
-    harness.llm.add(
-        lambda data: json.loads(data).get("text") == text,
-        MandateDraftWire(template="meeting", time_slots=[SLOTS[0].isoformat()], places=["cafe"]),
-    )
-    await private(harness, text)
-    await callback(harness, harness.transport.sent[-1].reply_markup.buttons[0][0].data)
+    for text in ("/menu", "/draft", "/mybot", "/agent", "/cancel", "Завтра в 12:00 в кафе"):
+        await private(harness, text)
+    assert len(harness.transport.messages) == 1
+    assert not harness.llm.requests
+
+    await callback(harness, "personal:pay", message_id=welcome.message.message_id)
+    assert harness.transport.callback_answers[-1] == ("cb", None)
+    assert harness.transport.messages == [welcome.message]
     await harness.feed(
         harness.business(USER, "/envoy", chat_id=10, connection_id=f"personal-{USER}")
     )
-    assert [
-        record.counterpart_chat_id
-        for record in await harness.pipeline.stores.sessions.list_active()
-    ] == [10]
-    await harness.feed(
-        harness.business(USER, "/stop", chat_id=10, connection_id=f"personal-{USER}")
-    )
-    assert await harness.pipeline.stores.sessions.list_active() == []
+    expected_title = "Сначала задайте условия встречи" if admin else "Нужна подписка"
+    assert harness.transport.messages[-1].text.startswith(expected_title)
+    assert harness.transport.sent[-1].reply_markup.buttons[0][0].web_app_url == url
