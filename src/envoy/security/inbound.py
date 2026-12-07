@@ -3,6 +3,7 @@ from typing import Literal, Protocol
 
 from aiolimiter import AsyncLimiter
 
+from envoy.app.admin_invites import ADMIN_INVITE_ACTION, admin_invite_code
 from envoy.domain.telegram import (
     BotMessageUpdate,
     BusinessConnectionUpdate,
@@ -35,6 +36,7 @@ PERSONAL_ACTIONS = frozenset(
         "personal:settings",
         "personal:subscription",
         "personal:pay",
+        ADMIN_INVITE_ACTION,
     }
 )
 PERSONAL_SESSION_ACTIONS = frozenset({"mandate_confirm", "mandate_cancel", "approve", "decline"})
@@ -151,7 +153,7 @@ class InboundFilter:
             return Dropped("wrong_chat")
         parts = (update.text or "").split()
         command = parts[0] if parts else ""
-        if command == "/menu" and len(parts) == 1:
+        if command in ("/menu", "/draft") and len(parts) == 1:
             return await self._text(update, "personal")
         if command == "/start" and (
             len(parts) == 1
@@ -183,5 +185,11 @@ class InboundFilter:
             return Dropped("too_long")
         if not await self._admit(update.user_id):
             return Dropped("rate_limited")
+        if (
+            isinstance(update, MessageUpdate)
+            and update.chat_id == update.user_id
+            and admin_invite_code(update.text) is not None
+        ):
+            return Passed(replace(update, entities=()), sender)
         text, redacted = redact_payment_details(update.text, update.entities)
         return Passed(replace(update, text=text, entities=()), sender, redacted)

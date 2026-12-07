@@ -20,7 +20,7 @@ ALL_TABLES = (
     "owner_keys, signing_challenges, owner_delegations, invitations, session_routes, "
     "agent_authorizations, mandate_widgets, managed_bots, deposits, payment_events, "
     "stars_charges, stars_gifts, disputes, reputation_events, "
-    "personal_subscriptions, personal_calendars"
+    "personal_subscriptions, personal_calendars, personal_admins, admin_invites"
 )
 
 

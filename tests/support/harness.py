@@ -192,6 +192,7 @@ def build_harness(
     links: str = "request",
     paid: bool = False,
     calendar_links: CalendarLinks | None = None,
+    miniapp_url: str | None = None,
 ) -> Harness:
     clock = FixedClock(T0)
     journal, store, key = build_journal(clock)
@@ -218,6 +219,7 @@ def build_harness(
             llm_daily_token_budget=budget,
             subscriptions=InMemorySubscriptions() if paid else None,
             calendar_links=calendar_links,
+            miniapp_url=miniapp_url,
         ),
         stores,
         transport,

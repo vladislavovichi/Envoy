@@ -101,7 +101,7 @@ def event(user=OWNER, bot=BOT) -> ManagedBotUpdate:
 
 async def test_repeated_creation_runs_a_single_configured_runtime() -> None:
     flow, clients, handled = build()
-    await flow.request(owner_for_user(OWNER))
+    await flow.request(OWNER)
     await flow.reconcile(event())
     await flow.reconcile(event())
     assert flow.running() == {BOT: "9001:secret-token-A"}
@@ -118,7 +118,7 @@ async def test_repeated_creation_runs_a_single_configured_runtime() -> None:
 async def test_trusted_users_limit_and_owner_checks() -> None:
     flow, *_ = build()
     owner = owner_for_user(OWNER)
-    await flow.request(owner)
+    await flow.request(OWNER)
     await flow.reconcile(event())
     await flow.set_access(owner, BOT, list(range(10)))
     with pytest.raises(ValueError, match="10"):
@@ -134,7 +134,7 @@ async def test_foreign_unrequested_and_transferred_bots_do_not_change_profile() 
     await flow.reconcile(event(user=OTHER))
     assert flow.running() == {}
     assert clients == []
-    await flow.request(owner_for_user(OWNER))
+    await flow.request(OWNER)
     await flow.reconcile(event())
     await flow.reconcile(event(user=OTHER))
     assert flow.running() == {}
@@ -148,7 +148,7 @@ async def test_crash_after_token_received_is_configured_on_resume() -> None:
     repo = InMemoryManagedBotRepository()
     cipher = ContentCipher(SeededRng(1))
     flow, _, _ = build(repo, cipher=cipher)
-    await flow.request(owner_for_user(OWNER))
+    await flow.request(OWNER)
     Client.crash_next = True
     with pytest.raises(SimulatedCrash):
         await flow.reconcile(event())
@@ -166,7 +166,7 @@ async def test_token_change_stops_old_receiver_and_token_never_logged() -> None:
     repo = InMemoryManagedBotRepository()
     flow, clients, _ = build(repo, manager)
     with capture_logs() as logs:
-        await flow.request(owner_for_user(OWNER))
+        await flow.request(OWNER)
         await flow.reconcile(event())
         await manager.replace_managed_bot_token(BOT)
         await flow.reconcile(event())

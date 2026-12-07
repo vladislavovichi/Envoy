@@ -26,6 +26,9 @@ const DAY = new Intl.DateTimeFormat("ru", { dateStyle: "long" });
 
 function explain(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.reason === "subscription_required") {
+      return "Для редактирования условий встречи нужна активная подписка. Оплатите её в чате с Envoy.";
+    }
     if (error.status === 401 || error.status === 403) {
       return "Откройте Mini App заново из чата с ботом владельца.";
     }

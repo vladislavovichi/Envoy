@@ -81,6 +81,8 @@ class ManagedBotFlow:
         rng: Rng,
         owner_users: frozenset[int],
         fingerprint: str,
+        *,
+        is_admin: Callable[[int], Awaitable[bool]] | None = None,
     ) -> None:
         self._repo = repo
         self._manager = manager
@@ -90,6 +92,7 @@ class ManagedBotFlow:
         self._key = master_key
         self._rng = rng
         self._owners = owner_users
+        self._admin_check = is_admin
         self._fingerprint = fingerprint
         self._running: dict[int, _Running] = {}
         self._lock = asyncio.Lock()
@@ -107,13 +110,16 @@ class ManagedBotFlow:
             self._key, record.token, record.bot_id.to_bytes(8, "big")
         ).decode()
 
-    async def request(self, owner: OwnerId) -> ManagedBotRecord:
-        users = [user for user in self._owners if owner_for_user(user) == owner]
-        if not users:
+    async def _is_admin(self, user: int) -> bool:
+        return user in self._owners or (
+            self._admin_check is not None and await self._admin_check(user)
+        )
+
+    async def request(self, user: int) -> ManagedBotRecord:
+        if not await self._is_admin(user):
             raise PermissionError("Unknown owner")
-        user = users[0]
         record = ManagedBotRecord(
-            owner=owner,
+            owner=owner_for_user(user),
             owner_user=user,
             request_id=int.from_bytes(self._rng.token_bytes(4), "big") & 0x7FFFFFFF,
             secret=base64.urlsafe_b64encode(self._rng.token_bytes(24)).decode().rstrip("="),
@@ -129,7 +135,7 @@ class ManagedBotFlow:
             await self._reconcile(event)
 
     async def _reconcile(self, event: ManagedBotUpdate) -> None:
-        if event.user_id not in self._owners:
+        if not await self._is_admin(event.user_id):
             return
         owner = owner_for_user(event.user_id)
         record = await self._repo.by_bot(event.bot_id)

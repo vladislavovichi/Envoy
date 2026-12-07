@@ -1,8 +1,11 @@
+import secrets
 from calendar import monthrange
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from hashlib import sha256
 from typing import Protocol
 
+from envoy.app.admin_invites import AdminInvites, InMemoryAdminInvites
 from envoy.ports.clock import Clock
 
 SUBSCRIPTION_PRICE = 199
@@ -65,8 +68,28 @@ class PersonalAccess:
     subscriptions: Subscriptions
     admins: frozenset[int]
     clock: Clock
+    admin_invites: AdminInvites = field(default_factory=InMemoryAdminInvites)
+
+    async def is_admin(self, user_id: int) -> bool:
+        return user_id in self.admins or await self.admin_invites.has_admin(user_id)
 
     async def allows(self, user_id: int) -> bool:
-        return user_id in self.admins or (await self.subscriptions.get(user_id)).active(
+        return await self.is_admin(user_id) or (await self.subscriptions.get(user_id)).active(
             self.clock.now()
+        )
+
+    async def issue_admin_invite(self, user_id: int) -> str | None:
+        if not await self.is_admin(user_id):
+            return None
+        code = f"admin_{secrets.token_urlsafe(24)}"
+        await self.admin_invites.issue(
+            sha256(code.encode()).digest(), self.clock.now() + timedelta(days=1)
+        )
+        return code
+
+    async def redeem_admin_invite(self, user_id: int, code: str) -> bool:
+        if user_id in self.admins:
+            return False
+        return await self.admin_invites.redeem(
+            sha256(code.encode()).digest(), user_id, self.clock.now()
         )

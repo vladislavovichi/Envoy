@@ -2,6 +2,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol, cast
 
+from envoy.app.admin_invites import AdminInvites, InMemoryAdminInvites
 from envoy.app.agent_flow import AgentFlow
 from envoy.app.agent_ports import DelegationSource, ProtocolRepository
 from envoy.app.daily_summary import SUMMARY_HOUR, DailySummary
@@ -110,6 +111,7 @@ class Stores:
     owner_views: OwnerViewStore = field(default_factory=InMemoryOwnerViewStore)
     invitations: InvitationRepository = field(default_factory=InMemoryInvitationRepository)
     mandate_cards: MandateCardStore = field(default_factory=InMemoryMandateCardStore)
+    admin_invites: AdminInvites = field(default_factory=InMemoryAdminInvites)
 
 
 type OwnerViewFactory = Callable[[TextOwnerView], OwnerView]
@@ -236,15 +238,15 @@ def assemble_pipeline(
         config.timezone,
         rng,
     )
-    inbound = InboundFilter(
-        ConfiguredOwnerDirectory(config.owner_ids, stores.connections),
-        config.inbound_max_text_length,
-        config.inbound_rate_per_minute,
-    )
     access = (
         None
         if config.subscriptions is None
-        else PersonalAccess(config.subscriptions, config.owner_ids, clock)
+        else PersonalAccess(config.subscriptions, config.owner_ids, clock, stores.admin_invites)
+    )
+    inbound = InboundFilter(
+        ConfiguredOwnerDirectory(config.owner_ids, stores.connections, access),
+        config.inbound_max_text_length,
+        config.inbound_rate_per_minute,
     )
     daily_summary = DailySummary(
         steps,
