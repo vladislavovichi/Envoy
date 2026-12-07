@@ -14,6 +14,7 @@ import {
   type MeetingState,
 } from "../src/mandate";
 import { MemoryStore } from "../src/storage";
+import { stores } from "../src/telegram";
 import schema from "../src/generated/mandate.schema.json";
 import vectors from "./fixtures/vectors.json";
 
@@ -168,6 +169,35 @@ describe("owner signing", () => {
     expect(stored).not.toContain("0.4321");
     expect(stored).not.toContain("37");
     expect((await app.loadDraft(STATE)).places).toEqual(STATE.places);
+  });
+
+  it("keeps drafts available when Telegram advertises SecureStorage but reports UNSUPPORTED", async () => {
+    const { secure } = stores({
+      initData: "x",
+      version: "9.0",
+      isVersionAtLeast: () => true,
+      ready: () => {},
+      SecureStorage: {
+        getItem: (_key, callback) => callback("UNSUPPORTED"),
+        setItem: (_key, _value, callback) => callback?.("UNSUPPORTED"),
+        removeItem: (_key, callback) => callback?.("UNSUPPORTED"),
+      },
+    });
+    const server = new FakeServer();
+    const device = new MemoryStore();
+    const app = new MiniApp(
+      new ApiClient("https://envoy.example", "x", server.fetch),
+      new OwnerKey(secure),
+      new DraftStore(device, secure),
+    );
+
+    await app.init();
+    expect(app.mode).toBe("view");
+    await expect(app.prepareEnroll()).rejects.toThrow("защищённого хранилища");
+    expect(server.requests.some(({ url }) => url.endsWith("/challenges"))).toBe(false);
+    await app.saveDraft({ ...STATE, places: ["Новая переговорная"], reservation: 0.4321 });
+    expect(device.values.get(DRAFT_KEY)).not.toContain("0.4321");
+    expect((await app.loadDraft(STATE)).places).toEqual(["Новая переговорная"]);
   });
 
   it("stores sensitive draft fields only encrypted", async () => {
