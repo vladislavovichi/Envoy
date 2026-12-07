@@ -7,7 +7,7 @@ from envoy.domain.events import Resolution
 from envoy.domain.ids import SessionId, owner_for_user
 
 type Choice = Literal["approve", "decline"]
-type ResolveResult = Literal["recorded", "stale", "expired", "forbidden"]
+type ResolveResult = Literal["recorded", "stale", "expired", "forbidden", "calendar_unavailable"]
 
 CANONICAL_CAUSE = re.compile(r"0|[1-9][0-9]*")
 
@@ -44,7 +44,8 @@ class EscalationResolver:
         if pending.expires_at is not None and self._steps.clock.now() >= pending.expires_at:
             return "expired", None
         resolution: Resolution = "approved" if choice == "approve" else "declined"
-        await self._flow.record_resolution(ctx, resolution)
+        if await self._flow.record_resolution(ctx, resolution) is None:
+            return "calendar_unavailable", None
         return "recorded", ctx
 
     async def proceed(self, ctx: SessionContext, cause: int, trigger: int) -> None:

@@ -7,6 +7,7 @@ import structlog
 from envoy.app.escalation import Choice, EscalationResolver, parse_cause
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.owner_view import OwnerPresenter
+from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
 from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
 from envoy.app.renderer import REPLY_PERMISSION, MessageRenderer
 from envoy.app.steps import SessionContext, SessionSteps
@@ -74,6 +75,8 @@ class SessionFlow:
         presenter: OwnerPresenter,
         timezone: str,
         agent_name: str,
+        *,
+        calendar_links: CalendarLinks | None = None,
     ) -> None:
         self._steps = steps
         self._connections = connections
@@ -88,6 +91,7 @@ class SessionFlow:
         self.resolver = EscalationResolver(steps, self)
         self._timezone = timezone
         self._agent_name = agent_name
+        self._calendar_links = calendar_links
 
     async def open(
         self,
@@ -106,6 +110,7 @@ class SessionFlow:
             return None
         owner = owner_for_user(connection.owner_user_id)
         identity = session_id_for(connection.id, chat_id, cause)
+        calendar_mandate = None
         record = await steps.sessions.get(identity)
         if record is None:
             active = await steps.sessions.find_active(connection.id, chat_id)
@@ -137,6 +142,26 @@ class SessionFlow:
                     connection.user_chat_id, text, entities=heading_entities(text, ("/stop",))
                 )
                 return None
+            if self._calendar_links is not None:
+                compiled = steps.compile(stored)
+                try:
+                    calendar_mandate = await with_calendar(
+                        self._calendar_links, owner, stored.mandate, compiled
+                    )
+                except CalendarUnavailable:
+                    await steps.sender.send_message(
+                        connection.user_chat_id, self._messages.owner_notice("calendar_unavailable")
+                    )
+                    return None
+                if (
+                    calendar_mandate is not compiled
+                    and not calendar_mandate.constraints.mask().any()
+                ):
+                    await steps.sender.send_message(
+                        connection.user_chat_id,
+                        "В Яндекс Календаре все предложенные варианты заняты.",
+                    )
+                    return None
             try:
                 topic = await self._topics.create_topic(
                     connection.user_chat_id, f"Встреча · чат {chat_id}"
@@ -155,6 +180,10 @@ class SessionFlow:
             )
             await steps.sessions.create(record)
         ctx = await steps.load(record)
+        if calendar_mandate is not None:
+            ctx.compiled = calendar_mandate
+        elif not await self._refresh_calendar(ctx):
+            return record.id
         if not ctx.has(SessionOpened):
             await steps.append(
                 ctx,
@@ -184,6 +213,23 @@ class SessionFlow:
             await self._deliver(ctx, pending)
         await self._presenter.refresh(ctx)
         return record.id
+
+    async def _refresh_calendar(self, ctx: SessionContext) -> bool:
+        if self._calendar_links is not None:
+            try:
+                ctx.compiled = await with_calendar(
+                    self._calendar_links,
+                    ctx.record.owner_id,
+                    ctx.stored.mandate,
+                    self._steps.compile(ctx.stored),
+                )
+            except CalendarUnavailable:
+                await self._steps.notify_owner(
+                    ctx.record, self._messages.owner_notice("calendar_unavailable")
+                )
+                return False
+        ctx.calendar_checked = True
+        return True
 
     async def present(self, record: SessionRecord) -> None:
         await self._presenter.refresh(await self._steps.load(record))
@@ -381,7 +427,21 @@ class SessionFlow:
         if not ctx.view.disclosed:
             if not await self._disclose(ctx, 0):
                 return
-        for decided in list(ctx.view.undelivered):
+        pending = list(ctx.view.undelivered)
+        if any(decided.offer is not None for decided in pending):
+            if not await self._refresh_calendar(ctx):
+                return
+            if ctx.compiled is not self._steps.compile(ctx.stored) and any(
+                decided.offer is not None
+                and not ctx.compiled.constraints.is_feasible(decided.offer)
+                for decided in pending
+            ):
+                await self._steps.close(ctx, Outcome.rejected, "calendar_conflict")
+                await self._steps.notify_owner(
+                    record, "Предложенное время занято в Яндекс Календаре. Начните встречу заново."
+                )
+                return
+        for decided in pending:
             await self._deliver(ctx, decided)
         if ctx.view.state is SessionState.AGREED and ctx.view.last_decision is not None:
             if not ctx.view.undelivered:
@@ -403,6 +463,8 @@ class SessionFlow:
         await self.flush_undelivered(record)
         ctx = await self._steps.load(record)
         if ctx.view.state is not SessionState.NEGOTIATING or not ctx.view.disclosed:
+            return
+        if not await self._refresh_calendar(ctx):
             return
         cause = update.update_id
         parsed = ctx.find(IntentParsed, cause)
@@ -447,7 +509,14 @@ class SessionFlow:
             case AcceptIntent():
                 if view.last_outgoing is None:
                     return Action("ask_clarification", missing=ctx.compiled.grid.ids)
-                return Action("accept_offer", view.last_outgoing)
+                if ctx.compiled.constraints.is_feasible(view.last_outgoing):
+                    return Action("accept_offer", view.last_outgoing)
+                replacement = self._engines(ctx.compiled).decide(
+                    None, view.history, view.round, own_history=view.own_history
+                )
+                if isinstance(replacement, Counter):
+                    return Action("send_offer", replacement.offer)
+                return Action("reject_session", reason="no_feasible_offer")
             case RejectIntent():
                 return Action("reject_session", reason="counterpart_rejected")
             case Unclear(missing=missing):
@@ -493,6 +562,18 @@ class SessionFlow:
         pending = ctx.view.pending
         if pending is None:
             return None
+        if resolution == "approved" and self._calendar_links is not None:
+            if not await self._refresh_calendar(ctx):
+                return None
+            decided = ctx.find(Decided, pending.cause)
+            if (
+                ctx.compiled is not self._steps.compile(ctx.stored)
+                and decided is not None
+                and decided.offer is not None
+                and not ctx.compiled.constraints.is_feasible(decided.offer)
+            ):
+                await self._steps.notify_owner(ctx.record, "Это время занято в Яндекс Календаре.")
+                return None
         await self._steps.append(ctx, OwnerResolved(cause=pending.cause, resolution=resolution))
         return pending.cause
 
@@ -502,6 +583,8 @@ class SessionFlow:
             return
         decided = ctx.find(Decided, cause)
         if resolved.resolution == "approved" and decided is not None:
+            if not ctx.calendar_checked and not await self._refresh_calendar(ctx):
+                return
             approved = frozenset() if decided.offer is None else frozenset({decided.offer.hash()})
             await self._act(ctx, trigger, Action(decided.kind, decided.offer), approved)
             return
@@ -553,6 +636,8 @@ class SessionFlow:
                 text = "Одобрено" if choice == "approve" else "Отклонено"
             case "expired":
                 text = "Время на решение истекло"
+            case "calendar_unavailable":
+                text = "Подтвердить встречу пока не удалось. Проверьте календарь."
             case _:
                 text = "Решение уже не требуется"
         await self._answerer.answer_callback(update.callback_id, text)

@@ -33,6 +33,8 @@ PERSONAL_ACTIONS = frozenset(
         "personal:preferences",
         "personal:meetings",
         "personal:settings",
+        "personal:subscription",
+        "personal:pay",
     }
 )
 PERSONAL_SESSION_ACTIONS = frozenset({"mandate_confirm", "mandate_cancel", "approve", "decline"})
