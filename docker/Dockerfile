@@ -23,7 +23,7 @@ COPY miniapp/ ./
 RUN npm test && npm run build
 
 FROM deps AS wheel
-COPY README.md LICENSE ./
+COPY README.md LICENSE envoy.telegram.toml ./
 COPY src ./src
 COPY --from=miniapp /miniapp/dist ./src/envoy/_miniapp
 RUN poetry build --format wheel \

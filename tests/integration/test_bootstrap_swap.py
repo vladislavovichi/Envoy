@@ -1,6 +1,9 @@
+import asyncio
+import json
 from uuid import UUID
 
 import pytest
+from aiohttp import web
 
 from envoy.app.bootstrap import build_application, default_registries
 from envoy.app.settings import Settings
@@ -51,6 +54,82 @@ async def test_bootstrap_swaps_telegram_transport_by_config(transport, fake_bot_
     try:
         assert (await app.sender.send_message(42, "hello")).text == "hello"
     finally:
+        await app.close()
+
+
+@pytest.mark.parametrize(
+    ("url", "menu_rejected", "agent_protocol"),
+    [
+        ("https://new.example.org/app/", False, True),
+        ("https://new.example.org/app/", True, False),
+        (None, False, False),
+    ],
+)
+async def test_bot_publishes_telegram_profile_at_startup(
+    aiohttp_server, tmp_path, monkeypatch, url, menu_rejected, agent_protocol
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    if url is not None:
+        (tmp_path / "envoy.toml").write_text(f'miniapp_url = "{url}"\n')
+    if agent_protocol:
+        description = "Бот для согласования встреч. ".ljust(512, "А")
+        (tmp_path / "envoy.telegram.toml").write_text(
+            f'description = "{description}"\n'
+            'menu_text = "Условия"\n'
+            '[commands]\nmenu = "Показать кабинет"\n',
+            encoding="utf-8",
+        )
+
+    calls = {}
+    polling = asyncio.Event()
+
+    async def telegram(request):
+        method = request.match_info["method"]
+        calls[method] = await request.post()
+        if method == "getUpdates":
+            polling.set()
+            return web.json_response({"ok": True, "result": []})
+        if method == "setChatMenuButton" and menu_rejected:
+            return web.json_response(
+                {"ok": False, "error_code": 400, "description": "Invalid button"}, status=400
+            )
+        return web.json_response({"ok": True, "result": True})
+
+    api = web.Application()
+    api.router.add_post("/bot123456:TEST/{method}", telegram)
+    app = build_application(
+        settings(
+            telegram_transport="aiogram",
+            telegram_api_base=await aiohttp_server(api),
+            bot_token="123456:TEST",
+            owner_ids={42},
+            agent_protocol=agent_protocol,
+        )
+    )
+    task = asyncio.create_task(app.runtime.run())
+    try:
+        await asyncio.wait_for(polling.wait(), timeout=5)
+        if url is None:
+            assert "setChatMenuButton" not in calls
+        else:
+            button = json.loads(calls["setChatMenuButton"]["menu_button"])
+            assert button["type"] == "web_app"
+            assert button["web_app"]["url"] == url
+            assert button["text"] == ("Условия" if agent_protocol else "Мандат")
+        commands = calls["setMyCommands"]
+        assert json.loads(commands["scope"]) == {"type": "all_private_chats"}
+        expected = {"menu"} if agent_protocol else {"start", "menu", "draft"}
+        hints = {item["command"]: item["description"] for item in json.loads(commands["commands"])}
+        assert hints.keys() == expected
+        assert all(hints.values())
+        assert hints["menu"] == ("Показать кабинет" if agent_protocol else "Открыть личный кабинет")
+        description = calls["setMyDescription"]["description"]
+        assert description.startswith("Бот для согласования встреч" if agent_protocol else "Envoy")
+        assert len(description) <= 512
+        assert description.endswith(app.public_key.fingerprint()) is agent_protocol
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
         await app.close()
 
 

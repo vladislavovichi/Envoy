@@ -1,6 +1,8 @@
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from functools import partial
 from hashlib import sha256
 from typing import cast
 from uuid import UUID
@@ -72,6 +74,7 @@ from envoy.telegram.ports import (
     UpdateSource,
     WidgetTransport,
 )
+from envoy.telegram.profile import load_profile
 from envoy.widgets.owner_view import WidgetOwnerView
 
 
@@ -257,18 +260,58 @@ def _deposit_tick(deposits: DepositFlow) -> Callable[[datetime], Awaitable[None]
     return tick
 
 
-def _startup(
-    pipeline: Pipeline, surface: object, signing_key: SigningKey
+def _telegram_startup(
+    settings: Settings,
+    pipeline: Pipeline,
+    surface: TelegramSurface,
+    raw_sender: MessageSender,
+    signing_key: SigningKey,
+    managed: ManagedBotFlow | None,
 ) -> list[Callable[[], Awaitable[None]]]:
+    if isinstance(raw_sender, AiogramAdapter):
+        profile = load_profile()
+        if profile is None:
+            return []
+        description = profile.description
+        names = ["start", "menu", "draft"]
+        if pipeline.agent_flow is not None:
+            names.append("agent")
+            suffix = fingerprint_description(signing_key.public(), "")
+            description = description[: 512 - len(suffix)].rstrip() + suffix
+        if managed is not None:
+            names.append("mybot")
+        commands = {name: hint for name, hint in profile.commands.items() if name in names}
+
+        hooks: list[Callable[[], Awaitable[None]]] = [
+            partial(_publish_telegram_setting, raw_sender.set_private_commands, commands),
+            partial(_publish_telegram_setting, raw_sender.set_description, description),
+        ]
+        if settings.miniapp_url:
+            hooks.insert(
+                0,
+                partial(
+                    _publish_telegram_setting,
+                    partial(raw_sender.set_menu_url, text=profile.menu_text),
+                    settings.miniapp_url,
+                ),
+            )
+        return hooks
+
     setter = getattr(surface, "set_description", None)
     if pipeline.agent_flow is None or setter is None:
         return []
-    text = fingerprint_description(signing_key.public())
+
+    description = fingerprint_description(signing_key.public())
 
     async def publish() -> None:
-        await setter(text)
+        await setter(description)
 
     return [publish]
+
+
+async def _publish_telegram_setting[T](setter: Callable[[T], Awaitable[None]], value: T) -> None:
+    async with asyncio.timeout(5):
+        await setter(value)
 
 
 def _managed(
@@ -506,8 +549,8 @@ def build_application(
         daily_summary=pipeline.daily_summary,
         agents=pipeline.agent_flow,
         startup=[
-            *_startup(pipeline, surface, signing_key),
             *_miniapp(settings, storage, pipeline, signing_key, agent, clock, rng, resources),
+            *_telegram_startup(settings, pipeline, surface, raw_sender, signing_key, managed),
             *startup,
         ],
         ticks=ticks,
