@@ -54,7 +54,7 @@ def configured_local_postgres() -> LocalPostgres | None:
     return LocalPostgres(directory, password) if password is not None else None
 
 
-def configure_database(*, initialize: bool) -> None:
+def configure_database(*, initialize: bool, restart: bool = False) -> None:
     from fcntl import LOCK_EX, flock
 
     from envoy.persistence.provision import prepare_database
@@ -77,6 +77,8 @@ def configure_database(*, initialize: bool) -> None:
                 env_path, existing_text(env_path), 0o600, {"local_postgres_password": password}
             )
             postgres = LocalPostgres(directory, password)
+        if restart:
+            postgres.stop()
         typer.echo("Starting local PostgreSQL with Docker Compose...")
         url = postgres.start()
         if initialize:

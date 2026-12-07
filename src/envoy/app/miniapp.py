@@ -53,6 +53,13 @@ INIT_DATA_MAX_AGE = timedelta(hours=1)
 DELEGATION_TTL = timedelta(days=30)
 
 
+def miniapp_static_path(configured: str | None) -> Path:
+    if configured is not None:
+        return Path(configured)
+    bundled = Path(__file__).resolve().parents[1] / "_miniapp"
+    return bundled if bundled.is_dir() else Path("miniapp/dist")
+
+
 class InitDataError(PermissionError):
     def __init__(self, reason: str) -> None:
         self.reason = reason

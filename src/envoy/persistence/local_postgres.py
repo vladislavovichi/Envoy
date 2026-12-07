@@ -67,6 +67,9 @@ class LocalPostgres:
             database="envoy",
         ).render_as_string(hide_password=False)
 
+    def stop(self) -> None:
+        self._run("stop", "postgres", action="stopping PostgreSQL")
+
     def status(self) -> str:
         status = self._run(
             "ps", "--all", "--format", "{{.Status}}", "postgres", action="checking PostgreSQL"
