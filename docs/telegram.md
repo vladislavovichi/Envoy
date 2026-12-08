@@ -13,7 +13,7 @@
 ## Агент ↔ агент
 
 1. Создайте два тестовых бота и включите у обоих **Bot-to-Bot Communication Mode** в @BotFather; для managed-ботов — управление ботами (`can_manage_bots`), для гостевых карточек — Guest Mode.
-2. Для каждого оператора укажите в своём `.env` токен `ENVOY_BOT_TOKEN`, ключи `ENVOY_AGENT_KEY` и `ENVOY_MASTER_KEY` и DSN отдельной БД в `ENVOY_DATABASE_URL`. В `envoy.toml` задайте `journal_store = "postgres"`, `telegram_transport = "aiogram"`, `agent_protocol = true`, `owner_ids` с одним владельцем на бота и порт Mini App `miniapp_port`.
+2. Для каждого оператора укажите в своём `.env` токен `ENVOY_BOT_TOKEN`, ключи `ENVOY_AGENT_KEY`, `ENVOY_MASTER_KEY` и `ENVOY_CAILA_API_KEY`, а также DSN отдельной БД в `ENVOY_DATABASE_URL`. В `envoy.toml` задайте `journal_store = "postgres"`, `telegram_transport = "aiogram"`, `agent_protocol = true`, `owner_ids` с одним владельцем на бота и порт Mini App `miniapp_port`.
 3. Соберите Mini App (`npm --prefix miniapp ci && npm --prefix miniapp run build`) и откройте `/app/` через кнопку Mini App бота. Владелец создаёт ключ на устройстве (SecureStorage), подписывает мандат и делегирование агенту.
 4. Отпечаток ключа агента публикуется в описании бота при старте — сверьте его по внешнему каналу.
 5. Владелец пишет боту `/agent <ID бота собеседника>`: агенты обмениваются `hello` (раскрытие «я агент» с цепочкой делегирования), `capabilities`, офферами и двухфазным `commit`; каждый владелец получает итог и пункты чек-листа.

@@ -23,7 +23,6 @@ dependencies = [
     "alembic (>=1.20.1,<2.0.0)",
     "python-stdnum (>=2.2,<3.0)",
     "numpy (>=2.5.5,<3.0.0)",
-    "anthropic (>=2.13.0,<3.0.0)",
     "pyyaml (>=6.0.4,<7.0.0)",
     "rbcl (>=1.1.2,<2.0.0)",
     "scipy (>=1.18.1,<2.0.0)",
@@ -129,7 +128,6 @@ source_modules = [
     "envoy.llm.translator",
     "envoy.llm.validation",
     "envoy.llm.budget",
-    "envoy.llm.fake",
     "envoy.app.application",
     "envoy.app.settings",
     "envoy.app.ports",
@@ -178,8 +176,6 @@ forbidden_modules = [
     "envoy.persistence",
     "envoy.telegram.adapter",
     "envoy.llm.caila",
-    "envoy.llm.claude",
-    "anthropic",
 ]
 
 [[tool.importlinter.contracts]]
@@ -223,7 +219,6 @@ forbidden_modules = [
     "envoy.app",
     "aiogram",
     "sqlalchemy",
-    "anthropic",
 ]
 
 [[tool.importlinter.contracts]]

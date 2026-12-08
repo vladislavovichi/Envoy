@@ -8,6 +8,7 @@ def settings(**changes: object) -> Settings:
     values: dict[str, object] = {
         "agent_key": "11" * 32,
         "master_key": "22" * 32,
+        "caila_api_key": "test-key",
         "agent_protocol": True,
         "agent_bot_id": 501,
         "agent_owner_id": 1,

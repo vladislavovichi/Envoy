@@ -33,9 +33,6 @@ class Settings(BaseSettings):
     owner_ids: frozenset[int] = frozenset()
     default_timezone: str = "Europe/Moscow"
     agent_name: str = "Envoy"
-    llm: str = "fake"
-    llm_model: str = "claude-opus-5-5"
-    anthropic_api_key: SecretStr | None = None
     caila_api_key: SecretStr | None = None
     llm_daily_token_budget: int = Field(default=200_000, gt=0)
     inbound_max_text_length: int = Field(default=2000, gt=0)
@@ -120,8 +117,4 @@ class Settings(BaseSettings):
             raise ValueError("ENVOY_DATABASE_URL is required for postgres")
         if self.telegram_transport == "aiogram" and self.bot_token is None:
             raise ValueError("ENVOY_BOT_TOKEN is required for aiogram")
-        if self.llm == "anthropic" and self.anthropic_api_key is None:
-            raise ValueError("ENVOY_ANTHROPIC_API_KEY is required for anthropic")
-        if self.llm == "caila" and self.caila_api_key is None:
-            raise ValueError("ENVOY_CAILA_API_KEY is required for caila")
         return self

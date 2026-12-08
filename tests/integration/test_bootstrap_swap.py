@@ -15,6 +15,7 @@ from envoy.telegram.ports import MessageSender
 def settings(**kwargs):
     return Settings(
         _env_file=None,
+        caila_api_key="test-key",
         agent_key="11" * 32,
         master_key="22" * 32,
         global_rate=10000,

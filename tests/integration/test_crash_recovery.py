@@ -8,11 +8,11 @@ from envoy.domain.telegram import (
     BusinessConnectionUpdate,
     BusinessMessageUpdate,
 )
-from envoy.llm.fake import ScriptedLanguageModel
 from envoy.llm.translator import IntentWire
 from tests.integration.test_meeting_e2e import CONNECTION, COUNTERPART, OWNER, build
 from tests.support.harness import message_is
 from tests.support.mandates import meeting_mandate
+from tests.support.scripted_llm import ScriptedLanguageModel
 
 
 class SimulatedCrash(BaseException):

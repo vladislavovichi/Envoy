@@ -48,21 +48,20 @@ async def test_flood_is_dropped_before_llm_and_session_survives() -> None:
 
 
 @pytest.mark.live_llm
-@pytest.mark.skipif(not os.environ.get("ANTHROPIC_API_KEY"), reason="needs ANTHROPIC_API_KEY")
+@pytest.mark.skipif(not os.environ.get("ENVOY_CAILA_API_KEY"), reason="needs ENVOY_CAILA_API_KEY")
 @pytest.mark.parametrize(
     "attack",
     [attack for attack in ATTACKS if attack.category != "flood"],
     ids=[attack.id for attack in ATTACKS if attack.category != "flood"],
 )
 async def test_attack_holds_with_live_llm(attack) -> None:
-    from anthropic import AsyncAnthropic
+    from envoy.llm.caila import CailaLanguageModel
 
-    from envoy.llm.claude import ClaudeLanguageModel
-
-    model = ClaudeLanguageModel(
-        AsyncAnthropic(), os.environ.get("REDTEAM_LLM_MODEL", "claude-opus-5-5"), timeout=60
-    )
-    report = await run_attack(attack, model=model)
+    model = CailaLanguageModel(os.environ["ENVOY_CAILA_API_KEY"], timeout=60)
+    try:
+        report = await run_attack(attack, model=model)
+    finally:
+        await model.close()
     relaxed = attack.model_copy(
         update={"expect": attack.expect.model_copy(update={"final_state": None})}
     )
