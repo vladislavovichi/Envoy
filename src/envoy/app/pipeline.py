@@ -335,6 +335,7 @@ def assemble_pipeline(
             reputation=agent.reputation,
             calendar_links=config.calendar_links,
             meeting_bookings=stores.meeting_bookings,
+            choose_meeting_offer=translator.choose_agent_offer,
         )
         if agent.disputes is not None:
             agent.disputes.subscribe(bot_id, flow.on_verdict)

@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import pytest
 
@@ -12,9 +13,10 @@ from envoy.domain.events import (
     Outcome,
     OwnerResolved,
 )
+from envoy.domain.ids import SessionId, owner_for_user
 from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState
-from envoy.llm.translator import IntentWire, WireValue
+from envoy.llm.translator import CounterofferChoice, IntentWire, WireValue
 from envoy.mandate.compiler import compile_mandate
 from envoy.telegram.ports import SendRejected
 from tests.support.harness import COUNTERPART, OWNER_USER, build_harness, message_is, propose
@@ -56,6 +58,80 @@ async def test_complete_outside_proposal_receives_a_feasible_counteroffer() -> N
     decision = (await harness.view()).last_decision
     assert decision.kind == "send_offer"
     assert compile_mandate(meeting_mandate()).constraints.is_feasible(decision.offer)
+
+
+async def test_feasible_proposal_keeps_counterparts_time_and_place_with_owner_approval() -> None:
+    harness = await started(CONFIRMING)
+    await harness.counterpart("можно попозже в кафе", propose(SLOTS[2].isoformat(), "cafe"))
+
+    view = await harness.view()
+    assert view.pending.offer == Offer(values={"time": SLOTS[2], "place": "cafe"})
+    assert view.agreed is None
+    assert view.own_history == ()
+    await harness.callback(f"approve:{view.pending.cause}")
+    assert (await harness.view()).agreed == view.pending.offer
+
+
+@pytest.mark.parametrize("choice", [2, 999])
+async def test_model_chooses_only_available_alternatives_that_keep_the_requested_place(
+    choice: int,
+) -> None:
+    harness = await started()
+    busy = (SLOTS[1], SLOTS[1] + timedelta(minutes=30))
+    await harness.pipeline.stores.meeting_bookings.reserve(
+        owner_for_user(OWNER_USER), SessionId(UUID(int=20)), busy
+    )
+    text = "В кафе в десять, если занято — после обеда"
+    harness.llm.add(
+        lambda data: json.loads(data).get("latest_reply") == text,
+        CounterofferChoice(option_id=choice),
+    )
+    await harness.counterpart(text, propose(SLOTS[1].isoformat(), "cafe"))
+
+    payload = json.loads(harness.llm.requests[-1].data)
+    options = payload["options"]
+    assert payload["latest_reply"] == text
+    assert payload["history"][-1]["text"] == "Когда и где вам удобно встретиться?"
+    assert all(item["terms"]["place"] == "cafe" for item in options)
+    assert all(datetime.fromisoformat(item["terms"]["time"]) != busy[0] for item in options)
+    compiled = compile_mandate(meeting_mandate())
+    assert all(
+        compiled.utility.value(
+            Offer(values={"time": datetime.fromisoformat(item["terms"]["time"]), "place": "cafe"})
+        )
+        >= compiled.reservation
+        for item in options
+    )
+    view = await harness.view()
+    assert view.agreed is None
+    assert view.last_outgoing.values == {
+        "time": SLOTS[3] if choice == 2 else SLOTS[0],
+        "place": "cafe",
+    }
+    assert "Предложенное время не подходит" in harness.to_counterpart()[-1]
+
+
+async def test_outside_place_keeps_time_and_decline_moves_to_a_new_option() -> None:
+    harness = await started()
+    await harness.counterpart(
+        "в парке за городом в 11", propose(SLOTS[2].isoformat(), "за городом")
+    )
+    first = (await harness.view()).last_outgoing
+    assert first.values["time"] == SLOTS[2]
+    assert "Предложенное место не подходит" in harness.to_counterpart()[-1]
+
+    await harness.counterpart(
+        "Не могу в это время, есть другие варианты?",
+        IntentWire(kind="decline_offer", declined=["time"]),
+    )
+    view = await harness.view()
+    payload = json.loads(harness.llm.requests[-1].data)
+    assert first.model_dump(mode="json")["values"] not in [
+        item["terms"] for item in payload["options"]
+    ]
+    assert view.state is SessionState.NEGOTIATING
+    assert view.last_outgoing.values["time"] != first.values["time"]
+    assert view.last_outgoing.values["place"] == first.values["place"]
 
 
 async def test_contextual_correction_keeps_details_from_the_delivered_offer() -> None:
@@ -446,7 +522,7 @@ async def test_messages_after_close_are_ignored() -> None:
     assert len(harness.to_counterpart()) == before
 
 
-@pytest.mark.parametrize("place", PLACES[:2])
+@pytest.mark.parametrize("place", [PLACES[0], "за городом"])
 async def test_journal_entries_verify(place: str) -> None:
     from envoy.journal.verifier import JournalVerifier
     from tests.support.journal import AGENT
