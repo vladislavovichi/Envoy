@@ -1,6 +1,6 @@
 [project]
 name = "envoy"
-version = "0.1.5"
+version = "0.1.6"
 description = "Telegram agent for negotiating meetings"
 authors = [
     {name = "Вадим Герасименко", email = "vadimik824@gmail.com"},

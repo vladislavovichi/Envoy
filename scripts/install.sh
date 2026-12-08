@@ -15,6 +15,6 @@ envoy_bin="$(uv tool dir --bin)/envoy"
 
 mkdir -p -- "$deployment_dir"
 cd -- "$deployment_dir"
-"$envoy_bin" init --no-input
+"$envoy_bin" init bot --no-input
 
-printf '\ncd %q\n%q init\n%q run --migrate\n' "$PWD" "$envoy_bin" "$envoy_bin"
+printf '\ncd %q\n%q init db\n%q init bot\n%q run\n' "$PWD" "$envoy_bin" "$envoy_bin" "$envoy_bin"

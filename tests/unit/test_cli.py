@@ -62,7 +62,9 @@ def test_init_sets_up_deployment_and_preserves_existing_values(tmp_path):
     )
     env_file.chmod(0o644)
 
-    result = cli(tmp_path, "init", "--owner-id", "123", "--miniapp-url", "https://example.org/app/")
+    result = cli(
+        tmp_path, "init", "bot", "--owner-id", "123", "--miniapp-url", "https://example.org/app/"
+    )
 
     assert result.returncode == 0, result.stderr
     settings = tomllib.loads(config.read_text())
@@ -79,24 +81,24 @@ def test_init_sets_up_deployment_and_preserves_existing_values(tmp_path):
     assert S_IMODE(env_file.stat().st_mode) == 0o600
 
     previous = config.read_bytes(), env_file.read_bytes()
-    assert cli(tmp_path, "init").returncode == 0
+    assert cli(tmp_path, "init", "bot").returncode == 0
     assert (config.read_bytes(), env_file.read_bytes()) == previous
 
 
 def test_init_prompts_for_missing_values_after_unattended_setup(tmp_path, monkeypatch):
     env_file = tmp_path / ".env"
-    result = cli(tmp_path, "init", "--no-input")
+    result = cli(tmp_path, "init", "bot", "--no-input")
     assert result.returncode == 0, result.stderr
     initial = dotenv_values(env_file)
-    assert not initial["ENVOY_DATABASE_URL"]
+    assert not initial["ENVOY_BOT_TOKEN"]
 
     monkeypatch.chdir(tmp_path)
     for name in os.environ.keys() & initial.keys():
         monkeypatch.delenv(name)
     result = CliRunner().invoke(
         app,
-        ["init"],
-        input="0\n123\nexample-api-key\npostgresql://envoy@localhost/envoy\n123456:example-token\n",
+        ["init", "bot"],
+        input="0\n123\nexample-api-key\n123456:example-token\n",
     )
 
     assert result.exit_code == 0, result.output
@@ -104,17 +106,42 @@ def test_init_prompts_for_missing_values_after_unattended_setup(tmp_path, monkey
     assert tomllib.loads((tmp_path / "envoy.toml").read_text())["owner_ids"] == [123]
     saved = dotenv_values(env_file)
     assert saved["ENVOY_AGENT_KEY"] == initial["ENVOY_AGENT_KEY"]
-    assert saved["ENVOY_DATABASE_URL"] == "postgresql://envoy@localhost/envoy"
+    assert saved["ENVOY_BOT_TOKEN"] == "123456:example-token"
 
 
 def test_init_only_replaces_invalid_keys_when_requested(tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_text(f"ENVOY_AGENT_KEY=placeholder\nENVOY_MASTER_KEY={'ab' * 32}\n")
-    assert cli(tmp_path, "init", "--no-input").returncode == 0
+    assert cli(tmp_path, "init", "bot", "--no-input").returncode == 0
     assert dotenv_values(env_file)["ENVOY_AGENT_KEY"] == "placeholder"
 
-    result = cli(tmp_path, "init", "--no-input", "--replace-invalid-keys")
+    result = cli(tmp_path, "init", "bot", "--no-input", "--replace-invalid-keys")
     assert result.returncode == 0, result.stderr
     saved = dotenv_values(env_file)
     assert len(bytes.fromhex(saved["ENVOY_AGENT_KEY"])) == 32
     assert saved["ENVOY_MASTER_KEY"] == "ab" * 32
+
+
+def test_init_bot_configures_bot_without_database_url(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for name in os.environ:
+        if name.startswith("ENVOY_"):
+            monkeypatch.delenv(name)
+
+    result = CliRunner().invoke(
+        app, ["init", "bot", "--owner-id", "123"], input="example-api-key\n123456:example-token\n"
+    )
+
+    assert result.exit_code == 0, result.output
+    saved = dotenv_values(tmp_path / ".env")
+    assert saved["ENVOY_BOT_TOKEN"] == "123456:example-token"
+    assert "ENVOY_DATABASE_URL" not in saved
+    assert tomllib.loads((tmp_path / "envoy.toml").read_text())["owner_ids"] == [123]
+
+
+def test_init_db_requires_url_in_noninteractive_mode(tmp_path):
+    result = cli(tmp_path, "init", "db", "--no-input")
+
+    assert result.returncode == 2
+    assert "ENVOY_DATABASE_URL" in result.stderr
+    assert not (tmp_path / ".env").exists()

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import tomllib
 from pathlib import Path
@@ -10,7 +11,7 @@ from dotenv import set_key
 from pydantic import SecretStr
 from pydantic_settings import DotEnvSettingsSource, EnvSettingsSource
 
-from envoy.app.settings import Settings, configured_secrets
+from envoy.app.settings import DatabaseSettings, Settings, configured_secrets
 
 DEPLOYMENT_DEFAULTS = {
     "journal_store": "postgres",
@@ -41,7 +42,23 @@ def write_file(path: Path, content: str, mode: int, updates: dict[str, str] | No
         temporary.unlink(missing_ok=True)
 
 
-def initialize(
+def initialize_database(no_input: bool) -> None:
+    from envoy.persistence.provision import prepare_database
+
+    url = DatabaseSettings().database_url
+    if url is None and no_input:
+        raise ValueError("Set ENVOY_DATABASE_URL in .env or in the environment.")
+    entered_url = typer.prompt("PostgreSQL URL", hide_input=True) if url is None else None
+    if entered_url is not None:
+        url = DatabaseSettings(database_url=SecretStr(entered_url)).database_url
+    assert url is not None
+    asyncio.run(prepare_database(url.get_secret_value()))
+    if entered_url is not None:
+        env_path = Path(".env").resolve()
+        write_file(env_path, existing_text(env_path), 0o600, {"database_url": entered_url})
+
+
+def initialize_bot(
     owner_id: int | None, miniapp_url: str | None, no_input: bool, replace_invalid_keys: bool
 ) -> None:
     config_path = Path("envoy.toml").resolve()
@@ -80,14 +97,12 @@ def initialize(
                 updates[name] = token_hex(32)
                 continue
             else:
-                message = f"Fix {variable} in .env or run envoy init --replace-invalid-keys."
+                message = f"Fix {variable} in .env or run envoy init bot --replace-invalid-keys."
             if not no_input:
                 raise ValueError(message) from None
             pending.append(message)
 
     required = {"caila_api_key": "Caila API key"}
-    if settings["journal_store"] == "postgres":
-        required["database_url"] = "PostgreSQL URL"
     if settings["telegram_transport"] == "aiogram":
         required["bot_token"] = "Telegram bot token"
     for name, label in required.items():
@@ -97,7 +112,10 @@ def initialize(
                 pending.append(f"Set ENVOY_{name.upper()} in .env.")
 
     if not pending:
-        Settings.model_validate(settings | secrets | updates)
+        validation_settings = settings | secrets | updates
+        if "database_url" not in secrets and settings["journal_store"] == "postgres":
+            validation_settings["journal_store"] = "memory"
+        Settings.model_validate(validation_settings)
 
     env_content = existing_text(env_path)
     if updates or not env_path.exists():
