@@ -35,7 +35,7 @@ def test_env_example_lists_only_secrets() -> None:
     assert entries == {
         "ENVOY_" + name.upper(): ""
         for name, field in Settings.model_fields.items()
-        if field.annotation in (SecretStr, SecretStr | None) and name != "database_url"
+        if field.annotation in (SecretStr, SecretStr | None)
     }
 
 

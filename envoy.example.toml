@@ -1,9 +1,8 @@
-# The CLI works with built-in defaults when envoy.toml is absent.
-# Copy this file to envoy.toml and keep the settings you want to override.
+# Deployment settings. envoy init fills in the settings needed to get started.
 
 # Storage and Telegram
-journal_store = "memory"
-telegram_transport = "fake"
+journal_store = "postgres"
+telegram_transport = "aiogram"
 telegram_api_base = "https://api.telegram.org"
 global_rate = 30
 per_chat_rate = 1
@@ -12,7 +11,7 @@ inbound_max_text_length = 2000
 inbound_rate_per_minute = 20
 
 # Operator and daily summary
-owner_ids = []
+# owner_ids = [123456789]
 agent_name = "Envoy"
 default_timezone = "Europe/Moscow"
 owner_view = "text"
@@ -33,9 +32,9 @@ agent_retry_seconds = 5
 
 # Mini App starts only when miniapp_port is set.
 miniapp_host = "127.0.0.1"
-# miniapp_port = 8080
+miniapp_port = 8080
 # miniapp_static = "/path/to/miniapp"
-# miniapp_url = "https://envoy.77-83-87-131.sslip.io/app/"
+# miniapp_url = "https://envoy.example.org/app/"
 
 # Payments and arbitration
 payment_provider = "disabled"
