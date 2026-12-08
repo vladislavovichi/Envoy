@@ -6,6 +6,7 @@ from importlib.metadata import version
 from stat import S_IMODE
 
 from dotenv import dotenv_values
+from sqlalchemy import make_url
 from typer.testing import CliRunner
 
 from envoy.cli import app
@@ -139,9 +140,42 @@ def test_init_bot_configures_bot_without_database_url(tmp_path, monkeypatch):
     assert tomllib.loads((tmp_path / "envoy.toml").read_text())["owner_ids"] == [123]
 
 
-def test_init_db_requires_url_in_noninteractive_mode(tmp_path):
-    result = cli(tmp_path, "init", "db", "--no-input")
+def test_init_db_persists_local_credentials_and_keeps_them_on_retry(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ENVOY_DATABASE_URL", raising=False)
+    docker_passwords = []
+    migrated_urls = []
 
-    assert result.returncode == 2
-    assert "ENVOY_DATABASE_URL" in result.stderr
-    assert not (tmp_path / ".env").exists()
+    def docker(command, *, env, **kwargs):
+        if "up" in command:
+            docker_passwords.append(env["ENVOY_LOCAL_POSTGRES_PASSWORD"])
+            return subprocess.CompletedProcess(command, 0, stdout="")
+        assert command[-3:] == ["port", "postgres", "5432"]
+        return subprocess.CompletedProcess(command, 0, stdout="127.0.0.1:49153\n")
+
+    async def migrate(url):
+        migrated_urls.append(url)
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setattr("envoy.persistence.provision.prepare_database", migrate)
+    env_file = tmp_path / ".env"
+    env_file.write_text("ENVOY_BOT_TOKEN=123456:example-token\n")
+
+    result = CliRunner().invoke(app, ["init", "db"])
+
+    assert result.exit_code == 0, result.output
+    saved = dotenv_values(env_file)
+    url = make_url(saved["ENVOY_DATABASE_URL"])
+    assert (url.host, url.port, url.database) == ("127.0.0.1", 49153, "envoy")
+    assert url.password == docker_passwords[0]
+    assert len(bytes.fromhex(url.password)) == 32
+    assert url.password not in result.output
+    assert saved["ENVOY_BOT_TOKEN"] == "123456:example-token"
+    assert S_IMODE(env_file.stat().st_mode) == 0o600
+
+    result = CliRunner().invoke(app, ["init", "db"])
+
+    assert result.exit_code == 0, result.output
+    assert docker_passwords == [url.password, url.password]
+    assert migrated_urls == [saved["ENVOY_DATABASE_URL"]] * 2
+    assert dotenv_values(env_file) == saved

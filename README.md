@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/
 
 ## Быстрый старт
 
-Подготовьте URL сервера PostgreSQL с именем базы, токен Telegram-бота, свой Telegram ID и API-ключ Caila.
+Запустите Docker с плагином Compose. Для настройки бота понадобятся его токен, ваш Telegram ID и API-ключ Caila.
 
 ```bash
 cd ~/envoy

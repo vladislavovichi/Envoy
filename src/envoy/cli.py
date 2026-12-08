@@ -61,18 +61,14 @@ def init_bot(
 
 
 @init_app.command("db")
-def init_db(
-    no_input: Annotated[
-        bool, typer.Option(help="Use the configured URL without prompting.")
-    ] = False,
-) -> None:
-    """Create the PostgreSQL database if needed and apply migrations."""
+def init_db() -> None:
+    """Start local PostgreSQL and apply migrations."""
     from sqlalchemy.exc import SQLAlchemyError
 
     from envoy.setup import initialize_database
 
     try:
-        initialize_database(no_input)
+        initialize_database()
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from None
     except (OSError, SQLAlchemyError) as exc:
