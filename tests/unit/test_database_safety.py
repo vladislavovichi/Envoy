@@ -18,3 +18,12 @@ def test_database_fixtures_reject_application_database(test_url: str) -> None:
 
 def test_database_fixtures_accept_isolated_instance() -> None:
     guard_test_database("postgresql+asyncpg://postgres-test/db", "postgresql+asyncpg://postgres/db")
+
+
+@pytest.mark.parametrize(
+    "test_url",
+    ["postgresql://postgres/envoy_phase0", "postgresql://127.0.0.1:5433/envoy_phase0"],
+)
+def test_database_fixtures_reject_compose_database_without_application_url(test_url: str) -> None:
+    with pytest.raises(ValueError, match="separate"):
+        guard_test_database(test_url, None)
