@@ -103,9 +103,16 @@ async def both(a, b, sid):
 
 
 async def test_private_calendars_meet_without_showing_other_slots() -> None:
+    contexts = []
+
+    async def choose(context):
+        contexts.append(context)
+        return 0
+
     router, a, b = await two_operators(
         calendar(primary_mandate(), [1, 3, 5]),
         calendar(mirrored_mandate(), [2, 3, 6]),
+        choose_meeting_offer=choose,
         **options(),
     )
     sid = await start(router, a, b)
@@ -113,6 +120,10 @@ async def test_private_calendars_meet_without_showing_other_slots() -> None:
     assert (left.phase, right.phase) == (Phase.EXECUTING, Phase.EXECUTING)
     assert left.pinned_slot == right.pinned_slot == SLOTS[3]
     assert {offer.values["time"] for offer in offers(router)} == {SLOTS[3]}
+    assert contexts
+    for context in contexts:
+        assert context["pinned_time"] == SLOTS[3].isoformat()
+        assert all(option["terms"]["time"] == SLOTS[3].isoformat() for option in context["options"])
     assert [len(sent(router, kind)) for kind in PSI_TYPES] == [1, 1, 1]
     assert len(sent(router, "psi_request")[0]["points"]) == 24
     for operator, hidden in ((a, (2, 6)), (b, (1, 5))):

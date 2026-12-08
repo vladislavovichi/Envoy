@@ -291,7 +291,7 @@ def restart(router: Router, operator: Operator, **flow_options) -> Operator:
 
 
 async def two_operators(a_mandate=None, b_mandate=None, **flow_options):
-    router = Router(FixedClock(T0))
+    router = Router(FixedClock(SLOTS[0] - timedelta(hours=1)))
     a = await build_operator(router, 501, 1, a_mandate or primary_mandate(), 11, **flow_options)
     b = await build_operator(router, 502, 2, b_mandate or mirrored_mandate(), 22, **flow_options)
     return router, a, b

@@ -173,6 +173,9 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         await driver.business(OWNER, "/envoy")
         assert "ИИ-агент" in driver.counterpart_texts()[0]
         await driver.business(COUNTERPART, "Давайте в кафе в 12")
+        assert "Предложенное место не подходит" in driver.counterpart_texts()[-1]
+        assert "Время — 03.12.2026 12:00" in driver.counterpart_texts()[-1]
+        assert "Место — офис" in driver.counterpart_texts()[-1]
         await driver.business(COUNTERPART, "Ладно, согласен на ваш вариант")
         await driver.approve(owner_view)
         assert driver.counterpart_texts()[-1].startswith("Договорились")
@@ -191,6 +194,10 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         events = await driver.app.pipeline.stores.journal.events(record.id)
         view = fold(events)
         assert view.state is SessionState.AGREED
+        assert view.agreed.values == {
+            "time": datetime(2026, 12, 3, 12, tzinfo=UTC),
+            "place": "офис",
+        }
         assert not view.commitments_done
         resolved = [event for event in events if isinstance(event, OwnerResolved)]
         assert [event.resolution for event in resolved] == ["approved"]

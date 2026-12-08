@@ -1,5 +1,6 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
 import numpy as np
 from numpy.typing import NDArray
@@ -157,3 +158,54 @@ class NegotiationEngine:
             if incoming_utility >= float(own.ravel()[best]) - TOLERANCE:
                 return Accept(incoming)
         return Counter(counter)
+
+    def meeting_alternatives(
+        self,
+        requested: Offer | None,
+        exclude: Sequence[Offer],
+        limit: int,
+        declined: Mapping[str, IssueValue],
+        *,
+        fixed: Mapping[str, IssueValue] | None = None,
+    ) -> list[Offer]:
+        compiled = self._compiled
+        grid = compiled.grid
+        own = compiled.utility.table()
+        available = compiled.constraints.mask() & (own >= compiled.reservation)
+        if fixed:
+            available &= self._pinned(fixed)
+        for offer in exclude:
+            index = grid.index_of(offer)
+            if index is not None:
+                available[index] = False
+        for issue, value in declined.items():
+            available &= ~self._pinned({issue: value})
+        candidates = np.flatnonzero(available)
+        if not candidates.size:
+            return []
+
+        values = requested.values if requested is not None else {}
+        starts = grid.axis("time")
+        places = grid.axis("place")
+        positions = np.unravel_index(candidates, grid.shape)
+        start = values.get("time")
+        distance = np.zeros(candidates.size)
+        same_time = np.zeros(candidates.size, dtype=np.bool_)
+        if isinstance(start, datetime):
+            distance = np.abs(grid.axis_numbers(starts)[positions[starts]] - start.timestamp())
+            position = grid.position(starts, start)
+            if position is not None:
+                time_index = tuple(
+                    position if axis == starts else 0 for axis in range(len(grid.ids))
+                )
+                same_end = grid.offer_at(time_index).values.get("end") == values.get("end")
+                same_time = (distance == 0) & same_end
+        place = values.get("place")
+        place_position = grid.position(places, place) if place is not None else None
+        same_place = positions[places] == place_position
+        preservation = 2 * same_time + same_place
+        closest = preservation == preservation.max()
+        candidates = candidates[closest]
+        utilities = own.ravel()[candidates]
+        order = np.lexsort((candidates, -utilities, distance[closest]))
+        return [grid.offer_at_flat(int(candidates[index])) for index in order[:limit]]
