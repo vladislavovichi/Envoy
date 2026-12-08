@@ -35,7 +35,7 @@ agent_retry_seconds = 5
 miniapp_host = "127.0.0.1"
 # miniapp_port = 8080
 # miniapp_static = "/path/to/miniapp"
-# miniapp_url = "https://example.org/app/"
+# miniapp_url = "https://envoy.77-83-87-131.sslip.io/app/"
 
 # Payments and arbitration
 payment_provider = "disabled"
