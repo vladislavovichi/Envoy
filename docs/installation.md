@@ -48,7 +48,7 @@ envoy down
 | --- | --- | --- |
 | PostgreSQL | `journal_store = "postgres"` | `ENVOY_DATABASE_URL`, DSN вида `postgresql://…` или `postgresql+asyncpg://…` |
 | Telegram | `telegram_transport = "aiogram"`, `owner_ids = [123456789]` для доступа оператора | `ENVOY_BOT_TOKEN` |
-| Caila | DeepSeek V4.1 Flash подключается автоматически | `ENVOY_CAILA_API_KEY` |
+| Caila | Claude Haiku 5.5 подключается автоматически | `ENVOY_CAILA_API_KEY` |
 | Mini App | `miniapp_port = 8080`. Раздача приложения по умолчанию слушает `127.0.0.1` | `ENVOY_BOT_TOKEN` |
 
 Сгенерированный [`envoy.toml`](../envoy.example.toml) включает PostgreSQL, Telegram и Mini App на `127.0.0.1:8080`. Сводка запланирована на 20:00 по Москве. Протокол между агентами и платежи выключены. Mini App входит в пакет.
