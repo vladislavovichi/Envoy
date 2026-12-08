@@ -13,9 +13,9 @@ from envoy.domain.events import (
 )
 from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState
-from envoy.llm.translator import IntentWire
+from envoy.llm.translator import IntentWire, WireValue
 from envoy.mandate.compiler import compile_mandate
-from tests.support.harness import COUNTERPART, OWNER_USER, build_harness, propose
+from tests.support.harness import COUNTERPART, OWNER_USER, build_harness, message_is, propose
 from tests.support.mandates import PLACES, SLOTS, meeting_mandate
 
 CONFIRMING = meeting_mandate(escalation={"always": ["accept_deal"]})
@@ -33,6 +33,38 @@ async def started(mandate=None, *, greet: bool = True):
 
 def decided(events) -> list[Decided]:
     return [event for event in events if isinstance(event, Decided)]
+
+
+async def test_acceptance_before_first_offer_prompts_with_a_concrete_offer() -> None:
+    harness = await started(greet=False)
+    await harness.counterpart("подходит", IntentWire(kind="accept"))
+    assert harness.to_counterpart()[-1].startswith("Предлагаю")
+    assert (await harness.view()).agreed is None
+
+
+async def test_complete_outside_proposal_receives_a_feasible_counteroffer() -> None:
+    harness = await started()
+    text = "Ленсовета 14, 12.12, 9;30"
+    harness.llm.add(
+        message_is("Ленсовета 14, 12.12, 9:30"),
+        propose("2026-12-12T09:30:00+00:00", "Ленсовета 14"),
+    )
+    await harness.counterpart(text)
+    assert harness.to_counterpart()[-1].startswith("Предлагаю")
+    decision = (await harness.view()).last_decision
+    assert decision.kind == "send_offer"
+    assert compile_mandate(meeting_mandate()).constraints.is_feasible(decision.offer)
+
+
+async def test_unrelated_message_does_not_repeat_the_meeting_question() -> None:
+    harness = await started()
+    await harness.counterpart(
+        "в кафе", IntentWire(kind="propose", values=[WireValue(issue="place", value="cafe")])
+    )
+    before = harness.to_counterpart()
+    await harness.counterpart("всё, я ушла учить карту", IntentWire(kind="off_topic"))
+    assert harness.to_counterpart() == before
+    assert (await harness.view()).partial == {"place": "cafe"}
 
 
 async def test_open_discloses_then_offers_within_mandate() -> None:
@@ -70,7 +102,8 @@ async def test_reply_parked_when_window_closed_and_sent_once_after_reopen() -> N
     view = await harness.view()
     assert not view.disclosed
     assert harness.to_counterpart() == []
-    assert any("больше суток" in text for text in harness.to_owner())
+    assert any("новое сообщение" in text for text in harness.to_owner())
+    assert all("больше суток" not in text for text in harness.to_owner())
     assert any(isinstance(event, Escalated) for event in await harness.events())
     await harness.counterpart("я тут", propose(SLOTS[1].isoformat(), "cafe"))
     texts = harness.to_counterpart()
@@ -78,6 +111,38 @@ async def test_reply_parked_when_window_closed_and_sent_once_after_reopen() -> N
     assert len(texts) == 2
     view = await harness.view()
     assert view.undelivered == ()
+
+
+async def test_date_place_and_hour_in_separate_replies_complete_one_offer() -> None:
+    from datetime import UTC, datetime
+
+    slot = datetime(2026, 12, 12, 19, tzinfo=UTC)
+    place = "Галстяна 1"
+    mandate = meeting_mandate(
+        issues=[
+            {"id": "time", "kind": "datetime", "choices": [slot.isoformat()]},
+            {"id": "place", "kind": "place", "choices": [place]},
+        ],
+        hard_constraints=[],
+    )
+    harness = await started(mandate, greet=False)
+    await harness.counterpart("Подходит", IntentWire(kind="accept"))
+    for text, issue, value, missing in [
+        ("В субботу 12.12", "time", "2026-12-12", ("time", "place")),
+        (place, "place", place, ("time",)),
+        ("19:00", "time", "19:00", ()),
+    ]:
+        await harness.counterpart(
+            text, IntentWire(kind="propose", values=[WireValue(issue=issue, value=value)])
+        )
+        if missing:
+            view = await harness.view()
+            assert view.last_decision.missing == missing
+            assert view.clarifications == 0
+    view = await harness.view()
+    assert view.last_incoming == Offer(values={"time": slot, "place": place})
+    assert view.partial == {}
+    assert not any("трижды" in text for text in harness.to_owner())
 
 
 async def test_offer_parked_after_24h_and_flushed_once() -> None:

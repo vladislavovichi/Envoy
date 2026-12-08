@@ -36,7 +36,7 @@ def test_clarification_and_rejection_have_no_reasons() -> None:
 
 
 def test_owner_notice_with_and_without_link() -> None:
-    assert "больше суток" in RENDERER.owner_notice("reply_window_closed")
+    assert "разрешение отвечать" in RENDERER.owner_notice("reply_window_closed")
     linked = RENDERER.owner_notice("translator_failed", "https://t.me/envoy_bot/5")
     assert linked.endswith("https://t.me/envoy_bot/5")
     assert RENDERER.owner_notice("custom") == "Envoy: custom."
