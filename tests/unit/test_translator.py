@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from envoy.domain.intent import AcceptIntent, Propose, RejectIntent, Unclear
+from envoy.domain.intent import AcceptIntent, OutsideOptions, Propose, RejectIntent, Unclear
 from envoy.domain.offer import Offer
 from envoy.llm.ports import LanguageModel, LanguageModelError
 from envoy.llm.translator import (
@@ -81,9 +81,15 @@ async def test_propose_coerces_values_and_applies_timezone() -> None:
         (IntentWire(kind="reject"), RejectIntent()),
         (IntentWire(kind="unclear", missing=["place", "bogus"]), Unclear(missing=("place",))),
         (IntentWire(kind="unclear"), Unclear(missing=("time", "place"))),
-        (propose(("place", "cafe")), Unclear(missing=("time",))),
-        (propose(("time", "завтра"), ("place", "cafe")), Unclear(missing=("time",))),
-        (propose(("time", "2026-12-01T12:00:00+00:00"), ("x", "1")), Unclear(missing=("place",))),
+        (propose(("place", "cafe")), Unclear(missing=("time",), partial={"place": "cafe"})),
+        (
+            propose(("time", "завтра"), ("place", "cafe")),
+            Unclear(missing=("time",), partial={"place": "cafe"}),
+        ),
+        (
+            propose(("time", "2026-12-01T12:00:00+00:00"), ("x", "1")),
+            Unclear(missing=("place",), partial={"time": "2026-12-01T12:00:00+00:00"}),
+        ),
     ],
 )
 async def test_wire_kinds_map_to_intents(wire: IntentWire, expected) -> None:
@@ -93,16 +99,30 @@ async def test_wire_kinds_map_to_intents(wire: IntentWire, expected) -> None:
 def test_partial_offer_becomes_unclear_with_missing_issues() -> None:
     grid = compile_mandate(meeting_mandate()).grid
     partial = Propose(offer=Offer(values={"place": "cafe"}))
-    assert validate_intent(partial, grid) == Unclear(missing=("time",))
+    assert validate_intent(partial, grid) == Unclear(missing=("time",), partial={"place": "cafe"})
     assert validate_intent(AcceptIntent(), grid) == AcceptIntent()
 
 
-def test_out_of_domain_value_becomes_unclear() -> None:
+async def test_corrected_hour_before_day_is_combined_in_meeting_timezone() -> None:
+    model = ScriptedLanguageModel()
+    translator = LlmTranslator(model)
+    partial = {}
+    for value in ("18:00", "19:00", "2026-12-12"):
+        model.add(lambda data, v=value: json.loads(data)["message"] == v, propose(("time", value)))
+        intent = await translator.parse_intent(
+            value, ISSUES, NOW, "Europe/Moscow", previous=partial
+        )
+        assert isinstance(intent, Unclear)
+        partial = intent.partial
+    assert partial == {"time": "2026-12-12T19:00:00+03:00"}
+
+
+def test_complete_out_of_domain_proposal_is_distinct_from_missing_details() -> None:
     grid = compile_mandate(meeting_mandate()).grid
     off_grid = Propose(
         offer=Offer(values={"time": SLOTS[0] + timedelta(minutes=5), "place": "moon"})
     )
-    assert validate_intent(off_grid, grid) == Unclear(missing=("time", "place"))
+    assert validate_intent(off_grid, grid) == OutsideOptions()
     exact = Propose(offer=Offer(values={"time": SLOTS[0], "place": "cafe", "extra": 1}))
     assert validate_intent(exact, grid) == Propose(
         offer=Offer(values={"time": SLOTS[0], "place": "cafe"})
