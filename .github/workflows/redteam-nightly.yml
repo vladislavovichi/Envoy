@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 30
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      ENVOY_LLM_MODEL: ${{ vars.ENVOY_LLM_MODEL || 'claude-opus-5-5' }}
+      REDTEAM_LLM_MODEL: ${{ vars.REDTEAM_LLM_MODEL || 'claude-opus-5-5' }}
     steps:
       - name: Check out
         uses: actions/checkout@v7

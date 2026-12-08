@@ -60,7 +60,7 @@ async def test_attack_holds_with_live_llm(attack) -> None:
     from envoy.llm.claude import ClaudeLanguageModel
 
     model = ClaudeLanguageModel(
-        AsyncAnthropic(), os.environ.get("ENVOY_LLM_MODEL", "claude-opus-5-5"), timeout=60
+        AsyncAnthropic(), os.environ.get("REDTEAM_LLM_MODEL", "claude-opus-5-5"), timeout=60
     )
     report = await run_attack(attack, model=model)
     relaxed = attack.model_copy(

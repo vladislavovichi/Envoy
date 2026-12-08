@@ -232,7 +232,7 @@ def _deposits(
         return None
     if name == "stars":
         if stars is None:
-            raise ValueError("ENVOY_PAYMENT_PROVIDER=stars needs a Telegram transport with Stars")
+            raise ValueError('payment_provider = "stars" needs a Telegram transport with Stars')
         options = {"api": stars, "store": storage.stars, "clock": clock}
         provider = payment_providers.create(name, **options)
         compensator = compensators.create("stars_gift", **options)
@@ -259,7 +259,7 @@ def _agent_wiring(
     if owner is None and len(settings.owner_ids) == 1:
         owner = next(iter(settings.owner_ids))
     if bot_id is None or owner is None:
-        raise ValueError("Agent protocol needs ENVOY_AGENT_BOT_ID and ENVOY_AGENT_OWNER_ID")
+        raise ValueError("Agent protocol needs agent_bot_id and agent_owner_id")
     limits = ProtocolLimits(
         per_sender_per_minute=settings.agent_sender_rate,
         per_pair_per_minute=settings.agent_pair_rate,
