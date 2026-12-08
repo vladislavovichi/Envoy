@@ -1,67 +1,96 @@
 # Разработка
 
-## Запуск из репозитория
+Для Python используйте 3.15 и Poetry 2.4.1. Для Mini App в CI используется Node.js 24.14.1 с npm. Для локального стека и тестов с PostgreSQL нужен Docker Engine с Compose v2.
 
-Нужны Docker Engine с Compose v2 и Python 3.15. Скрипт создаёт `.env` со случайными ключами агента и шифрования. После генерации добавьте в `.env` свой `ENVOY_CAILA_API_KEY` перед запуском `make up`.
+## Локальные проверки
+
+```bash
+poetry check --lock
+poetry install
+make check
+make test
+```
+
+| Команда | Что проверяет |
+| --- | --- |
+| `make check` | Black, Ruff, mypy в строгом режиме и контракты импорта |
+| `make test` | Статические проверки, полный локальный pytest и пороги покрытия |
+| `poetry run pytest tests/unit --no-cov` | Быстрый прогон модульных тестов |
+| `make test-federation` | Два независимых оператора, сбои доставки, приватное сравнение, залог и споры |
+| `make compose-check` | Конфигурации Compose. Требуется подготовленный `.env`. |
+| `bash scripts/check_update.sh` | Порядок обновления VPS на тестовых командах без обращения к серверу |
+
+Testcontainers поднимает временный PostgreSQL. Сквозной тест федерации использует две базы и локальный тестовый Bot API. Для остальных тестов БД можно передать `ENVOY_TEST_DATABASE_URL` с адресом отдельной тестовой базы. Фикстура проверяет отличие от рабочих DSN, а схему создаёт Alembic. Проверка соответствия моделей миграциям запускается отдельно в CI.
+
+Покрытие ядра проверяется для `journal`, `crypto`, `engine`, `protocol`, `privacy`, `execution` и `payments`. `make coverage` проверяет суммарный порог 90% и отдельно требует 90% покрытия веток для каждого из этих пакетов. Тесты с реальным LLM выделены маркером `live_llm` и запускаются отдельным [ночным процессом CI](../.github/workflows/redteam-nightly.yml).
+
+`poetry run python -m envoy.telegram.dependencies --refresh` обновляет фикстуру методов Bot API в `tests/fixtures/bot_api_methods.json`. Для этого нужен доступ к Telegram Bot API. Обычные тесты используют сохранённую фикстуру.
+
+### Модель протокола
+
+Запустите из корня проекта обе конфигурации TLC. CI использует TLC v1.7.4 и Java 21.
+
+```bash
+java -jar tla2tools.jar -config formal/Negotiation.cfg formal/Negotiation.tla
+java -jar tla2tools.jar -config formal/NegotiationLive.cfg formal/Negotiation.tla
+```
+
+Версия TLC, URL артефакта и ожидаемая контрольная сумма заданы в [workflow CI](../.github/workflows/ci.yml).
+
+## Локальный стек
 
 ```bash
 python3 scripts/create_test_env.py
 ```
+
+Генератор создаёт `.env` со случайными ключами и правами `0600`. Существующий файл сохраняется. Добавьте `ENVOY_CAILA_API_KEY` для прокси Caila, затем запустите стек.
 
 ```bash
 make up
 make down
 ```
 
-Генератор сохраняет существующий `.env` и создаёт новый файл с доступом только для владельца. Для ручной настройки используйте [`.env.example`](../.env.example). Файл `.env` исключён из git и образов.
+`make up` собирает образ, запускает PostgreSQL, Redis, Caila и приложение, применяет миграции и включает сбор метрик и журналов. [Профиль Docker](../docker/envoy.toml) использует PostgreSQL и тестовый Telegram-транспорт. Для реального Telegram задайте `telegram_transport = "aiogram"`, токен в `.env` и остальные параметры по [примеру TOML](../envoy.example.toml). Для отдельного применения миграций используется `make migrate`.
 
-Compose монтирует [`docker/envoy.toml`](../docker/envoy.toml) в контейнеры приложения, миграций и Caila. Этот профиль использует PostgreSQL, тестовый Telegram и Caila. Добавляйте настройки приложения по [примеру TOML](../envoy.example.toml).
+Compose создаёт PostgreSQL с пользователем `envoy` и базой `envoy_phase0`. Пароль хранится в томе `postgres-password`. В dev-профиле PostgreSQL доступен на `127.0.0.1:5433`. Для обновления старого тома передайте прежний `ENVOY_POSTGRES_PASSWORD` при первом запуске. Для внешней базы можно задать явный `ENVOY_DATABASE_URL`. Redis доступен во внутренней сети Compose, а для внешнего экземпляра можно задать `ENVOY_REDIS_URL`.
 
-В [`docker/compose.yaml`](../docker/compose.yaml) заданы сервис `postgres`, пользователь `envoy` и база `envoy_phase0`. При первом запуске Compose создаёт случайный пароль в томе `postgres-password`. Приложение и миграции собирают URL автоматически и подключаются к `postgres:5432`. [Локальный профиль Compose](../docker/compose.dev.yaml) публикует PostgreSQL на `127.0.0.1:5433`. Команда `make down` сохраняет тома базы и пароля.
-
-Если база уже создана старой версией Compose, при первом запуске обновлённого стека сохраните прежний `ENVOY_POSTGRES_PASSWORD` в `.env`, чтобы перенести его в том. После успешного запуска удалите обе переменные PostgreSQL из `.env` для встроенной базы. Явный `ENVOY_DATABASE_URL` по-прежнему поддерживается для собственной настройки подключения.
-
-Compose запускает Redis во внутренней сети на порту 6379. Бот использует его для согласования обработки и остановки диалогов. Ключи операций имеют срок жизни, а журнал переговоров хранится в PostgreSQL. Для своего сервера задайте `ENVOY_REDIS_URL` в `.env`.
-
-`make up` запускает PostgreSQL, Redis и Caila, применяет миграции и запускает приложение. Compose хранит журнал трафика в томе `caila-data`. Для выгрузки используйте `docker compose --project-directory . -f docker/compose.yaml exec -T caila envoy caila export`. Команда `make down` сохраняет журнал. `make migrate` применяет миграции отдельно. Образ `runtime` содержит рабочие зависимости и запускается без root.
-
-## Локальные проверки
-
-Для запуска проверок нужны Python 3.15, Poetry 2.4.1 и доступ к Docker Engine.
+`make down` сохраняет тома базы, пароля и трафика Caila. Для выгрузки запросов из работающего стека используйте команду ниже. Подробности о составе выгрузки и настройках мониторинга приведены в [руководстве по эксплуатации](operations.md).
 
 ```bash
-poetry install
-make test
+docker compose --project-directory . -f docker/compose.yaml exec -T caila envoy caila export
 ```
 
-`make test` выполняет статические проверки, запускает pytest и проверяет пороги покрытия. Для отдельного прогона федерации используйте `make test-federation`.
+При ручном запуске образа передайте секреты через `--env-file .env` и смонтируйте конфигурацию в `/app/envoy.toml` для чтения. Для сохранения трафика Caila при замене контейнера подключите том к `/app/.envoy`. Образ запускается от пользователя `envoy`. Текущий релизный CI публикует Python-пакеты в GitHub Releases. Образ собирается из [Dockerfile](../docker/Dockerfile).
 
-Testcontainers запускает временный PostgreSQL для тестов БД и два независимых экземпляра для федерации. Тестовые контейнеры удаляются после прогона. Для остальных тестов БД можно явно задать `ENVOY_TEST_DATABASE_URL` в окружении. Фикстура проверит, что эта БД отличается от рабочей по адресу или имени. Схему создают миграции Alembic.
+## Mini App и пакеты
 
-Команда `poetry run python -m envoy.telegram.dependencies --refresh` обновляет фикстуру методов Telegram. CI читает сохранённую копию без сети. Источник схемы — [официальный Bot API](https://core.telegram.org/bots/api).
+```bash
+npm --prefix miniapp ci
+npm --prefix miniapp test
+npm --prefix miniapp run build
+```
+
+Сборка проверяет TypeScript и создаёт `miniapp/dist`, который подхватывает запущенный из репозитория Envoy. Пользовательские файлы можно указать через `miniapp_static`. Чтобы собрать wheel и sdist с Mini App, после установки зависимостей используйте `make dist`. Команда собирает фронтенд в `src/envoy/_miniapp`, затем упаковывает его вместе с Python-кодом и ресурсами мониторинга.
 
 ## Выпуск релиза
 
-Версия в `pyproject.toml` должна совпадать с тегом без префикса `v`. После слияния изменений в `main` поставьте тег на коммит релиза и отправьте его.
+1. Установите нужную версию в `pyproject.toml`.
+2. После слияния в `main` поставьте тег `vX.Y.Z` на коммит релиза. Например, для версии `0.2.0` используйте `git tag -a v0.2.0 -m "Envoy 0.2.0"` и `git push origin v0.2.0`.
+3. После прохождения CI проверьте wheel, исходный архив и `SHA256SUMS` в [GitHub Releases](https://github.com/vladislavovichi/Envoy/releases).
 
-```bash
-git tag -a v0.1.0 -m "Envoy 0.1.0"
-git push origin v0.1.0
-```
-
-После прохождения CI в [GitHub Releases](https://github.com/vladislavovichi/Envoy/releases) появятся wheel, исходный архив и файл `SHA256SUMS`. CI проверяет установленный wheel с локальными сервисами Docker Compose. Образ Envoy собирается только при локальной разработке через `make up`.
+CI сверяет версию и тег, проверяет Mini App, модель TLC и Compose. Он устанавливает собранные wheel и sdist в чистые окружения и проверяет CLI, SQL миграций и ресурсы. Для wheel выполняется дополнительная проверка с локальными сервисами. Изменения только в документации исключены из обычных запусков CI на ветке и в pull request.
 
 ### Обновление VPS из CI
 
-Для установки через `scripts/install.sh` настройте GitHub Environment `production` в разделе **Settings → Environments**. Используйте SSH-пользователя, от имени которого установлен и запущен Envoy. Его окружению нужны доступ к Docker и команды `uv`, `curl`, `jq`, `flock` и `sha256sum`.
+Создайте GitHub Environment `production`. SSH-пользователь должен совпадать с пользователем, от имени которого установлен Envoy. На VPS нужны доступ к Docker и команды `uv`, `curl`, `jq`, `flock` и `sha256sum`.
 
 | Где задать | Имя | Значение |
 | --- | --- | --- |
-| Переменная окружения `production` | `VPS_HOST` | DNS-имя или IP VPS с SSH на порту 22 |
-| Переменная окружения `production` | `VPS_USER` | Пользователь с установленным Envoy |
-| Переменная окружения `production` | `VPS_ENVOY_DIR` | Абсолютный путь к каталогу установки, если он отличается от `~/envoy` |
-| Секрет окружения `production` | `VPS_SSH_KEY` | Полное многострочное содержимое файла приватного SSH-ключа без парольной фразы. Добавьте его публичную часть в `~/.ssh/authorized_keys` пользователя VPS |
-| Секрет окружения `production` | `VPS_KNOWN_HOSTS` | Строка `known_hosts` с адресом из `VPS_HOST` и публичным ключом хоста, проверенным через консоль VPS |
-| Переменная репозитория в **Settings → Secrets and variables → Actions → Variables** | `ENVOY_DEPLOY_ENABLED` | `true` включает деплой после публикации релиза |
+| Переменная репозитория | `ENVOY_DEPLOY_ENABLED` | `true` включает деплой при публикации последнего стабильного релиза |
+| Переменная `production` | `VPS_HOST` | DNS-имя или IP хоста SSH |
+| Переменная `production` | `VPS_USER` | Пользователь с установленным Envoy |
+| Переменная `production` | `VPS_ENVOY_DIR` | Абсолютный путь установки, если отличается от `~/envoy` |
+| Секрет `production` | `VPS_SSH_KEY` | Полное содержимое приватного SSH-ключа без парольной фразы. Публичный ключ добавляется в `authorized_keys` пользователя VPS. |
+| Секрет `production` | `VPS_KNOWN_HOSTS` | Проверенная запись `known_hosts` для `VPS_HOST` |
 
-После публикации последнего стабильного релиза job **Deploy to VPS** скачает wheel этого тега на сервере и проверит SHA-256. Затем он выполнит `envoy stop bot` и `envoy stop caila`, установит пакет и запустит `envoy up all --migrate`. На это время бот, Mini App и Caila будут недоступны. PostgreSQL, Redis и мониторинг продолжают работать при неизменных образах и конфигурации. Compose запускает недостающие сервисы и может пересоздать контейнеры при изменениях. При пересоздании Redis теряет данные в памяти. При временной ошибке обновления можно повторно запустить упавший job в GitHub Actions.
+Задача **Deploy to VPS** передаёт серверу [установщик](../scripts/install.sh) с `--update`, точным тегом и каталогом установки. Скрипт берёт блокировку, скачивает wheel, проверяет SHA-256, останавливает бота и Caila, устанавливает пакет и выполняет `envoy up all --migrate` и `envoy status all`. Во время обновления Mini App, бот и Caila недоступны. Compose обновляет остальные контейнеры при изменении конфигурации или образов. При пересоздании Redis данные в памяти теряются. При временной ошибке можно повторить задачу в GitHub Actions.
