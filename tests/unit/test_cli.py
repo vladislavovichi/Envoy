@@ -179,3 +179,89 @@ def test_init_db_persists_local_credentials_and_keeps_them_on_retry(tmp_path, mo
     assert docker_passwords == [url.password, url.password]
     assert migrated_urls == [saved["ENVOY_DATABASE_URL"]] * 2
     assert dotenv_values(env_file) == saved
+
+
+def test_run_starts_local_db_and_detaches_bot(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ENVOY_DATABASE_URL", raising=False)
+    (tmp_path / "envoy.toml").write_text('journal_store = "postgres"\n')
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f"ENVOY_AGENT_KEY={'a1' * 32}\n"
+        f"ENVOY_MASTER_KEY={'b1' * 32}\n"
+        "ENVOY_CAILA_API_KEY=example-api-key\n"
+        "ENVOY_LOCAL_POSTGRES_PASSWORD=local-password\n"
+        "ENVOY_DATABASE_URL=postgresql://envoy:local-password@127.0.0.1:49153/envoy\n"
+    )
+    commands = []
+
+    def docker(command, **kwargs):
+        action = command[8]
+        commands.append(action)
+        output = {
+            "up": "",
+            "port": "127.0.0.1:49154\n",
+            "ps": "Up (healthy)\n",
+            "logs": "postgres | ready to accept connections\n",
+        }
+        return subprocess.CompletedProcess(command, 0, stdout=output[action])
+
+    popen = subprocess.Popen
+    children = []
+
+    def migrate():
+        assert make_url(dotenv_values(env_file)["ENVOY_DATABASE_URL"]).port == 49154
+        commands.append("migrate")
+
+    def run_bot(command, **kwargs):
+        assert command == [sys.executable, "-u", "-m", "envoy", "run", "--foreground"]
+        assert kwargs["start_new_session"] is True
+        assert kwargs["stdin"] == subprocess.DEVNULL
+        os.write(kwargs["stdout"].fileno(), b"bot started\n")
+        child = popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            **kwargs,
+        )
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setattr(subprocess, "Popen", run_bot)
+    monkeypatch.setattr("envoy.cli.migrate", migrate)
+    runner = CliRunner()
+    try:
+        result = runner.invoke(app, ["run", "--migrate"])
+        assert result.exit_code == 0, result.output
+        result = runner.invoke(app, ["run", "--migrate"])
+        assert result.exit_code == 0, result.output
+        assert len(children) == 1
+
+        result = runner.invoke(app, ["status"])
+        assert result.exit_code == 0, result.output
+        assert f"Bot: running (PID {children[0].pid})" in result.output
+        assert "Up (healthy)" in result.output
+
+        result = runner.invoke(app, ["logs", "db"])
+        assert result.exit_code == 0, result.output
+        assert "ready to accept connections" in result.output
+    finally:
+        for child in children:
+            child.terminate()
+            child.wait(timeout=5)
+
+    assert commands == ["up", "port", "migrate", "ps", "logs"]
+    result = runner.invoke(app, ["status"])
+    assert result.exit_code == 0, result.output
+    assert "Bot: stopped" in result.output
+    result = runner.invoke(app, ["logs", "bot"])
+    assert result.exit_code == 0, result.output
+    assert "bot started" in result.output
+
+
+def test_status_with_external_database_does_not_use_docker(tmp_path):
+    (tmp_path / ".env").write_text("ENVOY_LOCAL_POSTGRES_PASSWORD=local-password\n")
+    result = cli(tmp_path, "status", ENVOY_DATABASE_URL="postgresql://envoy@db.example/envoy")
+
+    assert result.returncode == 0, result.stderr
+    assert "Bot: stopped" in result.stdout
+    assert "DB: external PostgreSQL" in result.stdout

@@ -2,6 +2,7 @@
 .env.*
 !.env.example
 /envoy.toml
+/.envoy/
 .envrc
 .pypirc
 .idea/

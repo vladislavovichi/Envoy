@@ -1,5 +1,7 @@
 import asyncio
+from enum import StrEnum
 from importlib.metadata import version
+from shutil import copyfileobj
 from typing import TYPE_CHECKING, Annotated
 
 import typer
@@ -12,6 +14,11 @@ app = typer.Typer(
 )
 init_app = typer.Typer(help="Prepare Envoy for deployment.", no_args_is_help=True)
 app.add_typer(init_app, name="init")
+
+
+class LogService(StrEnum):
+    DB = "db"
+    BOT = "bot"
 
 
 def show_version(value: bool) -> None:
@@ -65,10 +72,10 @@ def init_db() -> None:
     """Start local PostgreSQL and apply migrations."""
     from sqlalchemy.exc import SQLAlchemyError
 
-    from envoy.setup import initialize_database
+    from envoy.setup import configure_database
 
     try:
-        initialize_database()
+        configure_database(initialize=True)
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from None
     except (OSError, SQLAlchemyError) as exc:
@@ -82,8 +89,11 @@ def run(
     migrate_first: Annotated[
         bool, typer.Option("--migrate", help="Upgrade the PostgreSQL schema before starting.")
     ] = False,
+    foreground: Annotated[
+        bool, typer.Option(help="Run in the foreground with the configured database.")
+    ] = False,
 ) -> None:
-    """Start the Envoy agent."""
+    """Start Envoy in the background."""
     from envoy.app.settings import Settings
 
     try:
@@ -92,9 +102,74 @@ def run(
         raise typer.BadParameter(f"{exc}\nSee envoy init --help for setup commands.") from None
     if settings.caila_api_key is None:
         raise typer.BadParameter("ENVOY_CAILA_API_KEY is required. Run envoy init bot.")
-    if migrate_first and settings.journal_store == "postgres":
-        migrate()
-    asyncio.run(run_application(settings))
+    if foreground:
+        if migrate_first and settings.journal_store == "postgres":
+            migrate()
+        asyncio.run(run_application(settings))
+        return
+
+    from envoy.bot_process import start_bot
+    from envoy.setup import configure_database
+
+    def prepare() -> None:
+        if settings.journal_store == "postgres":
+            configure_database(initialize=False)
+            if migrate_first:
+                migrate()
+
+    try:
+        pid = start_bot(prepare)
+    except (OSError, ValueError) as exc:
+        typer.echo(f"Envoy startup failed. {exc}", err=True)
+        raise typer.Exit(1) from None
+    if pid is None:
+        typer.echo("Bot is already running or starting.")
+    else:
+        typer.echo(f"Bot started in the background (PID {pid}).")
+
+
+@app.command()
+def status() -> None:
+    """Show the status of the bot and local PostgreSQL."""
+    from envoy.app.settings import DatabaseSettings
+    from envoy.bot_process import bot_status
+    from envoy.setup import configured_local_postgres
+
+    try:
+        typer.echo(f"Bot: {bot_status()}")
+        postgres = configured_local_postgres()
+        if postgres is not None:
+            typer.echo(f"DB: {postgres.status()}")
+        elif DatabaseSettings().database_url is not None:
+            typer.echo("DB: external PostgreSQL")
+        else:
+            typer.echo("DB: PostgreSQL is not configured")
+    except (OSError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+
+
+@app.command()
+def logs(service: LogService) -> None:
+    """Show the logs for db or bot."""
+    from envoy.bot_process import BOT_LOG
+    from envoy.setup import configured_local_postgres
+
+    try:
+        if service == LogService.DB:
+            postgres = configured_local_postgres()
+            if postgres is None:
+                typer.echo("DB logs are available only for local PostgreSQL.")
+            else:
+                typer.echo(postgres.logs(), nl=False)
+        else:
+            with BOT_LOG.open(encoding="utf-8", errors="replace") as log:
+                copyfileobj(log, typer.get_text_stream("stdout"))
+    except FileNotFoundError:
+        typer.echo("No bot logs yet.")
+    except (OSError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
 
 
 @app.command()
