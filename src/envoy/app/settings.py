@@ -11,6 +11,9 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
+DEFAULT_CAILA_ENDPOINT = "https://caila.io/api/openai/v1/chat/completions"
+DEFAULT_CAILA_MODEL = "claude-haiku-5-5"
+
 
 class DatabaseSettings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -53,6 +56,8 @@ class Settings(DatabaseSettings, MiniAppConfig):
     default_timezone: str = "Europe/Moscow"
     agent_name: str = "Envoy"
     caila_api_key: SecretStr | None = None
+    caila_endpoint: str = Field(default=DEFAULT_CAILA_ENDPOINT, min_length=1)
+    caila_model: str = Field(default=DEFAULT_CAILA_MODEL, min_length=1)
     llm_daily_token_budget: int = Field(default=200_000, gt=0)
     inbound_max_text_length: int = Field(default=2000, gt=0)
     inbound_rate_per_minute: int = Field(default=20, gt=0)

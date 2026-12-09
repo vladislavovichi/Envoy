@@ -19,6 +19,8 @@ widget_topic_links = "request"
 summary_hour = 20
 
 # Language model
+caila_endpoint = "https://caila.io/api/openai/v1/chat/completions"
+caila_model = "claude-haiku-5-5"
 llm_daily_token_budget = 200_000
 
 # Agent protocol

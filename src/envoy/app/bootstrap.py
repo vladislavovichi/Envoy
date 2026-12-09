@@ -421,7 +421,12 @@ def build_application(
         key = settings.caila_api_key
         if key is None or not key.get_secret_value():
             raise ValueError("ENVOY_CAILA_API_KEY is required")
-        caila = CailaLanguageModel(key.get_secret_value(), timeout=60)
+        caila = CailaLanguageModel(
+            key.get_secret_value(),
+            timeout=60,
+            endpoint=settings.caila_endpoint,
+            model=settings.caila_model,
+        )
         resources.append(caila.close)
         model = caila
     configure_logging()

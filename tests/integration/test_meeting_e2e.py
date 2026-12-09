@@ -17,7 +17,6 @@ from envoy.domain.telegram import (
     MessageUpdate,
     WidgetQueryUpdate,
 )
-from envoy.llm import caila
 from envoy.llm.translator import IntentWire, MandateDraftWire, WireValue
 from envoy.telegram.memory import FakeTransport
 from tests.support.caila import tool_response
@@ -195,7 +194,9 @@ async def test_meeting_scenario_reaches_checklist_and_fulfilled(owner_view) -> N
         await driver.app.close()
 
 
-async def test_application_uses_caila_for_counterpart_messages(aiohttp_server, monkeypatch) -> None:
+async def test_application_uses_caila_for_counterpart_messages(
+    aiohttp_server, monkeypatch, tmp_path
+) -> None:
     calls = []
 
     async def messages(request: web.Request) -> web.Response:
@@ -216,7 +217,11 @@ async def test_application_uses_caila_for_counterpart_messages(aiohttp_server, m
 
     app = web.Application()
     app.router.add_post("/chat/completions", messages)
-    monkeypatch.setattr(caila, "_ENDPOINT", f"{await aiohttp_server(app)}/chat/completions")
+    endpoint = f"{await aiohttp_server(app)}/chat/completions"
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "envoy.toml").write_text(
+        f'caila_endpoint = "{endpoint}"\ncaila_model = "test-model"\n', encoding="utf-8"
+    )
     monkeypatch.setenv("ENVOY_CAILA_API_KEY", "test-key")
     driver = build()
     try:
@@ -237,7 +242,7 @@ async def test_application_uses_caila_for_counterpart_messages(aiohttp_server, m
 
     [(authorization, body)] = calls
     assert authorization == "test-key"
-    assert body["model"] == "claude-haiku-5-5"
+    assert body["model"] == "test-model"
 
 
 async def test_widget_state_and_caption_exclude_mandate_canaries() -> None:

@@ -12,13 +12,21 @@ from dotenv import dotenv_values, set_key
 from pydantic import SecretStr
 from pydantic_settings import DotEnvSettingsSource, EnvSettingsSource
 
-from envoy.app.settings import DatabaseSettings, Settings, configured_secrets
+from envoy.app.settings import (
+    DEFAULT_CAILA_ENDPOINT,
+    DEFAULT_CAILA_MODEL,
+    DatabaseSettings,
+    Settings,
+    configured_secrets,
+)
 from envoy.persistence.local_postgres import LocalPostgres
 
 DEPLOYMENT_DEFAULTS = {
     "journal_store": "postgres",
     "telegram_transport": "aiogram",
     "default_timezone": "Europe/Moscow",
+    "caila_endpoint": DEFAULT_CAILA_ENDPOINT,
+    "caila_model": DEFAULT_CAILA_MODEL,
     "miniapp_host": "127.0.0.1",
     "miniapp_port": 8080,
 }

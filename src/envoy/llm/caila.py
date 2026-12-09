@@ -5,8 +5,6 @@ from pydantic import BaseModel, ValidationError
 
 from envoy.llm.ports import LanguageModelError, StructuredRequest
 
-_ENDPOINT = "https://caila.io/api/openai/v1/chat/completions"
-_MODEL = "claude-haiku-5-5"
 _FUNCTION = "parse"
 
 
@@ -34,9 +32,11 @@ class _Completion(BaseModel):
 
 
 class CailaLanguageModel:
-    def __init__(self, api_key: str, timeout: float) -> None:
+    def __init__(self, api_key: str, timeout: float, *, endpoint: str, model: str) -> None:
         self._headers = {"Authorization": api_key}
         self._timeout = aiohttp.ClientTimeout(total=timeout)
+        self._endpoint = endpoint
+        self._model = model
         self._session: aiohttp.ClientSession | None = None
 
     async def close(self) -> None:
@@ -51,7 +51,7 @@ class CailaLanguageModel:
             "Call parse once with the result. Omit optional fields without a known value."
         )
         body = {
-            "model": _MODEL,
+            "model": self._model,
             "max_completion_tokens": request.max_tokens,
             "messages": [
                 {"role": "system", "content": system},
@@ -70,7 +70,7 @@ class CailaLanguageModel:
         }
         try:
             async with self._session.post(
-                _ENDPOINT, headers=self._headers, json=body, allow_redirects=False
+                self._endpoint, headers=self._headers, json=body, allow_redirects=False
             ) as response:
                 if response.status != 200:
                     raise LanguageModelError(f"Caila returned HTTP {response.status}")

@@ -46,7 +46,10 @@ def test_toml_options_and_environment_secrets(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("ENVOY_AGENT_KEY", "33" * 32)
     monkeypatch.delenv("ENVOY_MASTER_KEY", raising=False)
     (tmp_path / "envoy.toml").write_text(
-        'owner_ids = [42, 84]\nagent_name = "File"\nsummary_hour = 17\n', encoding="utf-8"
+        'owner_ids = [42, 84]\nagent_name = "File"\nsummary_hour = 17\n'
+        'caila_endpoint = "https://llm.example.com/chat/completions"\n'
+        'caila_model = "test-model"\n',
+        encoding="utf-8",
     )
     (tmp_path / ".env").write_text(
         f"ENVOY_AGENT_KEY={'11' * 32}\n"
@@ -59,6 +62,8 @@ def test_toml_options_and_environment_secrets(tmp_path, monkeypatch) -> None:
     assert settings.owner_ids == {42, 84}
     assert settings.agent_name == "File"
     assert settings.summary_hour == 17
+    assert settings.caila_endpoint == "https://llm.example.com/chat/completions"
+    assert settings.caila_model == "test-model"
     assert settings.agent_key.get_secret_value() == "33" * 32
     assert settings.master_key.get_secret_value() == "22" * 32
 
