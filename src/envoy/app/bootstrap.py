@@ -414,18 +414,20 @@ def build_application(
     *,
     registries: ApplicationRegistries | None = None,
     model: LanguageModel | None = None,
+    caila_socket: str | None = None,
 ) -> Application:
     factories = registries if registries is not None else default_registries()
     resources: Resources = []
     if model is None:
         key = settings.caila_api_key
-        if key is None or not key.get_secret_value():
+        if caila_socket is None and (key is None or not key.get_secret_value()):
             raise ValueError("ENVOY_CAILA_API_KEY is required")
         caila = CailaLanguageModel(
-            key.get_secret_value(),
-            timeout=60,
+            key.get_secret_value() if caila_socket is None and key is not None else None,
+            timeout=60 if caila_socket is None else 70,
             endpoint=settings.caila_endpoint,
             model=settings.caila_model,
+            socket_path=caila_socket,
         )
         resources.append(caila.close)
         model = caila

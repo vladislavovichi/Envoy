@@ -6,6 +6,7 @@ from pydantic import BaseModel, ValidationError
 from envoy.llm.ports import LanguageModelError, StructuredRequest
 
 _FUNCTION = "parse"
+CAILA_ROUTE = "/chat/completions"
 
 
 class _Function(BaseModel):
@@ -32,10 +33,19 @@ class _Completion(BaseModel):
 
 
 class CailaLanguageModel:
-    def __init__(self, api_key: str, timeout: float, *, endpoint: str, model: str) -> None:
-        self._headers = {"Authorization": api_key}
+    def __init__(
+        self,
+        api_key: str | None,
+        timeout: float,
+        *,
+        endpoint: str = "",
+        model: str,
+        socket_path: str | None = None,
+    ) -> None:
+        self._headers = {"Authorization": api_key} if api_key is not None else {}
         self._timeout = aiohttp.ClientTimeout(total=timeout)
-        self._endpoint = endpoint
+        self._endpoint = endpoint if socket_path is None else f"http://localhost{CAILA_ROUTE}"
+        self._socket_path = socket_path
         self._model = model
         self._session: aiohttp.ClientSession | None = None
 
@@ -45,7 +55,12 @@ class CailaLanguageModel:
 
     async def complete[T: BaseModel](self, request: StructuredRequest[T]) -> T:
         if self._session is None:
-            self._session = aiohttp.ClientSession(timeout=self._timeout)
+            connector = (
+                aiohttp.UnixConnector(path=self._socket_path)
+                if self._socket_path is not None
+                else None
+            )
+            self._session = aiohttp.ClientSession(timeout=self._timeout, connector=connector)
         system = (
             f"{request.system}\n"
             "Call parse once with the result. Omit optional fields without a known value."

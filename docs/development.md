@@ -15,13 +15,13 @@ make down
 
 Генератор сохраняет существующий `.env` и создаёт новый файл с доступом только для владельца. Для ручной настройки используйте [`.env.example`](../.env.example). Файл `.env` исключён из git и образов.
 
-Compose монтирует [`docker/envoy.toml`](../docker/envoy.toml) в контейнеры приложения и миграций. Этот профиль использует PostgreSQL, тестовый Telegram и Caila. Добавляйте настройки приложения по [примеру TOML](../envoy.example.toml).
+Compose монтирует [`docker/envoy.toml`](../docker/envoy.toml) в контейнеры приложения, миграций и Caila. Этот профиль использует PostgreSQL, тестовый Telegram и Caila. Добавляйте настройки приложения по [примеру TOML](../envoy.example.toml).
 
 В [`docker/compose.yaml`](../docker/compose.yaml) заданы сервис `postgres`, пользователь `envoy` и база `envoy_phase0`. При первом запуске Compose создаёт случайный пароль в томе `postgres-password`. Приложение и миграции собирают URL автоматически и подключаются к `postgres:5432`. [Локальный профиль Compose](../docker/compose.dev.yaml) публикует PostgreSQL на `127.0.0.1:5433`. Команда `make down` сохраняет тома базы и пароля.
 
 Если база уже создана старой версией Compose, при первом запуске обновлённого стека сохраните прежний `ENVOY_POSTGRES_PASSWORD` в `.env`, чтобы перенести его в том. После успешного запуска удалите обе переменные PostgreSQL из `.env` для встроенной базы. Явный `ENVOY_DATABASE_URL` по-прежнему поддерживается для собственной настройки подключения.
 
-`make up` запускает PostgreSQL, применяет миграции и запускает приложение. `make migrate` применяет миграции отдельно. Образ `runtime` содержит рабочие зависимости и запускается без root.
+`make up` запускает PostgreSQL и Caila, применяет миграции и запускает приложение. Compose хранит журнал трафика в томе `caila-data`. Для выгрузки используйте `docker compose --project-directory . -f docker/compose.yaml exec -T caila envoy caila export`. Команда `make down` сохраняет журнал. `make migrate` применяет миграции отдельно. Образ `runtime` содержит рабочие зависимости и запускается без root.
 
 ## Локальные проверки
 

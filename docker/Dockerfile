@@ -34,7 +34,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH=/app/.venv/bin:$PATH
 WORKDIR /app
-RUN groupadd --system envoy && useradd --system --gid envoy --home /app envoy
+RUN groupadd --system envoy && useradd --system --gid envoy --home /app envoy \
+    && install -d -m 0700 -o envoy -g envoy /app/.envoy /app/.envoy/caila
 COPY --from=wheel /app/.venv /app/.venv
 USER envoy
 CMD ["envoy", "run", "--foreground"]

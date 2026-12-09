@@ -15,7 +15,7 @@ DEFAULT_CAILA_ENDPOINT = "https://caila.io/api/openai/v1/chat/completions"
 DEFAULT_CAILA_MODEL = "claude-haiku-5-5"
 
 
-class DatabaseSettings(BaseSettings):
+class EnvoySettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_prefix="ENVOY_",
@@ -23,6 +23,9 @@ class DatabaseSettings(BaseSettings):
         extra="ignore",
         hide_input_in_errors=True,
     )
+
+
+class DatabaseSettings(EnvoySettings):
     database_url: SecretStr | None = None
 
     @field_validator("database_url")
@@ -41,7 +44,34 @@ class MiniAppConfig(BaseModel):
     miniapp_url: str | None = None
 
 
-class Settings(DatabaseSettings, MiniAppConfig):
+class CailaConfig(BaseModel):
+    caila_api_key: SecretStr | None = None
+    caila_endpoint: str = Field(default=DEFAULT_CAILA_ENDPOINT, min_length=1)
+    caila_model: str = Field(default=DEFAULT_CAILA_MODEL, min_length=1)
+
+
+class CailaSettings(EnvoySettings, CailaConfig):
+    model_config = SettingsConfigDict(toml_file="envoy.toml")
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        config = TomlConfigSettingsSource(settings_cls)
+        if "caila_api_key" in config.toml_data:
+            raise ValueError(
+                "Set caila_api_key through the environment or .env instead of envoy.toml"
+            )
+        secrets = configured_secrets(CailaConfig, dotenv_settings, env_settings)
+        return init_settings, InitSettingsSource(settings_cls, secrets), config
+
+
+class Settings(DatabaseSettings, MiniAppConfig, CailaConfig):
     model_config = SettingsConfigDict(toml_file="envoy.toml", extra="forbid")
     journal_store: str = "memory"
     telegram_transport: str = "fake"
@@ -55,9 +85,6 @@ class Settings(DatabaseSettings, MiniAppConfig):
     owner_ids: frozenset[int] = frozenset()
     default_timezone: str = "Europe/Moscow"
     agent_name: str = "Envoy"
-    caila_api_key: SecretStr | None = None
-    caila_endpoint: str = Field(default=DEFAULT_CAILA_ENDPOINT, min_length=1)
-    caila_model: str = Field(default=DEFAULT_CAILA_MODEL, min_length=1)
     llm_daily_token_budget: int = Field(default=200_000, gt=0)
     inbound_max_text_length: int = Field(default=2000, gt=0)
     inbound_rate_per_minute: int = Field(default=20, gt=0)
@@ -136,7 +163,7 @@ class Settings(DatabaseSettings, MiniAppConfig):
 
 
 def configured_secrets(
-    settings_cls: type[BaseSettings], *sources: PydanticBaseSettingsSource
+    settings_cls: type[BaseModel], *sources: PydanticBaseSettingsSource
 ) -> dict[str, str]:
     return {
         name: value

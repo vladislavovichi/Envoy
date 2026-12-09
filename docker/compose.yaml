@@ -2,11 +2,12 @@ name: envoy-phase0
 x-postgres-connection: &postgres-connection
   POSTGRES_USER: envoy
   POSTGRES_DB: envoy_phase0
+x-build: &build
+  context: .
+  dockerfile: docker/Dockerfile
+  target: runtime
 x-runtime: &runtime
-  build:
-    context: .
-    dockerfile: docker/Dockerfile
-    target: runtime
+  build: *build
   env_file: .env
   environment: *postgres-connection
   entrypoint: [python, /app/connect_postgres.py]
@@ -42,16 +43,44 @@ services:
         condition: service_healthy
     command: [envoy, migrate]
     restart: 'no'
+  caila:
+    build: *build
+    environment:
+      ENVOY_CAILA_API_KEY: ${ENVOY_CAILA_API_KEY:-}
+    configs:
+      - source: envoy-settings
+        target: /app/envoy.toml
+    volumes:
+      - caila-data:/app/.envoy
+      - caila-socket:/app/.envoy/caila
+    command: [envoy, caila, serve]
+    stop_grace_period: 80s
+    healthcheck:
+      test: [CMD, python, -c, 'from envoy.caila_service import caila_ready; raise SystemExit(not caila_ready())']
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
   app:
     <<: *runtime
+    environment:
+      <<: *postgres-connection
+      ENVOY_CAILA_API_KEY: ''
+    volumes:
+      - postgres-password:/run/envoy-postgres:ro
+      - caila-socket:/app/.envoy/caila:ro
     command: [envoy, run, --foreground]
     depends_on:
       migrate:
         condition: service_completed_successfully
+      caila:
+        condition: service_healthy
     restart: unless-stopped
 volumes:
   postgres-data:
   postgres-password:
+  caila-data:
+  caila-socket:
 configs:
   envoy-settings:
     file: docker/envoy.toml
