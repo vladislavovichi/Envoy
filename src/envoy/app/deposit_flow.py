@@ -1,4 +1,3 @@
-import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -7,6 +6,7 @@ from hashlib import sha256
 import structlog
 
 from envoy.app.deposit_ports import DepositRecord, DepositRepository, StaleDeposit
+from envoy.app.locks import SessionLocks
 from envoy.domain.canonical import encode
 from envoy.domain.ids import SessionId
 from envoy.execution.deposit import (
@@ -71,7 +71,7 @@ class DepositFlow:
         self._clock = clock
         self._retry = retry
         self._listeners: dict[int, DepositListener] = {}
-        self._locks: dict[tuple[SessionId, int], asyncio.Lock] = {}
+        self._locks = SessionLocks()
 
     @property
     def provider(self) -> PaymentProvider:
@@ -79,9 +79,6 @@ class DepositFlow:
 
     def subscribe(self, bot_id: int, listener: DepositListener) -> None:
         self._listeners[bot_id] = listener
-
-    def _lock(self, sid: SessionId, payer: int) -> asyncio.Lock:
-        return self._locks.setdefault((sid, payer), asyncio.Lock())
 
     async def get(self, sid: SessionId, payer: int) -> DepositRecord | None:
         return await self._repo.get(sid, payer)
@@ -105,7 +102,7 @@ class DepositFlow:
         payment_deadline: datetime,
         hold_deadline: datetime,
     ) -> DepositRecord:
-        async with self._lock(sid, payer):
+        async with self._locks.for_key((sid, payer)):
             record = await self._repo.get(sid, payer)
             if record is None:
                 opened = open_deposit(
@@ -134,7 +131,7 @@ class DepositFlow:
     async def handle(
         self, sid: SessionId, payer: int, event: DepositEvent, event_id: str | None = None
     ) -> DepositRecord | None:
-        async with self._lock(sid, payer):
+        async with self._locks.for_key((sid, payer)):
             record = await self._repo.get(sid, payer)
             if record is None:
                 return None
@@ -180,7 +177,7 @@ class DepositFlow:
         return True
 
     async def handle_due(self, sid: SessionId, payer: int) -> None:
-        async with self._lock(sid, payer):
+        async with self._locks.for_key((sid, payer)):
             record = await self._repo.get(sid, payer)
             if record is None:
                 return
@@ -204,7 +201,7 @@ class DepositFlow:
             except Exception:
                 logger.exception("deposit_listener_failed", sid=str(record.sid))
                 continue
-            async with self._lock(record.sid, record.deposit.payer):
+            async with self._locks.for_key((record.sid, record.deposit.payer)):
                 current = await self._repo.get(record.sid, record.deposit.payer)
                 if current is not None and current.deposit.state is record.deposit.state:
                     await self._repo.save(replace(current, reported=record.deposit.state))
