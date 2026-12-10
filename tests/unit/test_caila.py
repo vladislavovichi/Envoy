@@ -75,7 +75,7 @@ async def test_caila_route_builds_a_mandate_from_validated_tool_arguments(
     [(headers, body)] = requests
     assert headers["Authorization"] == "test-key"
     assert "X-Mlp-Provider" not in headers
-    assert body["model"] == "deepseek-v4.1-flash"
+    assert body["model"] == "claude-haiku-5-5"
     assert body["max_completion_tokens"] > 0
     assert body["tool_choice"] == {"type": "function", "function": {"name": "parse"}}
     parameters = body["tools"][0]["function"]["parameters"]
