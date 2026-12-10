@@ -323,6 +323,7 @@ def _managed(
     cipher: ContentCipher,
     signing_key: SigningKey,
     rng: Rng,
+    clock: Clock,
     ticks: list[Callable[[datetime], Awaitable[None]]],
 ) -> ManagedBotFlow | None:
     factory = pipeline.agent_factory
@@ -361,6 +362,9 @@ def _managed(
         rng,
         settings.owner_ids,
         signing_key.public().fingerprint(),
+        is_admin=PersonalAccess(
+            storage.subscriptions, settings.owner_ids, clock, storage.admin_invites
+        ).is_admin,
     )
 
 
@@ -388,7 +392,9 @@ def _miniapp(
         agent_id=agent,
         bot_id=0 if flow is None else flow.bot_id,
         escalations=flow,
-        access=PersonalAccess(storage.subscriptions, settings.owner_ids, clock),
+        access=PersonalAccess(
+            storage.subscriptions, settings.owner_ids, clock, storage.admin_invites
+        ),
         calendar_links=storage.calendar_links,
     )
     host, port = settings.miniapp_host, settings.miniapp_port
@@ -468,6 +474,7 @@ def build_application(
         owner_views=storage.owner_views,
         invitations=storage.invitations,
         mandate_cards=storage.mandate_cards,
+        admin_invites=storage.admin_invites,
     )
 
     def owner_view(text: TextOwnerView) -> OwnerView:
@@ -545,7 +552,9 @@ def build_application(
         provider = wiring.deposits.provider
         if isinstance(provider, StarsProvider) and stars is not None:
             pipeline.processor.payments = PaymentUpdates(wiring.deposits, provider, stars, sender)
-    managed = _managed(settings, storage, pipeline, raw_sender, cipher, signing_key, rng, ticks)
+    managed = _managed(
+        settings, storage, pipeline, raw_sender, cipher, signing_key, rng, clock, ticks
+    )
     if managed is not None:
         pipeline.processor.managed = managed
         startup.append(managed.resume)

@@ -2,6 +2,7 @@ from collections.abc import Hashable
 
 import structlog
 
+from envoy.app.admin_invites import ADMIN_INVITE_ACTION, admin_invite_code
 from envoy.app.agent_flow import CALLBACK_PREFIX, AgentFlow
 from envoy.app.dispute_flow import DisputeFlow
 from envoy.app.execution_flow import ExecutionFlow
@@ -46,12 +47,18 @@ logger = structlog.get_logger()
 
 class ConfiguredOwnerDirectory:
     def __init__(
-        self, owner_ids: frozenset[int], connections: BusinessConnectionRepository
+        self,
+        owner_ids: frozenset[int],
+        connections: BusinessConnectionRepository,
+        access: PersonalAccess | None = None,
     ) -> None:
         self._owner_ids = owner_ids
         self._connections = connections
+        self._access = access
 
     async def is_owner(self, user_id: int) -> bool:
+        if self._access is not None:
+            return await self._access.is_admin(user_id)
         return user_id in self._owner_ids
 
     async def is_connected(self, user_id: int) -> bool:
@@ -162,7 +169,7 @@ class UpdateProcessor:
                 if (update.text or "").split(maxsplit=1)[:1] in (["/start"], ["/menu"]):
                     return True
             case MessageUpdate() if sender == "counterpart":
-                if (update.text or "").startswith("/start "):
+                if (update.text or "").split(maxsplit=1)[:1] == ["/start"]:
                     return True
             case WidgetQueryUpdate():
                 if await self._access.allows(update.user_id):
@@ -199,6 +206,13 @@ class UpdateProcessor:
 
     async def _dispatch(self, update: Update, sender: SenderClass) -> None:
         match update:
+            case MessageUpdate() if (
+                self._access is not None
+                and update.chat_id == update.user_id
+                and (code := admin_invite_code(update.text or "")) is not None
+            ):
+                accepted = await self._access.redeem_admin_invite(update.user_id, code)
+                await self._owner_flow.on_admin_invite_redeemed(update.user_id, accepted)
             case BusinessConnectionUpdate():
                 await self._connections.upsert(update.connection)
                 if sender == "personal" and not update.connection.enabled:
@@ -221,8 +235,11 @@ class UpdateProcessor:
                     await self._invitations.on_private(update)
             case MessageUpdate() if sender == "personal":
                 text = (update.text or "").strip()
-                if text.split(maxsplit=1)[:1] in (["/start"], ["/menu"]):
+                command = text.split(maxsplit=1)[:1]
+                if command in (["/start"], ["/menu"]):
                     await self._personal_home(update.user_id)
+                elif command == ["/draft"] and self._mandate_widget is not None:
+                    await self._mandate_widget.send_editor(update.user_id)
                 else:
                     await self._draft(update, text)
             case MessageUpdate():
@@ -238,7 +255,7 @@ class UpdateProcessor:
                 elif command == ["/draft"] and self._mandate_widget is not None:
                     await self._mandate_widget.send(update.user_id)
                 elif command == ["/mybot"] and self.managed is not None:
-                    await self.managed.request(owner_for_user(update.user_id))
+                    await self.managed.request(update.user_id)
                 else:
                     await self._draft(update, text)
             case CallbackUpdate():
@@ -271,10 +288,18 @@ class UpdateProcessor:
         can_reply = connected and await self._connections.has_enabled(user_id, require_reply=True)
         plan = await self._personal_plans.for_user(user_id)
         access = self._access
-        administrator = access is not None and user_id in access.admins
+        administrator = access is not None and await access.is_admin(user_id)
         subscription = None
         subscribed = True
         paid = False
+        admin_invite = None
+        if (
+            access is not None
+            and administrator
+            and callback is not None
+            and callback.data == ADMIN_INVITE_ACTION
+        ):
+            admin_invite = await access.issue_admin_invite(user_id)
         if access is not None and not administrator:
             now = access.clock.now()
             subscription = await access.subscriptions.get(user_id)
@@ -298,6 +323,7 @@ class UpdateProcessor:
             paid=paid,
             action=action,
             calendar_url=self._calendar_url,
+            admin_invite=admin_invite,
         )
 
     async def _business(self, update: BusinessMessageUpdate, sender: SenderClass) -> None:
@@ -305,6 +331,16 @@ class UpdateProcessor:
         async with self._locks.for_key(key):
             if sender == "counterpart":
                 await self._window.record_incoming(update.connection_id, update.chat_id)
+            if (
+                sender in ("owner_in_business_chat", "personal_in_business_chat")
+                and not update.done_task_ids
+                and (update.text or "").strip() == "/invite"
+                and self._invitations is not None
+            ):
+                active = await self._sessions.find_active(update.connection_id, update.chat_id)
+                if active is not None:
+                    await self._invitations.invite(active)
+                return
             if sender == "personal_in_business_chat" and not update.done_task_ids:
                 command = (update.text or "").split(maxsplit=1)[:1]
                 if command and command[0].lower() == "/envoy":
@@ -317,11 +353,6 @@ class UpdateProcessor:
                     await self._sessions_flow.on_owner_command(update)
                 return
             if sender == "owner_in_business_chat" and not update.done_task_ids:
-                if (update.text or "").strip() == "/invite" and self._invitations is not None:
-                    active = await self._sessions.find_active(update.connection_id, update.chat_id)
-                    if active is not None:
-                        await self._invitations.invite(active)
-                    return
                 await self._sessions_flow.on_owner_command(update)
                 return
             record = await self._sessions.find_active(update.connection_id, update.chat_id)
