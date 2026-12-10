@@ -34,10 +34,10 @@ async def caila_route(aiohttp_server, monkeypatch):
             return web.json_response(payload)
 
         app = web.Application()
-        path = "/api/adapters/openai/chat/completions"
+        path = "/api/openai/v1/chat/completions"
         app.router.add_post(path, complete)
         origin = await aiohttp_server(app)
-        monkeypatch.setattr(caila, "_ENDPOINT", f"{origin}{path}")
+        monkeypatch.setattr(caila, "_ENDPOINT", caila._ENDPOINT.replace("https://caila.io", origin))
         return requests
 
     return start

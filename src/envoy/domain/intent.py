@@ -22,11 +22,21 @@ class RejectIntent(_IntentModel):
     kind: Literal["reject"] = "reject"
 
 
+class OffTopic(_IntentModel):
+    kind: Literal["off_topic"] = "off_topic"
+
+
+class OutsideOptions(_IntentModel):
+    kind: Literal["outside_options"] = "outside_options"
+
+
 class Unclear(_IntentModel):
     kind: Literal["unclear"] = "unclear"
     missing: tuple[str, ...] = ()
+    partial: dict[str, str] = Field(default_factory=dict)
 
 
 type Intent = Annotated[
-    Propose | AcceptIntent | RejectIntent | Unclear, Field(discriminator="kind")
+    Propose | AcceptIntent | RejectIntent | Unclear | OffTopic | OutsideOptions,
+    Field(discriminator="kind"),
 ]

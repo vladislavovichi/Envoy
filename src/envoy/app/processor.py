@@ -150,7 +150,12 @@ class UpdateProcessor:
             return
         result = await self._inbound.check(update)
         if isinstance(result, Dropped):
-            logger.info("update_dropped", update_id=update.update_id, reason=result.reason)
+            logger.info(
+                "update_dropped",
+                update_id=update.update_id,
+                update_kind=update.kind,
+                reason=result.reason,
+            )
             if isinstance(update, WidgetQueryUpdate) and self._widgets is not None:
                 await self._widgets.reject(update)
             await self._ledger.complete(update.update_id)
