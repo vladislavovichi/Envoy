@@ -2,7 +2,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from hashlib import sha256
-from pathlib import Path
 from typing import cast
 from uuid import UUID
 
@@ -19,7 +18,7 @@ from envoy.app.managed_bot_flow import (
     ManagedBotRecord,
     UpdateHandler,
 )
-from envoy.app.miniapp import OwnerApi
+from envoy.app.miniapp import OwnerApi, miniapp_static_path
 from envoy.app.owner_view import OwnerView, TextOwnerView
 from envoy.app.payment_updates import PaymentUpdates
 from envoy.app.pipeline import (
@@ -347,17 +346,13 @@ def _miniapp(
         escalations=flow,
     )
     host, port = settings.miniapp_host, settings.miniapp_port
-    bundled_static = Path(__file__).resolve().parents[1] / "_miniapp"
-    if settings.miniapp_static is not None:
-        static = Path(settings.miniapp_static)
-    else:
-        static = bundled_static if bundled_static.is_dir() else Path("miniapp/dist")
+    static = miniapp_static_path(settings.miniapp_static)
 
     async def serve() -> None:
         runner = web.AppRunner(api.app(static))
         await runner.setup()
-        await web.TCPSite(runner, host, port).start()
         resources.append(runner.cleanup)
+        await web.TCPSite(runner, host, port).start()
 
     return [serve]
 

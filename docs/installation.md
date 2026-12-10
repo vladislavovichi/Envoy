@@ -27,17 +27,22 @@ envoy run
 
 Для старого `.env` с заглушками вместо ключей используйте `envoy init bot --replace-invalid-keys`. Команда заменяет некорректные ключи из файла. Если экземпляр уже использовался и ключи были повреждены, сначала восстановите их из резервной копии.
 
-`envoy run` запускает локальный PostgreSQL и бота в фоне. Управляйте экземпляром из того же каталога.
+`envoy run` и `envoy up bot` запускают локальный PostgreSQL и бота в фоне. Если заданы `miniapp_port` и `ENVOY_BOT_TOKEN`, бот также запускает HTTP-сервер Mini App. Управляйте экземпляром из того же каталога.
 
 ```bash
-envoy status
+envoy status bot
+envoy status db
 envoy logs db
 envoy logs bot
+envoy restart bot
+envoy down
 ```
 
-`envoy status` показывает состояние бота и локального контейнера PostgreSQL. `envoy logs db` выводит последние 100 строк журнала локальной БД. Для внешней БД используйте её собственные средства просмотра журналов. `envoy logs bot` читает журнал из `.envoy/bot.log`.
+`up`, `down`, `restart`, `status` и `logs` принимают имя сервиса `bot`, `db` или `miniapp`. `envoy status` показывает состояние бота и PostgreSQL. `envoy logs db` выводит последние 100 строк журнала локальной БД. Для внешней БД используйте её собственные средства просмотра журналов. `envoy logs bot` читает журнал из `.envoy/bot.log`.
 
-`envoy run --migrate` обновляет схему PostgreSQL перед запуском бота. Отдельная команда `envoy migrate` использует только `ENVOY_DATABASE_URL`. При обновлении остановите бота командой `kill PID` с PID из `envoy status`, установите релиз и запустите `envoy run --migrate`. Для запуска под супервизором используйте `envoy run --foreground` с уже доступной БД.
+`envoy restart bot` перезапускает фонового бота с текущими настройками. `envoy down` сначала останавливает бота, затем локальный PostgreSQL и сохраняет том базы данных. Внешним PostgreSQL управляет его администратор.
+
+`envoy up bot --migrate` и `envoy restart bot --migrate` обновляют схему PostgreSQL перед запуском бота. Отдельная команда `envoy migrate` использует только `ENVOY_DATABASE_URL`. При обновлении выполните `envoy down`, установите релиз и запустите `envoy up bot --migrate`. Для запуска под супервизором используйте `envoy run --foreground` с уже доступной БД.
 
 | Возможность | Настройка в `envoy.toml` | Секрет в `.env` или окружении |
 | --- | --- | --- |
@@ -62,7 +67,21 @@ miniapp_url = "https://envoy.77-83-87-131.sslip.io/app/"
 
 Для доступа из Telegram укажите `ENVOY_BOT_TOKEN` и добавьте свой Telegram ID в `owner_ids`. При запуске из исходников соберите фронтенд командой `npm --prefix miniapp ci && npm --prefix miniapp run build`.
 
-Запустите Envoy командой `envoy run` и подключите [`Caddyfile`](../Caddyfile) к Caddy на том же хосте. Для запуска Caddy из корня репозитория используйте `caddy run --config Caddyfile`. Направьте входящие TCP-порты 80 и 443 на Caddy для HTTPS. Caddy передаёт Envoy запросы к `/app/` и `/miniapp/`. [Документация Caddy](https://caddyserver.com/docs/quick-starts/https)
+Для управления Mini App используйте команды из каталога установки.
+
+```bash
+envoy up miniapp
+envoy status miniapp url
+envoy logs miniapp
+envoy restart miniapp
+envoy down miniapp
+```
+
+`up miniapp` проверяет настройки и файлы фронтенда. `restart miniapp` перезапускает общий процесс, чтобы применить изменения. `down miniapp` перезапускает работающего бота с выключенным HTTP-сервером Mini App. Чтобы снова включить Mini App, выполните `envoy up miniapp`. `logs miniapp` читает общий журнал процесса бота.
+
+`envoy status miniapp url` показывает локальный HTTP-адрес, ответ маршрута `/app/`, публичный `miniapp_url` из файла и ссылку, с которой запущен фоновый бот. Добавьте `--telegram`, чтобы прочитать стандартную кнопку меню через Telegram Bot API и сравнить её адрес со ссылкой Envoy. Локальная проверка охватывает HTTP-сервер Envoy. Доступ через публичный HTTPS проверяется по адресу из отдельной сети.
+
+Подключите [`Caddyfile`](../Caddyfile) к Caddy на том же хосте. Для запуска Caddy из корня репозитория используйте `caddy run --config Caddyfile`. Направьте входящие TCP-порты 80 и 443 на Caddy для HTTPS. Caddy передаёт Envoy запросы к `/app/` и `/miniapp/`. [Документация Caddy](https://caddyserver.com/docs/quick-starts/https)
 
 В @BotFather задайте `https://envoy.77-83-87-131.sslip.io/app/` через `/setmenubutton`. [Документация Telegram](https://core.telegram.org/bots/webapps#launching-mini-apps-from-the-menu-button)
 

@@ -16,9 +16,14 @@ init_app = typer.Typer(help="Prepare Envoy for deployment.", no_args_is_help=Tru
 app.add_typer(init_app, name="init")
 
 
-class LogService(StrEnum):
-    DB = "db"
+class Service(StrEnum):
     BOT = "bot"
+    DB = "db"
+    MINIAPP = "miniapp"
+
+
+class StatusDetail(StrEnum):
+    URL = "url"
 
 
 def show_version(value: bool) -> None:
@@ -92,8 +97,95 @@ def run(
     foreground: Annotated[
         bool, typer.Option(help="Run in the foreground with the configured database.")
     ] = False,
+    without_miniapp: Annotated[bool, typer.Option(hidden=True)] = False,
 ) -> None:
     """Start Envoy in the background."""
+    settings = load_settings()
+    if foreground:
+        if migrate_first and settings.journal_store == "postgres":
+            migrate()
+        if without_miniapp:
+            settings = settings.model_copy(update={"miniapp_port": None})
+        asyncio.run(run_application(settings))
+        return
+
+    run_background(settings, migrate_first)
+
+
+@app.command()
+def up(
+    service: Annotated[Service, typer.Argument()] = Service.BOT,
+    migrate_first: Annotated[
+        bool, typer.Option("--migrate", help="Upgrade the PostgreSQL schema before starting.")
+    ] = False,
+) -> None:
+    """Start the bot, local PostgreSQL, or Mini App."""
+    start_service(service, migrate_first)
+
+
+@app.command()
+def restart(
+    service: Annotated[Service, typer.Argument()] = Service.BOT,
+    migrate_first: Annotated[
+        bool, typer.Option("--migrate", help="Upgrade the PostgreSQL schema before starting.")
+    ] = False,
+) -> None:
+    """Restart the bot, local PostgreSQL, or Mini App."""
+    start_service(service, migrate_first, restarting=True)
+
+
+def start_service(service: Service, migrate_first: bool, *, restarting: bool = False) -> None:
+    if service != Service.DB:
+        run_background(load_settings(), migrate_first, service=service, restarting=restarting)
+        return
+
+    from envoy.setup import configure_database, configured_local_postgres
+
+    try:
+        if configured_local_postgres() is None:
+            raise ValueError("No local PostgreSQL is configured. Run envoy init db.")
+        configure_database(initialize=False, restart=restarting)
+        if migrate_first:
+            migrate()
+    except (OSError, ValueError) as exc:
+        typer.echo(f"PostgreSQL operation failed. {exc}", err=True)
+        raise typer.Exit(1) from None
+
+
+@app.command()
+def down(service: Annotated[Service | None, typer.Argument()] = None) -> None:
+    """Stop Envoy and local PostgreSQL, or stop a selected service."""
+    from envoy.bot_process import bot_lifecycle, bot_state, stop_bot
+    from envoy.setup import configured_local_postgres
+
+    try:
+        with bot_lifecycle():
+            if service == Service.MINIAPP:
+                running = bot_state()
+                if running is not None and running.miniapp is not False:
+                    settings = load_settings()
+                    stop_bot()
+                    launch_bot(settings, False, disable_miniapp=True)
+                typer.echo("Mini App is stopped.")
+                return
+
+            if service != Service.DB:
+                stop_bot()
+                typer.echo("Bot is stopped.")
+            if service == Service.BOT:
+                return
+            postgres = configured_local_postgres()
+            if postgres is not None:
+                postgres.stop()
+                typer.echo("Local PostgreSQL is stopped.")
+            elif service == Service.DB:
+                typer.echo("No local PostgreSQL is configured.")
+    except (OSError, ValueError) as exc:
+        typer.echo(f"Envoy shutdown failed. {exc}", err=True)
+        raise typer.Exit(1) from None
+
+
+def load_settings() -> Settings:
     from envoy.app.settings import Settings
 
     try:
@@ -102,12 +194,43 @@ def run(
         raise typer.BadParameter(f"{exc}\nSee envoy init --help for setup commands.") from None
     if settings.caila_api_key is None:
         raise typer.BadParameter("ENVOY_CAILA_API_KEY is required. Run envoy init bot.")
-    if foreground:
-        if migrate_first and settings.journal_store == "postgres":
-            migrate()
-        asyncio.run(run_application(settings))
-        return
+    return settings
 
+
+def run_background(
+    settings: Settings,
+    migrate_first: bool,
+    *,
+    service: Service = Service.BOT,
+    restarting: bool = False,
+) -> None:
+    from envoy.bot_process import bot_lifecycle, bot_state, stop_bot
+
+    if service == Service.MINIAPP:
+        from envoy.app.miniapp import miniapp_static_path
+
+        if settings.miniapp_port is None or settings.bot_token is None:
+            raise typer.BadParameter("Set miniapp_port in envoy.toml and ENVOY_BOT_TOKEN in .env.")
+        static = miniapp_static_path(settings.miniapp_static)
+        if not (static / "index.html").is_file() or not (static / "assets").is_dir():
+            raise typer.BadParameter(
+                f"Mini App files are missing in {static}. Build the frontend or set miniapp_static."
+            )
+
+    try:
+        with bot_lifecycle():
+            running = bot_state() if service == Service.MINIAPP else None
+            if restarting or (running is not None and running.miniapp is not True):
+                stop_bot()
+            launch_bot(settings, migrate_first)
+    except (OSError, ValueError) as exc:
+        action = "restart" if restarting else "startup"
+        typer.echo(f"Envoy {action} failed. {exc}", err=True)
+        raise typer.Exit(1) from None
+
+
+def launch_bot(settings: Settings, migrate_first: bool, *, disable_miniapp: bool = False) -> None:
+    from envoy.app.settings import MiniAppConfig
     from envoy.bot_process import start_bot
     from envoy.setup import configure_database
 
@@ -117,11 +240,19 @@ def run(
             if migrate_first:
                 migrate()
 
-    try:
-        pid = start_bot(prepare)
-    except (OSError, ValueError) as exc:
-        typer.echo(f"Envoy startup failed. {exc}", err=True)
-        raise typer.Exit(1) from None
+    miniapp = MiniAppConfig(
+        miniapp_host=settings.miniapp_host,
+        miniapp_port=settings.miniapp_port,
+        miniapp_url=settings.miniapp_url,
+    )
+    pid = start_bot(
+        prepare,
+        miniapp=miniapp,
+        miniapp_enabled=not disable_miniapp
+        and settings.miniapp_port is not None
+        and settings.bot_token is not None,
+        disable_miniapp=disable_miniapp,
+    )
     if pid is None:
         typer.echo("Bot is already running or starting.")
     else:
@@ -129,34 +260,54 @@ def run(
 
 
 @app.command()
-def status() -> None:
-    """Show the status of the bot and local PostgreSQL."""
-    from envoy.app.settings import DatabaseSettings
-    from envoy.bot_process import bot_status
-    from envoy.setup import configured_local_postgres
+def status(
+    service: Annotated[Service | None, typer.Argument()] = None,
+    detail: Annotated[StatusDetail | None, typer.Argument()] = None,
+    telegram: Annotated[
+        bool, typer.Option(help="Read and compare the bot's default Telegram menu URL.")
+    ] = False,
+) -> None:
+    """Show service status. Use 'status miniapp url' for URL diagnostics."""
+    if service != Service.MINIAPP and (detail is not None or telegram):
+        raise typer.BadParameter("URL diagnostics are available only for status miniapp.")
 
     try:
-        typer.echo(f"Bot: {bot_status()}")
-        postgres = configured_local_postgres()
-        if postgres is not None:
-            typer.echo(f"DB: {postgres.status()}")
-        elif DatabaseSettings().database_url is not None:
-            typer.echo("DB: external PostgreSQL")
-        else:
-            typer.echo("DB: PostgreSQL is not configured")
+        if service == Service.MINIAPP:
+            from envoy.miniapp_status import show_miniapp_status
+
+            show_miniapp_status(telegram=telegram)
+            return
+        if service != Service.DB:
+            from envoy.bot_process import bot_status
+
+            typer.echo(f"Bot: {bot_status()}")
+        if service != Service.BOT:
+            typer.echo(f"DB: {database_status()}")
     except (OSError, ValueError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
 
 
+def database_status() -> str:
+    from envoy.app.settings import DatabaseSettings
+    from envoy.setup import configured_local_postgres
+
+    postgres = configured_local_postgres()
+    if postgres is not None:
+        return postgres.status()
+    if DatabaseSettings().database_url is not None:
+        return "external PostgreSQL"
+    return "PostgreSQL is not configured"
+
+
 @app.command()
-def logs(service: LogService) -> None:
-    """Show the logs for db or bot."""
+def logs(service: Service) -> None:
+    """Show the logs for the bot, local PostgreSQL, or Mini App."""
     from envoy.bot_process import BOT_LOG
     from envoy.setup import configured_local_postgres
 
     try:
-        if service == LogService.DB:
+        if service == Service.DB:
             postgres = configured_local_postgres()
             if postgres is None:
                 typer.echo("DB logs are available only for local PostgreSQL.")
