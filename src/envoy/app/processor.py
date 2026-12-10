@@ -38,6 +38,7 @@ from envoy.domain.telegram import (
     Update,
     WidgetQueryUpdate,
 )
+from envoy.observability.metrics import UPDATE_DROPS, observe
 from envoy.security.inbound import PERSONAL_ACTIONS, Dropped, InboundFilter, SenderClass
 
 __all__ = ["SessionLocks", "UpdateProcessor"]
@@ -92,6 +93,7 @@ class UpdateProcessor:
         personal_plans: PersonalPlans,
         access: PersonalAccess | None = None,
         calendar_url: str | None = None,
+        admin_url: str | None = None,
     ) -> None:
         self._ledger = ledger
         self._inbound = inbound
@@ -109,6 +111,7 @@ class UpdateProcessor:
         self._personal_plans = personal_plans
         self._access = access
         self._calendar_url = calendar_url
+        self._admin_url = admin_url
         self.managed = managed
         self.payments: PaymentUpdates | None = None
         self.disputes: DisputeFlow | None = None
@@ -140,16 +143,21 @@ class UpdateProcessor:
                 return False
 
     async def process(self, update: Update) -> None:
+        with observe("telegram_update", update.kind) as result:
+            result.outcome = await self._process(update)
+
+    async def _process(self, update: Update) -> str:
         if await self._payment(update) or await self._dispute(update):
-            return
+            return "handled"
         if isinstance(update, BotMessageUpdate):
             if self._agents is not None:
                 await self._agents.receive(update)
-            return
+            return "handled"
         if await self._ledger.begin(update.update_id) == "done":
-            return
+            return "duplicate"
         result = await self._inbound.check(update)
         if isinstance(result, Dropped):
+            UPDATE_DROPS.labels(update.kind, result.reason).inc()
             logger.info(
                 "update_dropped",
                 update_id=update.update_id,
@@ -159,10 +167,12 @@ class UpdateProcessor:
             if isinstance(update, WidgetQueryUpdate) and self._widgets is not None:
                 await self._widgets.reject(update)
             await self._ledger.complete(update.update_id)
-            return
-        if await self._subscription_gate(result.update, result.sender):
+            return "dropped"
+        allowed = await self._subscription_gate(result.update, result.sender)
+        if allowed:
             await self._dispatch(result.update, result.sender)
         await self._ledger.complete(update.update_id)
+        return "handled" if allowed else "subscription_required"
 
     async def _subscription_gate(self, update: Update, sender: SenderClass) -> bool:
         if self._access is None or sender in ("owner", "owner_in_business_chat"):
@@ -240,26 +250,43 @@ class UpdateProcessor:
                     await self._invitations.on_private(update)
             case MessageUpdate() if sender == "personal":
                 text = (update.text or "").strip()
-                command = text.split(maxsplit=1)[:1]
-                if command in (["/start"], ["/menu"]):
+                parts = text.split(maxsplit=1)
+                command = parts[0] if parts else ""
+                if command in ("/start", "/menu"):
                     await self._personal_home(update.user_id)
-                elif command == ["/draft"] and self._mandate_widget is not None:
+                elif command == "/draft" and self._mandate_widget is not None:
                     await self._mandate_widget.send_editor(update.user_id)
                 else:
                     await self._draft(update, text)
             case MessageUpdate():
                 text = (update.text or "").strip()
-                command = text.split(maxsplit=1)[:1]
-                if command == ["/start"]:
-                    await self._owner_flow.on_start(update.chat_id)
-                elif command == ["/menu"]:
+                parts = text.split(maxsplit=1)
+                command = parts[0] if parts else ""
+                argument = parts[1] if len(parts) == 2 else ""
+                personal_chat = self._access is not None and update.chat_id == update.user_id
+                if command == "/start":
+                    if personal_chat:
+                        if not argument or (
+                            argument.startswith("bizChat") and argument[7:].lstrip("-").isdigit()
+                        ):
+                            await self._personal_home(update.user_id)
+                        elif self._invitations is not None:
+                            await self._invitations.on_private(update)
+                    else:
+                        await self._owner_flow.on_start(update.chat_id)
+                elif command == "/authorize" and personal_chat and self._invitations is not None:
+                    await self._invitations.on_private(update)
+                elif command == "/menu":
                     if update.chat_id == update.user_id:
                         await self._personal_home(update.user_id)
-                elif command == ["/agent"] and self._agents is not None:
+                elif command == "/agent" and self._agents is not None:
                     await self._agents.on_command(update)
-                elif command == ["/draft"] and self._mandate_widget is not None:
-                    await self._mandate_widget.send(update.user_id)
-                elif command == ["/mybot"] and self.managed is not None:
+                elif command == "/draft" and self._mandate_widget is not None:
+                    if personal_chat:
+                        await self._mandate_widget.send_editor(update.user_id)
+                    else:
+                        await self._mandate_widget.send(update.user_id)
+                elif command == "/mybot" and self.managed is not None:
                     await self.managed.request(update.user_id)
                 else:
                     await self._draft(update, text)
@@ -328,6 +355,7 @@ class UpdateProcessor:
             paid=paid,
             action=action,
             calendar_url=self._calendar_url,
+            admin_url=self._admin_url,
             admin_invite=admin_invite,
         )
 

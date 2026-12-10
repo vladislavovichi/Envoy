@@ -380,3 +380,42 @@ async def test_calendar_timeout_does_not_consume_approval(mocker) -> None:
     await callback(harness, f"approve:{pending.cause}")
     assert (await harness.view()).pending is None
     assert harness.transport.checklists
+
+
+@pytest.mark.parametrize("invited", [False, True])
+async def test_admin_can_open_the_personal_cabinet_and_create_a_meeting_draft(invited) -> None:
+    first_admin = USER + 1 if invited else USER
+    editor_url = "https://envoy.example.org/app/"
+    harness = build_harness(paid=True, owner_ids=frozenset({first_admin}), miniapp_url=editor_url)
+    if invited:
+        await callback(harness, "personal:admin_invite", first_admin)
+        command = harness.transport.messages[-1].text.splitlines()[-1]
+        await private(harness, command)
+    await connect(harness)
+    await private(harness, "/start")
+    cabinet = harness.transport.sent[-1]
+    assert cabinet.message.text.startswith("Личный кабинет")
+    assert any(
+        button.data == "personal:meetings" for row in cabinet.reply_markup.buttons for button in row
+    )
+
+    await private(harness, "/draft")
+    assert harness.transport.sent[-1].reply_markup.buttons[0][0].web_app_url == editor_url
+    text = "Завтра в 12:00 в кафе"
+    harness.llm.add(
+        lambda data: json.loads(data).get("text") == text,
+        MandateDraftWire(template="meeting", time_slots=[SLOTS[0].isoformat()], places=["cafe"]),
+    )
+    await private(harness, text)
+    await callback(harness, harness.transport.sent[-1].reply_markup.buttons[0][0].data)
+    await harness.feed(
+        harness.business(USER, "/envoy", chat_id=10, connection_id=f"personal-{USER}")
+    )
+    assert [
+        record.counterpart_chat_id
+        for record in await harness.pipeline.stores.sessions.list_active()
+    ] == [10]
+    await harness.feed(
+        harness.business(USER, "/stop", chat_id=10, connection_id=f"personal-{USER}")
+    )
+    assert await harness.pipeline.stores.sessions.list_active() == []

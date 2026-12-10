@@ -39,6 +39,7 @@ from envoy.app.renderer import TemplateRenderer
 from envoy.app.reputation import ReputationBook
 from envoy.app.session_flow import SessionFlow
 from envoy.app.steps import SessionSteps
+from envoy.app.summary_settings import SummarySettings
 from envoy.app.widget_queries import WidgetQueryFlow
 from envoy.app.window import ReplyWindow
 from envoy.crypto.keys import SigningKey
@@ -97,6 +98,8 @@ class PipelineConfig:
     subscriptions: Subscriptions | None = None
     calendar_links: CalendarLinks | None = None
     calendar_url: str | None = None
+    admin_url: str | None = None
+    summary_settings: SummarySettings | None = None
 
 
 @dataclass(frozen=True)
@@ -258,6 +261,7 @@ def assemble_pipeline(
         config.summary_hour,
         access=access,
         connections=stores.connections,
+        settings=config.summary_settings,
     )
     locks = SessionLocks()
     mandate_widget = MandateWidgetFlow(
@@ -343,6 +347,7 @@ def assemble_pipeline(
         mandate_widget,
         personal_plans=config.personal_plans,
         calendar_url=config.calendar_url,
+        admin_url=config.admin_url,
         access=access,
     )
     return Pipeline(

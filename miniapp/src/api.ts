@@ -6,6 +6,16 @@ export interface ActiveStatus {
   delegation: { mandate_id: string; version: number; expires_at: string } | null;
 }
 
+export interface SummarySettings {
+  summary_enabled: boolean;
+  summary_hour: number;
+}
+
+export interface AdminSettings extends SummarySettings {
+  summary_timezone: string;
+  grafana_url: string | null;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -36,6 +46,14 @@ export class ApiClient {
     const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     if (!response.ok) throw new ApiError(response.status, String(body.error ?? response.statusText));
     return body as T;
+  }
+
+  adminSettings(): Promise<AdminSettings> {
+    return this.request("/miniapp/admin/settings");
+  }
+
+  updateAdminSettings(changes: Partial<SummarySettings>): Promise<AdminSettings> {
+    return this.request("/miniapp/admin/settings", { method: "PATCH", body: JSON.stringify(changes) });
   }
 
   calendar(): Promise<{ connected: boolean }> {

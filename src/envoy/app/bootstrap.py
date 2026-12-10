@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from hashlib import sha256
 from typing import cast
+from urllib.parse import parse_qsl, urlencode, urlsplit
 from uuid import UUID
 
 from aiohttp import web
@@ -43,6 +44,7 @@ from envoy.app.reputation import (
 from envoy.app.runtime import Runtime
 from envoy.app.settings import Settings
 from envoy.app.storage import Resources, Storage, stores_registry
+from envoy.app.summary_settings import SummarySettings
 from envoy.crypto.aead import ContentCipher
 from envoy.crypto.keys import SigningKey
 from envoy.domain.ids import AgentId, SessionId
@@ -53,6 +55,7 @@ from envoy.journal.verifier import JournalVerifier
 from envoy.llm.caila import CailaLanguageModel
 from envoy.llm.ports import LanguageModel
 from envoy.observability.logging import configure_logging
+from envoy.observability.metrics import metrics_server
 from envoy.payments.registry import compensators, payment_providers
 from envoy.payments.stars import StarsProvider
 from envoy.payments.stars_api import StarsApi
@@ -368,6 +371,22 @@ def _managed(
     )
 
 
+def _admin_url(settings: Settings) -> str | None:
+    if settings.miniapp_port is None or settings.bot_token is None or not settings.miniapp_url:
+        return None
+    try:
+        url = urlsplit(settings.miniapp_url)
+    except ValueError:
+        return None
+    if url.scheme != "https" or not url.netloc:
+        return None
+    params = [
+        (key, value) for key, value in parse_qsl(url.query, keep_blank_values=True) if key != "view"
+    ]
+    params.append(("view", "admin"))
+    return url._replace(query=urlencode(params), fragment="").geturl()
+
+
 def _miniapp(
     settings: Settings,
     storage: Storage,
@@ -377,6 +396,7 @@ def _miniapp(
     clock: Clock,
     rng: Rng,
     resources: Resources,
+    summary_settings: SummarySettings,
 ) -> list[Callable[[], Awaitable[None]]]:
     if settings.miniapp_port is None or settings.bot_token is None:
         return []
@@ -396,6 +416,9 @@ def _miniapp(
             storage.subscriptions, settings.owner_ids, clock, storage.admin_invites
         ),
         calendar_links=storage.calendar_links,
+        summary_settings=summary_settings,
+        summary_timezone=settings.default_timezone,
+        grafana_url=None if settings.grafana_url is None else str(settings.grafana_url),
     )
     host, port = settings.miniapp_host, settings.miniapp_port
     static = miniapp_static_path(settings.miniapp_static)
@@ -519,6 +542,9 @@ def build_application(
             bot_username=getattr(raw_sender, "bot_username", None),
             reputation=reputation,
         )
+    summary_settings = SummarySettings(
+        storage.summary_settings, settings.summary_hour, settings.summary_enabled
+    )
     pipeline = assemble_pipeline(
         PipelineConfig(
             owner_ids=settings.owner_ids,
@@ -528,6 +554,8 @@ def build_application(
             inbound_rate_per_minute=settings.inbound_rate_per_minute,
             llm_daily_token_budget=settings.llm_daily_token_budget,
             summary_hour=settings.summary_hour,
+            summary_settings=summary_settings,
+            admin_url=_admin_url(settings),
             miniapp_url=settings.miniapp_url,
             subscriptions=storage.subscriptions,
             calendar_links=storage.calendar_links,
@@ -577,11 +605,22 @@ def build_application(
         daily_summary=pipeline.daily_summary,
         agents=pipeline.agent_flow,
         startup=[
-            *_miniapp(settings, storage, pipeline, signing_key, agent, clock, rng, resources),
+            *_miniapp(
+                settings,
+                storage,
+                pipeline,
+                signing_key,
+                agent,
+                clock,
+                rng,
+                resources,
+                summary_settings,
+            ),
             *_telegram_startup(settings, pipeline, surface, raw_sender, signing_key, managed),
             *startup,
         ],
         ticks=ticks,
+        metrics=lambda: metrics_server(settings.metrics_host, settings.metrics_port),
     )
 
     async def close() -> None:
