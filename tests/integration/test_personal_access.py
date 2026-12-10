@@ -1,8 +1,10 @@
 import asyncio
 import json
+from datetime import timedelta
 
 import pytest
 
+from envoy.app.personal_calendar import CalendarUnavailable, InMemoryCalendarLinks, YandexCalendar
 from envoy.domain.ids import owner_for_user
 from envoy.domain.telegram import (
     BusinessConnection,
@@ -189,3 +191,116 @@ async def test_read_only_connection_cannot_start_a_meeting_and_disconnect_frees_
     await connect(harness, connection_id="replacement")
     await harness.feed(command(11, "replacement"))
     assert [record.connection_id for record in await sessions.list_active()] == ["replacement"]
+
+
+async def test_subscription_unlocks_personal_bot_and_expires() -> None:
+    harness = build_harness(paid=True, owner_ids=frozenset({USER + 1}))
+    await connect(harness)
+    await private(harness, "/start")
+    assert "199 ₽" in harness.transport.messages[-1].text
+    await private(harness, "Завтра в 12:00 в кафе")
+    assert not harness.llm.requests
+
+    message_id = harness.transport.messages[-1].message_id
+    await asyncio.gather(
+        callback(harness, "personal:pay", message_id=message_id),
+        callback(harness, "personal:pay", message_id=message_id),
+    )
+    assert "Подписка активна" in harness.transport.messages[-1].text
+    assert "Баланс — 0 ₽" in harness.transport.messages[-1].text
+    await callback(harness, "personal:meetings", message_id=message_id)
+    assert harness.transport.messages[-1].text.startswith("Встречи")
+    mandates = harness.pipeline.stores.mandates
+    draft = await mandates.save_draft(owner_for_user(USER), meeting_mandate(), b"s")
+    await callback(harness, f"mandate_confirm:{draft.id}")
+    await harness.feed(
+        harness.business(USER, "/envoy", chat_id=10, connection_id=f"personal-{USER}")
+    )
+    assert [
+        record.counterpart_chat_id
+        for record in await harness.pipeline.stores.sessions.list_active()
+    ] == [10]
+    await harness.feed(
+        harness.business(USER, "/stop", chat_id=10, connection_id=f"personal-{USER}")
+    )
+
+    harness.clock.advance(timedelta(days=32))
+    await harness.feed(
+        harness.business(USER, "/envoy", chat_id=11, connection_id=f"personal-{USER}")
+    )
+    assert await harness.pipeline.stores.sessions.list_active() == []
+    message_id = harness.transport.messages[-1].message_id
+    await callback(harness, "personal:meetings", message_id=message_id)
+    assert "199 ₽" in harness.transport.messages[-1].text
+    assert "Оплатить" in harness.transport.sent[-1].reply_markup.buttons[0][0].text
+    await callback(harness, "personal:subscription", USER + 1)
+    assert "Доступ администратора" in harness.transport.messages[-1].text
+
+
+async def test_calendar_excludes_busy_slots_and_rechecks_after_offer(mocker) -> None:
+    links = InMemoryCalendarLinks()
+    harness = build_harness(calendar_links=links)
+    await connect(harness)
+    owner = owner_for_user(USER)
+    calendars = YandexCalendar(
+        "https://caldav.yandex.ru/calendars/user%40yandex.ru/events-default/",
+        "user@yandex.ru",
+        "app-password",
+    )
+    busy = mocker.patch.object(
+        YandexCalendar, "busy", side_effect=[{SLOTS[0]}, {SLOTS[0], SLOTS[1]}]
+    )
+    await links.set(owner, calendars)
+    mandates = harness.pipeline.stores.mandates
+    draft = await mandates.save_draft(owner, meeting_mandate(), b"s")
+    await callback(harness, f"mandate_confirm:{draft.id}")
+    connection = {"connection_id": f"personal-{USER}", "chat_id": 10}
+    await harness.counterpart("Привет", **connection)
+    await harness.feed(harness.business(USER, "/envoy", **connection))
+    first = (await harness.view()).last_outgoing
+    assert first is not None
+    assert first.values["time"] == SLOTS[1]
+
+    await harness.counterpart("Подходит", IntentWire(kind="accept"), **connection)
+    view = await harness.view()
+    assert view.last_outgoing is not None
+    assert view.last_outgoing.values["time"] == SLOTS[2]
+    assert not harness.transport.checklists
+    assert busy.await_count == 2
+
+
+async def test_calendar_timeout_does_not_consume_approval(mocker) -> None:
+    links = InMemoryCalendarLinks()
+    harness = build_harness(calendar_links=links)
+    await connect(harness)
+    owner = owner_for_user(USER)
+    await links.set(
+        owner,
+        YandexCalendar(
+            "https://caldav.yandex.ru/calendars/user%40yandex.ru/events-default/",
+            "user@yandex.ru",
+            "app-password",
+        ),
+    )
+    mocker.patch.object(
+        YandexCalendar, "busy", side_effect=[set(), set(), CalendarUnavailable(), set()]
+    )
+    mandates = harness.pipeline.stores.mandates
+    draft = await mandates.save_draft(
+        owner, meeting_mandate(escalation={"always": ["accept_deal"]}), b"s"
+    )
+    await callback(harness, f"mandate_confirm:{draft.id}")
+    connection = {"connection_id": f"personal-{USER}", "chat_id": 10}
+    await harness.counterpart("Привет", **connection)
+    await harness.feed(harness.business(USER, "/envoy", **connection))
+    await harness.counterpart("Подходит", IntentWire(kind="accept"), **connection)
+    pending = (await harness.view()).pending
+    assert pending is not None
+
+    await callback(harness, f"approve:{pending.cause}")
+    assert (await harness.view()).pending == pending
+    assert not harness.transport.checklists
+
+    await callback(harness, f"approve:{pending.cause}")
+    assert (await harness.view()).pending is None
+    assert harness.transport.checklists

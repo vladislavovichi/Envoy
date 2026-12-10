@@ -28,6 +28,7 @@ ANSWERS: dict[str, str] = {
     "busy": "wait",
     "pending": "wait",
     "failed": "error",
+    "calendar_unavailable": "error",
     "sent": "ok",
 }
 

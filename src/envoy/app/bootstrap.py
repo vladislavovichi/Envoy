@@ -23,6 +23,7 @@ from envoy.app.managed_bot_flow import (
 from envoy.app.miniapp import OwnerApi, miniapp_static_path
 from envoy.app.owner_view import OwnerView, TextOwnerView
 from envoy.app.payment_updates import PaymentUpdates
+from envoy.app.personal_plan import PersonalAccess
 from envoy.app.pipeline import (
     AgentWiring,
     Pipeline,
@@ -387,6 +388,8 @@ def _miniapp(
         agent_id=agent,
         bot_id=0 if flow is None else flow.bot_id,
         escalations=flow,
+        access=PersonalAccess(storage.subscriptions, settings.owner_ids, clock),
+        calendar_links=storage.calendar_links,
     )
     host, port = settings.miniapp_host, settings.miniapp_port
     static = miniapp_static_path(settings.miniapp_static)
@@ -512,6 +515,15 @@ def build_application(
             llm_daily_token_budget=settings.llm_daily_token_budget,
             summary_hour=settings.summary_hour,
             miniapp_url=settings.miniapp_url,
+            subscriptions=storage.subscriptions,
+            calendar_links=storage.calendar_links,
+            calendar_url=(
+                f"{settings.miniapp_url}#calendar"
+                if settings.miniapp_port is not None
+                and settings.miniapp_url
+                and settings.miniapp_url.startswith("https://")
+                else None
+            ),
         ),
         stores,
         sender,

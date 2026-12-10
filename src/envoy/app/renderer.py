@@ -17,6 +17,9 @@ REPLY_PERMISSION = (
     "Откройте Envoy в настройках Telegram для бизнеса и включите разрешение отвечать."
 )
 REASON_TEXT = {
+    "calendar_unavailable": (
+        "не удалось проверить Яндекс Календарь. Проверьте подключение в настройках"
+    ),
     "confirm_action": "ждём вашего подтверждения",
     "reply_window_closed": "собеседник не писал больше суток, и Telegram закрыл окно ответа",
     "translator_failed": "не удалось разобрать сообщение собеседника",
@@ -47,7 +50,10 @@ class RenderedCard:
     buttons: tuple[tuple[Button, ...], ...] = ()
 
     def markup(self) -> ReplyMarkup | None:
-        return ReplyMarkup(self.buttons, rich=True) if self.buttons else None
+        if not self.buttons:
+            return None
+        rich = all(button.web_app_url is None for row in self.buttons for button in row)
+        return ReplyMarkup(self.buttons, rich=rich)
 
 
 class MessageRenderer(Protocol):

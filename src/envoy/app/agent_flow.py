@@ -31,6 +31,7 @@ from envoy.app.invitations import (
     sid_of,
 )
 from envoy.app.journal import SessionJournal
+from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
 from envoy.app.ports import SessionRepository
 from envoy.app.psi_flow import PrivacyNegotiation, PsiVerdict, free_slots, slot_issue
 from envoy.app.reputation import ReputationBook, agent_counterpart
@@ -245,6 +246,7 @@ class AgentFlow:
         disputes: DisputeFlow | None = None,
         bot_username: Callable[[], Awaitable[str | None]] | None = None,
         reputation: ReputationBook | None = None,
+        calendar_links: CalendarLinks | None = None,
     ) -> None:
         self._repo = repo
         self._registry = registry
@@ -272,6 +274,7 @@ class AgentFlow:
         self._disputes = disputes
         self._bot_username = bot_username
         self._reputation = reputation
+        self._calendar_links = calendar_links
         self._locks: dict[SessionId, asyncio.Lock] = {}
         self._compiled: dict[MandateId, CompiledMandate] = {}
         self._key_alerts: set[tuple[int, bytes]] = set()
@@ -1029,6 +1032,15 @@ class AgentFlow:
         step.recovery = False
         await self._persist(step, base, inbound)
 
+    async def _refresh_calendar(self, step: Step) -> None:
+        if self._calendar_links is not None:
+            step.compiled = await with_calendar(
+                self._calendar_links,
+                step.session.owner_id,
+                step.stored.mandate,
+                self._compile(step.stored),
+            )
+
     async def _dispatch(self, step: Step, decoded: DecodedEnvelope) -> None:
         envelope = decoded.envelope
         if envelope.type in SERVICE_TYPES:
@@ -1041,6 +1053,25 @@ class AgentFlow:
         except InvalidEnvelope:
             self._apply(step, LocalReject("bad_body"))
             return
+        if isinstance(
+            body,
+            (
+                CapabilitiesBody,
+                PsiRequestBody,
+                PsiResponseBody,
+                PsiResultBody,
+                OfferBody,
+                AcceptBody,
+            ),
+        ):
+            try:
+                await self._refresh_calendar(step)
+            except CalendarUnavailable:
+                step.notices.append(("Не удалось проверить Яндекс Календарь.", None))
+                if step.session.phase is Phase.HANDSHAKE:
+                    self._apply(step, Opened())
+                self._apply(step, LocalReject("no_feasible_offer"))
+                return
         match body:
             case DisputeBody():
                 await self._peer_dispute(step, body, envelope.seq, envelope.ack)
@@ -1665,6 +1696,11 @@ class AgentFlow:
             if expires is not None and step.now >= expires:
                 return "Время на решение истекло"
             approve = parts[0] == "a"
+            if approve:
+                try:
+                    await self._refresh_calendar(step)
+                except CalendarUnavailable:
+                    return "Не удалось проверить Яндекс Календарь. Попробуйте ещё раз."
             if step.view.pending is not None:
                 self._journal_event(
                     step,
@@ -1755,8 +1791,14 @@ class AgentFlow:
                 if timer == "reply" and await self._switch_to_human(step):
                     break
                 self._apply(step, TimerFired(timer))  # type: ignore[arg-type]
-        if private:
-            await self._open_bargaining(step)
+        if private and step.session.phase is Phase.NEGOTIATING:
+            try:
+                await self._refresh_calendar(step)
+            except CalendarUnavailable:
+                step.notices.append(("Не удалось проверить Яндекс Календарь.", None))
+                self._apply(step, LocalReject("no_feasible_offer"))
+            else:
+                await self._open_bargaining(step)
         bargaining = step.session.phase in (Phase.PRIVACY, Phase.NEGOTIATING)
         if bargaining and now >= step.session.deadline:
             self._apply(step, LocalReject("session_deadline"))

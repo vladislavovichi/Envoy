@@ -11,8 +11,9 @@ type ContentKind = Literal["text", "service", "other"]
 @dataclass(frozen=True)
 class InlineButton:
     text: str
-    data: str
+    data: str = ""
     style: ButtonStyle | None = None
+    web_app_url: str | None = None
 
 
 @dataclass(frozen=True)

@@ -1,5 +1,6 @@
 import { ApiClient, ApiError, type ActiveStatus } from "./api";
 import { MiniApp, type PendingConfirmation } from "./app";
+import { showCalendar } from "./calendar";
 import { OwnerKey } from "./crypto";
 import { DraftStore } from "./draft";
 import { button, disclosure, element, meetingEditor } from "./editor";
@@ -109,10 +110,13 @@ async function start(root: HTMLElement): Promise<void> {
 
   const content = element("div", undefined, { class: "content" });
   const header = element("header", undefined, { class: "page-header" });
-  header.append(element("p", "Envoy", { class: "brand" }), element("h1", "Условия встречи"));
+  const calendar = location.hash === "#calendar";
+  const title = calendar ? "Яндекс Календарь" : "Условия встречи";
+  document.title = `Envoy · ${title}`;
+  header.append(element("p", "Envoy", { class: "brand" }), element("h1", title));
   content.append(header);
   root.replaceChildren(content);
-  const loading = element("p", "Загружаем условия…", { role: "status", class: "notice" });
+  const loading = element("p", calendar ? "Проверяем подключение…" : "Загружаем условия…", { role: "status", class: "notice" });
   content.append(loading);
 
   if (!telegram?.initData) {
@@ -120,10 +124,15 @@ async function start(root: HTMLElement): Promise<void> {
     return;
   }
 
+  const api = new ApiClient(location.origin, telegram.initData, (input, init) => fetch(input, init));
+  if (calendar) {
+    await showCalendar(content, loading, api);
+    return;
+  }
   const { secure, device } = stores(telegram);
   const key = new OwnerKey(secure);
   const app = new MiniApp(
-    new ApiClient(location.origin, telegram.initData, (input, init) => fetch(input, init)),
+    api,
     key,
     new DraftStore(device, secure),
   );

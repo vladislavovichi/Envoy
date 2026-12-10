@@ -107,7 +107,11 @@ class AiogramAdapter:
             for button in row:
                 if not isinstance(button, InlineButton):
                     button = InlineButton(button[0], button[1])
-                raw = {"text": button.text, "callback_data": button.data}
+                raw: dict[str, Any] = {"text": button.text}
+                if button.web_app_url is None:
+                    raw["callback_data"] = button.data
+                else:
+                    raw["web_app"] = {"url": button.web_app_url}
                 if button.style is not None:
                     raw["style"] = button.style
                 buttons.append(raw)
