@@ -69,6 +69,7 @@ from envoy.protocol.delegation import fingerprint_description
 from envoy.protocol.limits import ProtocolLimits
 from envoy.telegram.adapter import AiogramAdapter
 from envoy.telegram.formatting import heading_entities
+from envoy.telegram.inbox import UpdateInbox
 from envoy.telegram.memory import FakeTransport
 from envoy.telegram.outbound import OutboundQueue, QueuedWidgetTransport
 from envoy.telegram.ports import (
@@ -157,10 +158,12 @@ def default_registries() -> ApplicationRegistries:
     senders = Registry[MessageSender]()
     senders.register("fake", lambda **_: FakeTransport())
 
-    def aiogram(settings: Settings, resources: Resources) -> MessageSender:
+    def aiogram(settings: Settings, resources: Resources, inbox: UpdateInbox) -> MessageSender:
         if settings.bot_token is None:
             raise ValueError("ENVOY_BOT_TOKEN is required")
-        adapter = AiogramAdapter(settings.bot_token.get_secret_value(), settings.telegram_api_base)
+        adapter = AiogramAdapter(
+            settings.bot_token.get_secret_value(), settings.telegram_api_base, inbox
+        )
         resources.append(adapter.close)
         return adapter
 
@@ -345,7 +348,7 @@ def _managed(
     base = settings.telegram_api_base
 
     def clients(token: str, record: ManagedBotRecord) -> ManagedBotProfile:
-        return AiogramAdapter(token, base)
+        return AiogramAdapter(token, base, storage.inbox)
 
     def handlers(record: ManagedBotRecord, client: ManagedBotProfile) -> UpdateHandler:
         assert record.bot_id is not None
@@ -481,7 +484,7 @@ def build_application(
         clock=clock,
     )
     raw_sender = factories.senders.create(
-        settings.telegram_transport, settings=settings, resources=resources
+        settings.telegram_transport, settings=settings, resources=resources, inbox=storage.inbox
     )
     source = factories.sources.create(settings.telegram_transport, sender=raw_sender)
     surface = factories.surfaces.create(settings.telegram_transport, sender=raw_sender)

@@ -174,9 +174,12 @@ class UpdateProcessor:
         )
 
     def admission(self, update: Update) -> DialogAdmission | None:
-        if isinstance(update, BusinessMessageUpdate) and not is_stop_command(update):
+        if isinstance(update, BusinessMessageUpdate):
             return self._dialogs.admission((update.connection_id, update.chat_id))
         return None
+
+    def cancel_admissions(self, update: BusinessMessageUpdate) -> None:
+        self._dialogs.cancel_admissions((update.connection_id, update.chat_id))
 
     async def process(self, update: Update, admission: DialogAdmission | None = None) -> None:
         with observe("telegram_update", update.kind) as result:

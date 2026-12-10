@@ -85,6 +85,10 @@ class DialogMachine:
     ) -> AbstractAsyncContextManager[None]:
         return self._run(key, stop=False, admission=admission or self.admission(key))
 
+    def cancel_admissions(self, key: ChatKey) -> None:
+        if (previous := self._admissions.pop(key, None)) is not None:
+            previous.stopped.set()
+
     def stop(self, key: ChatKey) -> AbstractAsyncContextManager[None]:
         return self._run(key, stop=True, admission=None)
 
@@ -99,8 +103,8 @@ class DialogMachine:
             if stop
             else (Transition.START, Transition.RENEW_WORK, Transition.FINISH)
         )
-        if stop and (previous := self._admissions.pop(key, None)) is not None:
-            previous.stopped.set()
+        if stop:
+            self.cancel_admissions(key)
         failure: Exception | None = None
 
         async def watch(deadline: asyncio.Timeout) -> None:
