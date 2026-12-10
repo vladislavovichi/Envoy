@@ -250,26 +250,43 @@ class UpdateProcessor:
                     await self._invitations.on_private(update)
             case MessageUpdate() if sender == "personal":
                 text = (update.text or "").strip()
-                command = text.split(maxsplit=1)[:1]
-                if command in (["/start"], ["/menu"]):
+                parts = text.split(maxsplit=1)
+                command = parts[0] if parts else ""
+                if command in ("/start", "/menu"):
                     await self._personal_home(update.user_id)
-                elif command == ["/draft"] and self._mandate_widget is not None:
+                elif command == "/draft" and self._mandate_widget is not None:
                     await self._mandate_widget.send_editor(update.user_id)
                 else:
                     await self._draft(update, text)
             case MessageUpdate():
                 text = (update.text or "").strip()
-                command = text.split(maxsplit=1)[:1]
-                if command == ["/start"]:
-                    await self._owner_flow.on_start(update.chat_id)
-                elif command == ["/menu"]:
+                parts = text.split(maxsplit=1)
+                command = parts[0] if parts else ""
+                argument = parts[1] if len(parts) == 2 else ""
+                personal_chat = self._access is not None and update.chat_id == update.user_id
+                if command == "/start":
+                    if personal_chat:
+                        if not argument or (
+                            argument.startswith("bizChat") and argument[7:].lstrip("-").isdigit()
+                        ):
+                            await self._personal_home(update.user_id)
+                        elif self._invitations is not None:
+                            await self._invitations.on_private(update)
+                    else:
+                        await self._owner_flow.on_start(update.chat_id)
+                elif command == "/authorize" and personal_chat and self._invitations is not None:
+                    await self._invitations.on_private(update)
+                elif command == "/menu":
                     if update.chat_id == update.user_id:
                         await self._personal_home(update.user_id)
-                elif command == ["/agent"] and self._agents is not None:
+                elif command == "/agent" and self._agents is not None:
                     await self._agents.on_command(update)
-                elif command == ["/draft"] and self._mandate_widget is not None:
-                    await self._mandate_widget.send(update.user_id)
-                elif command == ["/mybot"] and self.managed is not None:
+                elif command == "/draft" and self._mandate_widget is not None:
+                    if personal_chat:
+                        await self._mandate_widget.send_editor(update.user_id)
+                    else:
+                        await self._mandate_widget.send(update.user_id)
+                elif command == "/mybot" and self.managed is not None:
                     await self.managed.request(update.user_id)
                 else:
                     await self._draft(update, text)

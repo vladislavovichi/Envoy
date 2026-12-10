@@ -1,5 +1,5 @@
 import { ApiClient, ApiError, type ActiveStatus } from "./api";
-import { showAdmin } from "./admin";
+import { adminPanels } from "./admin";
 import { MiniApp, SIGNING_UNAVAILABLE, type PendingConfirmation } from "./app";
 import { showCalendar } from "./calendar";
 import { OwnerKey } from "./crypto";
@@ -7,7 +7,7 @@ import { DraftStore } from "./draft";
 import { button, disclosure, element, meetingEditor } from "./editor";
 import { buildMandate, type MeetingState } from "./mandate";
 import { StorageUnavailable } from "./storage";
-import { stores, webApp } from "./telegram";
+import { stores, webApp, type TelegramWebApp } from "./telegram";
 
 const DEFAULTS: MeetingState = {
   slots: [],
@@ -116,33 +116,82 @@ async function start(root: HTMLElement): Promise<void> {
   telegram?.onEvent?.("themeChanged", theme);
   telegram?.ready();
 
-  const content = element("div", undefined, { class: "content" });
-  const header = element("header", undefined, { class: "page-header" });
   const calendar = location.hash === "#calendar";
-  const admin = new URLSearchParams(location.search).get("view") === "admin";
-  const title = admin ? "Админ-панель" : calendar ? "Яндекс Календарь" : "Условия встречи";
-  document.title = `Envoy · ${title}`;
-  header.append(element("p", "Envoy", { class: "brand" }), element("h1", title));
-  content.append(header);
-  root.replaceChildren(content);
-  const initialMessage = admin ? "Загружаем настройки…" : calendar ? "Проверяем подключение…" : "Загружаем условия…";
-  const loading = element("p", initialMessage, { role: "status", class: "notice" });
-  content.append(loading);
-
   if (!telegram?.initData) {
-    loading.textContent = "Откройте Mini App из чата с ботом Envoy.";
+    const title = calendar ? "Яндекс Календарь" : "Условия встречи";
+    page(root, title, "Откройте Mini App из чата с ботом Envoy.");
     return;
   }
 
   const api = new ApiClient(location.origin, telegram.initData, (input, init) => fetch(input, init));
-  if (admin) {
-    await showAdmin(content, loading, api);
-    return;
-  }
   if (calendar) {
+    const { content, loading } = page(root, "Яндекс Календарь", "Проверяем подключение…");
     await showCalendar(content, loading, api);
     return;
   }
+
+  const editor = element("div", undefined, { class: "app-screen" });
+  root.replaceChildren(editor);
+  const adminEntry = new URLSearchParams(location.search).get("view") === "admin";
+  let editorLoad: Promise<void> | undefined;
+  const openEditor = () => editorLoad ??= showEditor(editor, api, telegram);
+  if (adminEntry) {
+    editor.append(element("p", "Загружаем настройки…", { class: "content notice", role: "status" }));
+  } else {
+    void openEditor();
+  }
+
+  const admin = await api.adminSettings().catch(() => undefined);
+  if (admin === undefined) {
+    await openEditor();
+    return;
+  }
+
+  const tabs = element("nav", undefined, { class: "admin-tabs app-tabs", "aria-label": "Разделы Envoy" });
+  const panels = adminPanels(api, admin, () => {
+    select(editor);
+    tabs.remove();
+    panels.settings.remove();
+    panels.metrics.remove();
+  });
+  const views = [
+    { label: "Условия встречи", panel: editor },
+    { label: "Настройки бота", panel: panels.settings },
+    { label: "Метрики", panel: panels.metrics },
+  ].map(view => ({ ...view, tab: button(view.label, "text-button") }));
+
+  function select(panel: HTMLElement): void {
+    for (const view of views) {
+      const active = view.panel === panel;
+      view.panel.hidden = !active;
+      view.tab.setAttribute("aria-pressed", String(active));
+      if (active) document.title = `Envoy · ${view.label}`;
+    }
+    if (panel === editor) void openEditor();
+  }
+
+  for (const view of views) {
+    view.tab.onclick = () => select(view.panel);
+    tabs.append(view.tab);
+  }
+  root.prepend(tabs);
+  root.append(panels.settings, panels.metrics);
+  select(adminEntry ? panels.settings : editor);
+}
+
+function page(root: HTMLElement, title: string, message: string) {
+  const content = element("div", undefined, { class: "content" });
+  const header = element("header", undefined, { class: "page-header" });
+  document.title = `Envoy · ${title}`;
+  header.append(element("p", "Envoy", { class: "brand" }), element("h1", title));
+  const loading = element("p", message, { role: "status", class: "notice" });
+  content.append(header, loading);
+  root.replaceChildren(content);
+  return { content, header, loading };
+}
+
+async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramWebApp): Promise<void> {
+  const { content, header, loading } = page(root, "Условия встречи", "Загружаем условия…");
   const { secure, device } = stores(telegram);
   const key = new OwnerKey(secure);
   const app = new MiniApp(

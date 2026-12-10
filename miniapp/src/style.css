@@ -306,3 +306,14 @@ input[type="range"] { width: 100%; min-height: 32px; margin: 0; accent-color: va
 .admin-form button { justify-self: start; }
 .admin-grafana { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 13px; border-radius: 7px; }
 .notice:empty { display: none; }
+.app-screen:not([hidden]) { display: flex; flex: 1; flex-direction: column; }
+.admin-tabs.app-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(100%, var(--width));
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+  padding-top: env(safe-area-inset-top);
+}
+.app-tabs ~ .app-screen .content, .app-tabs ~ .content { padding-top: 20px; }
+.app-tabs button { padding-inline: 3px; font-size: .85rem; }
