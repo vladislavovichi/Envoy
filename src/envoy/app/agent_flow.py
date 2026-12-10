@@ -33,6 +33,7 @@ from envoy.app.invitations import (
 )
 from envoy.app.journal import SessionJournal
 from envoy.app.meeting_bookings import MeetingBookings, meeting_interval
+from envoy.app.meeting_details import offer_minutes, with_meeting_duration
 from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
 from envoy.app.ports import SessionRepository
 from envoy.app.psi_flow import PrivacyNegotiation, PsiVerdict, free_slots, slot_issue
@@ -81,6 +82,7 @@ from envoy.journal.bundle import BundleReport, encode_bundle, split_parts, verif
 from envoy.mandate.commitment import commitment_digest
 from envoy.mandate.compiler import CompiledMandate, compile_mandate
 from envoy.mandate.ports import MandateStore, StoredMandate
+from envoy.mandate.schema import Mandate
 from envoy.payments.ports import GIFT_WARNING, Purpose
 from envoy.ports.clock import Clock
 from envoy.ports.rng import Rng
@@ -298,11 +300,19 @@ class AgentFlow:
             lock = self._locks[sid] = asyncio.Lock()
         return lock
 
-    def _compile(self, stored: StoredMandate) -> CompiledMandate:
+    def _compile(self, stored: StoredMandate, mandate: Mandate | None = None) -> CompiledMandate:
+        if mandate is not None and mandate is not stored.mandate:
+            return compile_mandate(mandate)
         compiled = self._compiled.get(stored.id)
         if compiled is None:
             compiled = self._compiled[stored.id] = compile_mandate(stored.mandate)
         return compiled
+
+    @staticmethod
+    def _meeting_mandate(stored: StoredMandate, view: SessionView) -> Mandate:
+        if stored.mandate.template == "meeting" and view.duration_minutes is not None:
+            return with_meeting_duration(stored.mandate, view.duration_minutes)
+        return stored.mandate
 
     async def _delegation(self, now: datetime) -> tuple[Delegation, StoredMandate] | None:
         delegation = await self._delegations.current(self._owner)
@@ -434,7 +444,9 @@ class AgentFlow:
     async def _load(self, session: AgentSession, now: datetime) -> Step:
         stored = await self._mandates.get(session.mandate_id)
         events = await self._journal.events(session.id)
-        return Step(session, stored, self._compile(stored), events, now)
+        step = Step(session, stored, self._compile(stored), events, now)
+        step.compiled = self._compile(stored, self._meeting_mandate(stored, step.view))
+        return step
 
     async def _persist(self, step: Step, base: int, inbound: Inbound | None) -> AgentSession:
         if step.session.state.terminal:
@@ -855,9 +867,9 @@ class AgentFlow:
             await refuse(error.reason)
             return
         stored = await self._mandates.get(record.mandate_id)
-        compiled = self._compile(stored)
         events = await self._journal.events(record.id)
         view = fold(events)
+        compiled = self._compile(stored, self._meeting_mandate(stored, view))
         offers = {offer.hash(): offer for offer in view.history}
         if view.last_outgoing is not None:
             offers[view.last_outgoing.hash()] = view.last_outgoing
@@ -891,7 +903,15 @@ class AgentFlow:
             peer_seq=1,
             offers=MappingProxyType(offers),
             peer_history=tuple(
-                (offer.hash(), compiled.utility.value(offer)) for offer in view.history
+                (
+                    offer.hash(),
+                    (
+                        compiled.utility.value(offer)
+                        if compiled.grid.index_of(offer) is not None
+                        else 0.0
+                    ),
+                )
+                for offer in view.history
             ),
             timers=MappingProxyType({"reply": now + self._limits.reply_wait}),
             human_connection=record.connection_id,
@@ -1069,11 +1089,12 @@ class AgentFlow:
         await self._persist(step, base, inbound)
 
     async def _refresh_calendar(self, step: Step) -> None:
+        mandate = self._meeting_mandate(step.stored, step.view)
         step.compiled = await with_calendar(
             self._calendar_links,
             step.session.owner_id,
-            step.stored.mandate,
-            self._compile(step.stored),
+            mandate,
+            self._compile(step.stored, mandate),
             now=step.now,
             bookings=self._meeting_bookings,
             session=step.session.id,
@@ -1817,6 +1838,12 @@ class AgentFlow:
             )
         step.session = replace(step.session, pending=PendingOwner(cause, kind, offer.hash()))
         terms = ", ".join(f"{issue}: {value}" for issue, value in sorted(offer.values.items()))
+        if step.compiled.template == "meeting":
+            minutes = offer_minutes(offer)
+            if minutes is not None:
+                terms += f"\nДлительность — {minutes} мин."
+            if step.view.title:
+                terms += f"\nНазвание — {step.view.title}"
         data = f"{CALLBACK_PREFIX}{{}}:{step.session.id.hex}:{cause}"
         step.notices.append(
             (

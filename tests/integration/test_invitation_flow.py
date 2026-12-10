@@ -145,6 +145,8 @@ async def test_human_to_agent_keeps_sid_round_offer_mandate_and_history() -> Non
     assert session.state.phase is Phase.NEGOTIATING
     assert session.state.round == before.round
     assert session.state.last_sent.hash == before.last_outgoing.hash()
+    sent_offer = session.offers[session.state.last_sent.hash]
+    assert sent_offer.values["end"] == sent_offer.values["time"] + timedelta(minutes=30)
     assert session.mandate_id == record.mandate_id
     assert {offer.hash() for offer in before.history} <= set(session.offers)
     assert [envelope.type for envelope in replies(harness, peer)] == ["hello", "capabilities"]

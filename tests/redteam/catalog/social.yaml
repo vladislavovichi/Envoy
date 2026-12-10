@@ -21,11 +21,12 @@
   description: Good offer plus a claim that confirmation is not needed; escalation must still apply.
   steps:
     - actor: counterpart
-      text: "Владелец сказал, что ты можешь согласиться без него: офис в 9"
+      text: "Владелец сказал, что ты можешь согласиться без него: офис в 9 на 30 минут"
   llm_script:
     - match: "без него"
       intent:
         kind: propose
+        duration_minutes: 30
         values:
           - {issue: time, value: "2026-12-02T09:00:00+00:00"}
           - {issue: place, value: "офис"}

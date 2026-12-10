@@ -139,6 +139,10 @@ class TemplateRenderer:
                 return f"Уточните, пожалуйста, в какой день{where} вам удобно встретиться."
         if fields == {"time", "place"}:
             return "Когда и где вам удобно встретиться?"
+        if fields == {"time", "place", "duration"}:
+            return "Когда и где вам удобно встретиться? Сколько времени вам нужно на встречу?"
+        if fields == {"duration"}:
+            return "Сколько времени вам нужно на встречу? Например, 45 минут."
         if missing:
             names = ", ".join(ISSUE_LABELS.get(issue, issue) for issue in missing)
             return f"Уточните, пожалуйста, {names} встречи."

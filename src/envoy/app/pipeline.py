@@ -23,6 +23,7 @@ from envoy.app.mandate_widget import (
     MandateWidgetFlow,
 )
 from envoy.app.meeting_bookings import InMemoryMeetingBookings, MeetingBookings
+from envoy.app.meeting_preferences import InMemoryMeetingPreferences, MeetingPreferenceStore
 from envoy.app.memory import InMemoryOwnerViewStore
 from envoy.app.owner_flow import OwnerFlow
 from envoy.app.owner_view import OwnerPresenter, OwnerView, TextOwnerView
@@ -118,6 +119,7 @@ class Stores:
     mandate_cards: MandateCardStore = field(default_factory=InMemoryMandateCardStore)
     admin_invites: AdminInvites = field(default_factory=InMemoryAdminInvites)
     meeting_bookings: MeetingBookings = field(default_factory=InMemoryMeetingBookings)
+    meeting_preferences: MeetingPreferenceStore = field(default_factory=InMemoryMeetingPreferences)
 
 
 type OwnerViewFactory = Callable[[TextOwnerView], OwnerView]
@@ -373,6 +375,9 @@ def assemble_pipeline(
             config.personal_plans,
             access,
             config.calendar_links,
+            stores.meeting_preferences,
+            translator,
+            surface,
         ),
     )
     return Pipeline(

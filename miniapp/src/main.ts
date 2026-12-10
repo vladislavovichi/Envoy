@@ -382,25 +382,32 @@ async function showEditor(
   function createEditor(mandate: MeetingState | null) {
     const form = meetingEditor(mandate ?? { ...state, ...preferences }, () => {
       if (feedback.textContent) announce("");
-    }, (key, value) => void syncPreferences(key, value), mandate);
+    }, changes => void syncPreferences(changes), mandate);
+    form.setPreferences(mandate
+      ? { default_duration_minutes: preferences.default_duration_minutes }
+      : preferences);
     form.node.append(preferenceFeedback);
     return form;
   }
 
-  async function syncPreferences(key?: keyof MeetingPreferences, value = false): Promise<void> {
-    if (syncingPreferences || (key === undefined && displayed?.body.template === "meeting")) return;
+  async function syncPreferences(changes?: Partial<MeetingPreferences>): Promise<void> {
+    if (syncingPreferences || (changes === undefined && displayed?.body.template === "meeting")) return;
     syncingPreferences = true;
     editor.setPreferencesDisabled(true);
     preferenceFeedback.classList.remove("error");
-    preferenceFeedback.textContent = key ? "Сохраняем настройки…" : "";
+    preferenceFeedback.textContent = changes ? "Сохраняем настройки…" : "";
     try {
-      preferences = await (key ? api.updateMeetingPreferences({ [key]: value }) : api.meetingPreferences());
-      editor.setPreferences(key ? { [key]: preferences[key] } : preferences);
-      preferenceFeedback.textContent = key ? "Настройки сохранены." : "";
+      preferences = await (changes ? api.updateMeetingPreferences(changes) : api.meetingPreferences());
+      editor.setPreferences(changes
+        ? Object.fromEntries(Object.keys(changes).map(key => [key, preferences[key as keyof MeetingPreferences]]))
+        : preferences);
+      preferenceFeedback.textContent = changes ? "Настройки сохранены." : "";
     } catch (error) {
-      if (key) editor.setPreferences({ [key]: !value });
+      if (changes) editor.setPreferences(
+        Object.fromEntries(Object.keys(changes).map(key => [key, preferences[key as keyof MeetingPreferences]]))
+      );
       preferenceFeedback.classList.add("error");
-      preferenceFeedback.textContent = key
+      preferenceFeedback.textContent = changes
         ? `Не удалось подтвердить сохранение. ${explain(error)}`
         : `Не удалось обновить настройки. ${explain(error)}`;
     } finally {

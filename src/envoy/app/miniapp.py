@@ -35,6 +35,7 @@ from envoy.app.personal_plan import SUBSCRIPTION_PRICE, PersonalAccess
 from envoy.app.summary_settings import SummaryOverrides, SummarySettings
 from envoy.crypto.keys import PublicKey
 from envoy.domain.ids import AgentId, MandateId, OfferHash, OwnerId, SessionId, owner_for_user
+from envoy.domain.meeting import DEFAULT_MEETING_MINUTES
 from envoy.mandate.commitment import commitment_digest
 from envoy.mandate.ports import MandateNotFound, MandateStore, StoredMandate
 from envoy.mandate.schema import Mandate
@@ -644,6 +645,7 @@ class OwnerApi:
             "confirm_before_agreeing": True,
             "private_calendar": False,
             "keep_across_weeks": False,
+            "default_duration_minutes": DEFAULT_MEETING_MINUTES,
         }
         if len(overrides) < len(defaults):
             stored = await self._mandates.active(owner)
@@ -653,6 +655,7 @@ class OwnerApi:
                     "confirm_before_agreeing": "accept_deal" in mandate.escalation.always,
                     "private_calendar": mandate.privacy is not None and mandate.privacy.psi_slots,
                     "keep_across_weeks": mandate.keep_across_weeks,
+                    "default_duration_minutes": DEFAULT_MEETING_MINUTES,
                 }
         return web.json_response({**defaults, **overrides}, headers={"Cache-Control": "no-store"})
 

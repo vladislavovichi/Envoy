@@ -23,6 +23,7 @@ from tests.support.harness import COUNTERPART, OWNER_USER, build_harness, messag
 from tests.support.mandates import PLACES, SLOTS, meeting_mandate
 
 CONFIRMING = meeting_mandate(escalation={"always": ["accept_deal"]})
+MEETING_DURATION = timedelta(minutes=30)
 
 
 async def started(mandate=None, *, greet: bool = True):
@@ -57,7 +58,10 @@ async def test_complete_outside_proposal_receives_a_feasible_counteroffer() -> N
     assert harness.to_counterpart()[-1].startswith("Предлагаю")
     decision = (await harness.view()).last_decision
     assert decision.kind == "send_offer"
-    assert compile_mandate(meeting_mandate()).constraints.is_feasible(decision.offer)
+    start = decision.offer.values["time"]
+    assert decision.offer.values["end"] == start + MEETING_DURATION
+    terms = Offer(values={"time": start, "place": decision.offer.values["place"]})
+    assert compile_mandate(meeting_mandate()).constraints.is_feasible(terms)
 
 
 async def test_feasible_proposal_keeps_counterparts_time_and_place_with_owner_approval() -> None:
@@ -65,7 +69,9 @@ async def test_feasible_proposal_keeps_counterparts_time_and_place_with_owner_ap
     await harness.counterpart("можно попозже в кафе", propose(SLOTS[2].isoformat(), "cafe"))
 
     view = await harness.view()
-    assert view.pending.offer == Offer(values={"time": SLOTS[2], "place": "cafe"})
+    assert view.pending.offer == Offer(
+        values={"time": SLOTS[2], "end": SLOTS[2] + MEETING_DURATION, "place": "cafe"}
+    )
     assert view.agreed is None
     assert view.own_history == ()
     await harness.callback(f"approve:{view.pending.cause}")
@@ -91,7 +97,9 @@ async def test_model_chooses_only_available_alternatives_that_keep_the_requested
     payload = json.loads(harness.llm.requests[-1].data)
     options = payload["options"]
     assert payload["latest_reply"] == text
-    assert payload["history"][-1]["text"] == "Когда и где вам удобно встретиться?"
+    assert payload["history"][-1]["text"] == (
+        "Когда и где вам удобно встретиться? Сколько времени вам нужно на встречу?"
+    )
     assert all(item["terms"]["place"] == "cafe" for item in options)
     assert all(datetime.fromisoformat(item["terms"]["time"]) != busy[0] for item in options)
     compiled = compile_mandate(meeting_mandate())
@@ -104,8 +112,10 @@ async def test_model_chooses_only_available_alternatives_that_keep_the_requested
     )
     view = await harness.view()
     assert view.agreed is None
+    selected = SLOTS[3] if choice == 2 else SLOTS[0]
     assert view.last_outgoing.values == {
-        "time": SLOTS[3] if choice == 2 else SLOTS[0],
+        "time": selected,
+        "end": selected + MEETING_DURATION,
         "place": "cafe",
     }
     assert "Предложенное время не подходит" in harness.to_counterpart()[-1]
@@ -155,7 +165,11 @@ async def test_contextual_correction_keeps_details_from_the_delivered_offer() ->
         {"speaker": "envoy", "text": harness.to_counterpart()[-2]},
     ]
     assert (await harness.view()).last_incoming == Offer(
-        values={"time": SLOTS[1], "place": offered.values["place"]}
+        values={
+            "time": SLOTS[1],
+            "end": SLOTS[1] + MEETING_DURATION,
+            "place": offered.values["place"],
+        }
     )
 
 
@@ -340,8 +354,12 @@ async def test_date_place_and_hour_in_separate_replies_complete_one_offer() -> N
                 harness.to_counterpart()[-1]
                 == f"Уточните, пожалуйста, во сколько{where} вам удобно встретиться."
             )
+    assert "Сколько времени" in harness.to_counterpart()[-1]
+    await harness.counterpart("30 минут")
     view = await harness.view()
-    assert view.last_incoming == Offer(values={"time": slot, "place": place})
+    assert view.last_incoming == Offer(
+        values={"time": slot, "end": slot + MEETING_DURATION, "place": place}
+    )
     assert view.partial == {}
     assert not any("трижды" in text for text in harness.to_owner())
 
@@ -375,7 +393,10 @@ async def test_short_weekday_and_clock_replies_keep_meeting_details(clock_text: 
     )
 
     await harness.counterpart(clock_text, IntentWire(kind="unclear"))
-    assert (await harness.view()).last_incoming == Offer(values={"time": slot, "place": place})
+    await harness.counterpart("30")
+    assert (await harness.view()).last_incoming == Offer(
+        values={"time": slot, "end": slot + MEETING_DURATION, "place": place}
+    )
 
 
 async def test_offer_parked_after_24h_and_flushed_once() -> None:
@@ -413,8 +434,11 @@ async def test_counter_offers_never_leave_mandate() -> None:
         await harness.counterpart(f"вариант {index}", propose(SLOTS[7].isoformat(), place))
     for decision in decided(await harness.events()):
         if decision.offer is not None and decision.verdict == "allow":
-            assert compiled.constraints.is_feasible(decision.offer)
-            assert compiled.utility.value(decision.offer) >= compiled.reservation
+            start = decision.offer.values["time"]
+            assert decision.offer.values["end"] == start + MEETING_DURATION
+            terms = Offer(values={"time": start, "place": decision.offer.values["place"]})
+            assert compiled.constraints.is_feasible(terms)
+            assert compiled.utility.value(terms) >= compiled.reservation
 
 
 async def test_counterpart_proposal_agrees_without_shared_checklist() -> None:

@@ -57,6 +57,7 @@ class SessionOpened(_Event):
     owner_chat_id: int
     topic_id: int | None
     deadline: AwareDatetime
+    title: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class MandateAttested(_Event):
@@ -73,6 +74,8 @@ class IntentParsed(_Event):
     cause: int
     intent: Intent
     conversation_text: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    title: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    duration_minutes: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Decided(_Event):
