@@ -635,6 +635,7 @@ class SessionFlow:
             await self._expire_meeting(ctx)
             return
         parsed = ctx.find(IntentParsed, cause)
+        title = None
         if parsed is None:
             if ctx.find(Escalated, cause) is not None:
                 return
@@ -661,10 +662,17 @@ class SessionFlow:
                 return
             intent = reply.intent
             minutes = reply.duration_minutes
+            title = reply.title
             if ctx.compiled.template == "meeting" and isinstance(intent, Propose):
-                minutes = offer_minutes(intent.offer) or minutes
+                interval_minutes = offer_minutes(intent.offer)
+                minutes = interval_minutes or minutes
                 duration = minutes or ctx.view.duration_minutes
-                if duration is None:
+                if "end" in intent.offer.values and interval_minutes is None:
+                    partial = intent.offer.model_dump(mode="json")["values"]
+                    del partial["end"]
+                    intent = Unclear(missing=("end",), partial=partial)
+                    minutes = None
+                elif duration is None:
                     time = intent.offer.values.get("time")
                     has_end = any(
                         isinstance(issue, DatetimeIssue)
@@ -679,12 +687,20 @@ class SessionFlow:
                         )
                 else:
                     intent = Propose(offer=with_offer_duration(intent.offer, duration))
-            if not await self._refresh_calendar(ctx, minutes):
-                return
+        else:
+            intent = parsed.intent
+            minutes = None
+        if (
+            isinstance(intent, (Propose, OutsideOptions))
+            or conversation.active_offer is not None
+            and isinstance(intent, (AcceptIntent, DeclineOffer))
+        ) and not await self._refresh_calendar(ctx, minutes):
+            return
+        if parsed is None:
             parsed = IntentParsed(
                 cause=cause,
                 intent=validate_intent(intent, ctx.compiled.grid),
-                title=reply.title if ctx.compiled.template == "meeting" else None,
+                title=title if ctx.compiled.template == "meeting" else None,
                 duration_minutes=minutes if ctx.compiled.template == "meeting" else None,
                 conversation_text=(
                     (update.text or "")[:CONTEXT_TURN_CHARS]
@@ -693,8 +709,6 @@ class SessionFlow:
                 ),
             )
             await self._steps.append(ctx, parsed)
-        elif not await self._refresh_calendar(ctx):
-            return
         logger.info("negotiation_intent_validated", intent=type(parsed.intent).__name__)
         decided = ctx.find(Decided, cause)
         action = (

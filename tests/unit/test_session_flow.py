@@ -1,10 +1,12 @@
+from datetime import timedelta
 from unittest.mock import call
 
+from envoy.app.personal_calendar import CalendarUnavailable
 from envoy.domain.events import Decided, Escalated, Outcome
 from envoy.domain.session import SessionState
 from envoy.domain.telegram import MessageUpdate
 from envoy.llm.ports import LanguageModel, LanguageModelError
-from envoy.llm.translator import IntentWire
+from envoy.llm.translator import IntentWire, WireValue
 from envoy.security.authorizer import Authorizer, Deny
 from tests.support.harness import OWNER_USER, build_harness, propose
 from tests.support.mandates import SLOTS
@@ -87,6 +89,48 @@ async def test_translation_failure_takes_no_action_and_notifies_owner(mocker) ->
     assert isinstance(events[-1], Escalated)
     assert events[-1].reason == "translator_failed"
     assert any("не удалось разобрать" in text for text in harness.to_owner())
+
+
+async def test_rejection_does_not_depend_on_calendar(mocker) -> None:
+    calendar = mocker.AsyncMock()
+    calendar.busy.return_value = set()
+    links = mocker.AsyncMock()
+    links.get.return_value = calendar
+    harness = await prepared(calendar_links=links)
+    await harness.owner_in_chat("/envoy")
+    calendar.busy.reset_mock(side_effect=True)
+    calendar.busy.side_effect = CalendarUnavailable
+
+    await harness.counterpart("Встреча уже не нужна", IntentWire(kind="reject"))
+
+    assert (await harness.view()).outcome is Outcome.rejected
+    calendar.busy.assert_not_awaited()
+
+
+async def test_reversed_interval_asks_for_end_before_negotiating() -> None:
+    harness = await prepared()
+    await harness.owner_in_chat("/envoy")
+    start = SLOTS[0]
+    await harness.counterpart(
+        "В офисе с 9 до 8:30",
+        IntentWire(
+            kind="propose",
+            values=[
+                WireValue(issue="time", value=start.isoformat()),
+                WireValue(issue="end", value=(start - timedelta(minutes=30)).isoformat()),
+                WireValue(issue="place", value="office"),
+            ],
+        ),
+    )
+    assert "окончание" in harness.to_counterpart()[-1]
+    await harness.counterpart(
+        "До 9:30",
+        IntentWire(
+            kind="propose",
+            values=[WireValue(issue="end", value=(start + timedelta(minutes=30)).isoformat())],
+        ),
+    )
+    assert (await harness.view()).state is SessionState.AGREED
 
 
 async def test_high_daily_token_usage_does_not_block_the_next_meeting() -> None:
