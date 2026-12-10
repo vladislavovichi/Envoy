@@ -1,6 +1,6 @@
 export class StorageUnavailable extends Error {
-  constructor(public readonly area: string) {
-    super(`${area} is not available in this Telegram client`);
+  constructor(public readonly area: string, public readonly code?: string) {
+    super(`${area} is not available in this Telegram client${code ? ` (${code})` : ""}`);
   }
 }
 
@@ -31,7 +31,7 @@ export class TelegramStore implements KeyValueStore {
     if (!this.available || api === undefined) return Promise.reject(new StorageUnavailable(this.area));
     return new Promise<T>((resolve, reject) => {
       action((error, value) => {
-        if (error) reject(new StorageUnavailable(`${this.area}: ${error}`));
+        if (error) reject(new StorageUnavailable(this.area, error));
         else resolve(value as T);
       });
     });

@@ -48,23 +48,25 @@ function orderedFields(
   const node = element("div", undefined, { class: `ordered-fields ordered-${kind}` });
   const list = element("ol");
   const add = button(isTime ? "Добавить время" : "Добавить место", "text-button add");
-  const inputs: HTMLInputElement[] = [];
+  const entries: { node: HTMLElement; input: HTMLInputElement; time?: HTMLInputElement }[] = [];
 
   function render(): void {
-    list.replaceChildren(...inputs.map((input, index) => {
+    list.replaceChildren(...entries.map((entry, index) => {
+      const { input, time } = entry;
       const row = element("li");
       const rank = element("label", String(index + 1), { for: input.id, class: "rank" });
-      input.setAttribute("aria-label", `${label} ${index + 1}`);
+      input.setAttribute("aria-label", `${isTime ? "Дата варианта" : label} ${index + 1}`);
+      time?.setAttribute("aria-label", `Время варианта ${index + 1}`);
       const actions = element("div", undefined, { class: "row-actions" });
       const move = (offset: number, title: string, symbol: string): HTMLButtonElement => {
         const action = button(symbol, "icon-button move-button");
         action.setAttribute("aria-label", `${title} ${label.toLowerCase()} ${index + 1}`);
-        action.disabled = inputs[index + offset] === undefined;
+        action.disabled = entries[index + offset] === undefined;
         action.onclick = () => {
-          inputs.splice(index, 1);
-          inputs.splice(index + offset, 0, input);
+          entries.splice(index, 1);
+          entries.splice(index + offset, 0, entry);
           render();
-          const replacement = input.parentElement?.querySelectorAll("button")[offset < 0 ? 0 : 1];
+          const replacement = entry.node.closest("li")?.querySelectorAll("button")[offset < 0 ? 0 : 1];
           (replacement && !replacement.disabled ? replacement : input).focus();
           onChange();
         };
@@ -73,13 +75,13 @@ function orderedFields(
       const remove = button("×", "icon-button");
       remove.setAttribute("aria-label", `Удалить ${isTime ? "вариант времени" : "место"} ${index + 1}`);
       remove.onclick = () => {
-        inputs.splice(index, 1);
+        entries.splice(index, 1);
         render();
-        (inputs[index] ?? inputs[index - 1] ?? add).focus();
+        (entries[index]?.input ?? entries[index - 1]?.input ?? add).focus();
         onChange();
       };
       actions.append(move(-1, "Поднять", "↑"), move(1, "Опустить", "↓"), remove);
-      row.append(rank, input, actions);
+      row.append(rank, entry.node, actions);
       return row;
     }));
   }
@@ -87,12 +89,24 @@ function orderedFields(
   let sequence = 0;
   function create(value: string): HTMLInputElement {
     const input = element("input", undefined, {
-      type: isTime ? "datetime-local" : "text",
+      type: isTime ? "date" : "text",
       id: `${kind}-${++sequence}`,
       ...(isTime ? {} : { placeholder: "Название места" }),
     });
-    input.value = value;
-    inputs.push(input);
+    if (isTime) {
+      const [date = "", ...clock] = value.split("T");
+      const time = element("input", undefined, {
+        type: "text", placeholder: "ЧЧ:ММ", autocomplete: "off", spellcheck: "false",
+      });
+      input.value = date;
+      time.value = clock.join("T");
+      const fields = element("div", undefined, { class: "slot-fields" });
+      fields.append(input, time);
+      entries.push({ node: fields, input, time });
+    } else {
+      input.value = value;
+      entries.push({ node: input, input });
+    }
     return input;
   }
 
@@ -104,7 +118,15 @@ function orderedFields(
   };
   render();
   node.append(list, add);
-  return { node, values: () => inputs.map((input) => input.value.trim()).filter(Boolean) };
+  return {
+    node,
+    values: () => entries.map(({ input, time }) => {
+      const value = input.value.trim();
+      const clock = time?.value.trim();
+      if (clock === undefined || (!value && !clock)) return value;
+      return `${value}T${clock}`;
+    }).filter(Boolean),
+  };
 }
 
 function numberInput(id: string, value: number, min: number, max: number, step = "1"): HTMLInputElement {

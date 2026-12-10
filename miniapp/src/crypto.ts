@@ -1,7 +1,7 @@
 import * as ed from "@noble/ed25519";
 
 import { fromBase64Url, toBase64Url } from "./base64";
-import type { KeyValueStore } from "./storage";
+import { StorageUnavailable, type KeyValueStore } from "./storage";
 
 export const SEED_KEY = "envoy_owner_seed";
 
@@ -25,6 +25,17 @@ export class OwnerKey {
 
   get supported(): boolean {
     return this.secure.available;
+  }
+
+  async checkSupport(): Promise<boolean> {
+    if (!this.supported) return false;
+    try {
+      await this.secure.get(SEED_KEY);
+      return true;
+    } catch (error) {
+      if (error instanceof StorageUnavailable) return error.code !== "UNSUPPORTED";
+      throw error;
+    }
   }
 
   private async seed(): Promise<Uint8Array | null> {
