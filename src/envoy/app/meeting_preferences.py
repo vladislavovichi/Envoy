@@ -1,12 +1,14 @@
 from typing import Protocol, TypedDict
 
 from envoy.domain.ids import OwnerId
+from envoy.domain.meeting import MeetingMinutes
 
 
 class MeetingPreferenceOverrides(TypedDict, total=False):
     confirm_before_agreeing: bool
     private_calendar: bool
     keep_across_weeks: bool
+    default_duration_minutes: MeetingMinutes
 
 
 class MeetingPreferenceStore(Protocol):

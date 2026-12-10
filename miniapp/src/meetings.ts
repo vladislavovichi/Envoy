@@ -45,7 +45,7 @@ function dateLabel(start: string, zone: string, now: Date): [string, string] {
 function card(event: Meeting, zone: string, now: Date, featured: boolean): HTMLElement {
   const item = element("details", undefined, { class: featured ? "hero" : "meeting-card" });
   const row = element("summary");
-  const title = element("strong", event.place || "Встреча");
+  const title = element("strong", event.title || event.place || "Встреча");
   const start = element("time", time(event.start, zone), { datetime: event.start });
   const info = element("small", `Чат ${event.chat_id}`, { class: "meeting-meta" });
   if (featured) {
@@ -64,6 +64,7 @@ function card(event: Meeting, zone: string, now: Date, featured: boolean): HTMLE
   indicators.append(icon("chevron", 16));
   row.append(indicators);
   item.append(row, element("p", meetingTimes(event.start, event.end, zone)));
+  if (event.title && event.place) item.append(element("p", event.place));
   item.append(element("p", event.reminder
     ? `Напоминание в ЛС · ${day(event.reminder, zone)} ${time(event.reminder, zone)}`
     : "Нет запланированного напоминания"));
