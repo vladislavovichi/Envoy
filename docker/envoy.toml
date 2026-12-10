@@ -1,3 +1,6 @@
 journal_store = "postgres"
 caila_endpoint = "https://caila.io/api/openai/v1/chat/completions"
 caila_model = "claude-haiku-5-5"
+metrics_host = "0.0.0.0"
+metrics_port = 9108
+caila_metrics_port = 9109

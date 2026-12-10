@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import socket
 from collections.abc import AsyncIterator
@@ -12,13 +13,26 @@ from aiohttp import web
 from envoy.app.settings import CailaSettings
 from envoy.llm.caila import CAILA_ROUTE
 from envoy.llm.caila_traffic import CailaTraffic
+from envoy.observability.metrics import (
+    CAILA_BYTES,
+    CAILA_TOKENS,
+    http_outcome,
+    metrics_server,
+    observe,
+)
 
 CAILA_SOCKET = Path(".envoy/caila/socket")
 CAILA_TRAFFIC = CailaTraffic(Path(".envoy/caila.sqlite3"))
 
 
 def create_caila_app(
-    endpoint: str, api_key: str, traffic: CailaTraffic, *, timeout: float = 60
+    endpoint: str,
+    api_key: str,
+    traffic: CailaTraffic,
+    *,
+    timeout: float = 60,
+    metrics_host: str = "127.0.0.1",
+    metrics_port: int | None = None,
 ) -> web.Application:
     upstream_key = web.AppKey("upstream", aiohttp.ClientSession)
 
@@ -31,9 +45,20 @@ def create_caila_app(
             app[upstream_key] = client
             yield
 
+    async def serve_metrics(app: web.Application) -> AsyncIterator[None]:
+        async with metrics_server(metrics_host, metrics_port):
+            yield
+
     async def complete(request: web.Request) -> web.Response:
+        with observe("caila", "completion") as result:
+            response = await forward(request)
+            result.outcome = http_outcome(response.status)
+            return response
+
+    async def forward(request: web.Request) -> web.Response:
         started = monotonic()
         payload = await request.read()
+        CAILA_BYTES.labels("request").inc(len(payload))
         exchange_id = await asyncio.to_thread(traffic.start, payload)
         status = None
         response = None
@@ -47,6 +72,9 @@ def create_caila_app(
             ) as upstream:
                 status = upstream.status
                 response = await upstream.read()
+                CAILA_BYTES.labels("response").inc(len(response))
+                if status == 200:
+                    _record_usage(response)
         except TimeoutError:
             error = "timeout"
         except aiohttp.ClientError as exc:
@@ -66,9 +94,22 @@ def create_caila_app(
         return web.Response(status=status, body=response)
 
     app = web.Application(client_max_size=0)
-    app.cleanup_ctx.append(upstream_session)
+    app.cleanup_ctx.extend((upstream_session, serve_metrics))
     app.router.add_post(CAILA_ROUTE, complete)
     return app
+
+
+def _record_usage(response: bytes) -> None:
+    try:
+        body = json.loads(response)
+    except ValueError, RecursionError:
+        return
+    usage = body.get("usage") if isinstance(body, dict) else None
+    if isinstance(usage, dict):
+        for kind in ("prompt", "completion"):
+            count = usage.get(f"{kind}_tokens")
+            if type(count) is int and 0 <= count < 2**53:
+                CAILA_TOKENS.labels(kind).inc(count)
 
 
 def caila_ready() -> bool:
@@ -97,7 +138,13 @@ def serve_caila() -> None:
             if CAILA_SOCKET.exists():
                 raise FileExistsError(f"Cannot bind Caila socket at {CAILA_SOCKET}.")
             CAILA_TRAFFIC.initialize()
-            app = create_caila_app(settings.caila_endpoint, key.get_secret_value(), CAILA_TRAFFIC)
+            app = create_caila_app(
+                settings.caila_endpoint,
+                key.get_secret_value(),
+                CAILA_TRAFFIC,
+                metrics_host=settings.metrics_host,
+                metrics_port=settings.caila_metrics_port,
+            )
             try:
                 web.run_app(app, path=str(CAILA_SOCKET), access_log=None, shutdown_timeout=70)
             finally:

@@ -4,6 +4,7 @@ from datetime import timedelta
 import pytest
 
 from envoy.app.daily_summary import DailySummary
+from envoy.app.summary_settings import InMemorySummarySettings, SummarySettings
 from envoy.domain.telegram import BusinessMessageUpdate
 from envoy.llm.translator import IntentWire
 from tests.support.harness import CONNECTION, OWNER_USER, build_harness, message_is
@@ -217,3 +218,24 @@ async def test_restart_after_widget_before_mark_does_not_resend_widget() -> None
     assert len(summaries(harness)) == 1
     owner = (await harness.session()).owner_id
     assert await store.summary_delivered(owner, EVENING.date())
+
+
+async def test_daily_summary_uses_current_admin_settings_on_next_tick() -> None:
+    harness = await owner_with_sessions(1)
+    pipeline = harness.pipeline
+    store = InMemorySummarySettings()
+    summary = DailySummary(
+        pipeline.steps,
+        pipeline.owner_view,
+        pipeline.stores.owner_views,
+        harness.transport,
+        harness.transport,
+        "UTC",
+        settings=SummarySettings(store, 20),
+    )
+    await store.update({"summary_enabled": False, "summary_hour": 18})
+    await run_at(harness, EVENING.replace(hour=18), summary)
+    assert summaries(harness) == []
+    await store.update({"summary_enabled": True})
+    await run_at(harness, EVENING.replace(hour=18, minute=1), summary)
+    assert len(summaries(harness)) == 1

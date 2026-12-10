@@ -76,12 +76,29 @@ services:
       caila:
         condition: service_healthy
     restart: unless-stopped
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - '127.0.0.1:9090:9090'
+    configs:
+      - source: prometheus-config
+        target: /etc/prometheus/prometheus.yml
+    volumes:
+      - prometheus-data:/prometheus
+    restart: unless-stopped
 volumes:
+  prometheus-data:
   postgres-data:
   postgres-password:
   caila-data:
   caila-socket:
 configs:
+  prometheus-config:
+    file: docker/prometheus.yml
   envoy-settings:
     file: docker/envoy.toml
   start-postgres:

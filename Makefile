@@ -6,7 +6,7 @@ CORE_COVERAGE = */envoy/journal/*,*/envoy/crypto/*,*/envoy/engine/*,*/envoy/prot
 .PHONY: up app down migrate test test-federation lint check coverage compose-check dist
 
 up:
-	$(DEV) up -d --build --wait app
+	$(DEV) up -d --build --wait app prometheus
 
 app: up
 

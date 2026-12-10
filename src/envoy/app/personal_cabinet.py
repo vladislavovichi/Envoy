@@ -25,6 +25,7 @@ def personal_card(
     subscribed: bool = True,
     paid: bool = False,
     calendar_url: str | None = None,
+    admin_url: str | None = None,
     admin_invite: str | None = None,
 ) -> RenderedCard:
     if action in ("personal:subscription", "personal:pay") or not subscribed:
@@ -79,6 +80,8 @@ def personal_card(
         if subscription is not None or administrator:
             buttons.append((_SUBSCRIPTION,))
         if administrator:
+            if admin_url is not None:
+                buttons.append((InlineButton("Админ-панель", web_app_url=admin_url),))
             buttons.append((_ADMIN_INVITE,))
         buttons.append((_HOME,))
         return RenderedCard(

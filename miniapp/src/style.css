@@ -276,3 +276,33 @@ input[type="range"] { width: 100%; min-height: 32px; margin: 0; accent-color: va
   .ordered-time li:not(:only-child) .row-actions { grid-column: 2; justify-self: end; }
   .field-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.admin-tabs:not([hidden]) {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.admin-tabs button { border-radius: 0; border-bottom: 2px solid transparent; }
+.admin-tabs [aria-pressed="true"] { border-color: var(--ink); }
+.admin-form { display: grid; gap: 12px; max-width: 24rem; }
+.admin-toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.admin-toggle input { width: 20px; height: 20px; accent-color: var(--focus); }
+.admin-form select {
+  min-height: 44px;
+  width: 8rem;
+  padding-inline: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.admin-form select:focus-visible, .admin-grafana:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.admin-form button { justify-self: start; }
+.admin-grafana { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 13px; border-radius: 7px; }
+.notice:empty { display: none; }

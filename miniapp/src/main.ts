@@ -1,4 +1,5 @@
 import { ApiClient, ApiError, type ActiveStatus } from "./api";
+import { showAdmin } from "./admin";
 import { MiniApp, SIGNING_UNAVAILABLE, type PendingConfirmation } from "./app";
 import { showCalendar } from "./calendar";
 import { OwnerKey } from "./crypto";
@@ -118,12 +119,14 @@ async function start(root: HTMLElement): Promise<void> {
   const content = element("div", undefined, { class: "content" });
   const header = element("header", undefined, { class: "page-header" });
   const calendar = location.hash === "#calendar";
-  const title = calendar ? "Яндекс Календарь" : "Условия встречи";
+  const admin = new URLSearchParams(location.search).get("view") === "admin";
+  const title = admin ? "Админ-панель" : calendar ? "Яндекс Календарь" : "Условия встречи";
   document.title = `Envoy · ${title}`;
   header.append(element("p", "Envoy", { class: "brand" }), element("h1", title));
   content.append(header);
   root.replaceChildren(content);
-  const loading = element("p", calendar ? "Проверяем подключение…" : "Загружаем условия…", { role: "status", class: "notice" });
+  const initialMessage = admin ? "Загружаем настройки…" : calendar ? "Проверяем подключение…" : "Загружаем условия…";
+  const loading = element("p", initialMessage, { role: "status", class: "notice" });
   content.append(loading);
 
   if (!telegram?.initData) {
@@ -132,6 +135,10 @@ async function start(root: HTMLElement): Promise<void> {
   }
 
   const api = new ApiClient(location.origin, telegram.initData, (input, init) => fetch(input, init));
+  if (admin) {
+    await showAdmin(content, loading, api);
+    return;
+  }
   if (calendar) {
     await showCalendar(content, loading, api);
     return;

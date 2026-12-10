@@ -16,6 +16,7 @@ agent_name = "Envoy"
 default_timezone = "Europe/Moscow"
 owner_view = "text"
 widget_topic_links = "request"
+summary_enabled = true
 summary_hour = 20
 
 # Language model
@@ -37,6 +38,12 @@ miniapp_host = "127.0.0.1"
 miniapp_port = 8080
 # miniapp_static = "/path/to/miniapp"
 # miniapp_url = "https://envoy.example.org/app/"
+
+# Metrics listeners are off until their ports are set.
+metrics_host = "127.0.0.1"
+# metrics_port = 9108
+# caila_metrics_port = 9109
+# grafana_url = "https://grafana.example.org/d/envoy"
 
 # Payments and arbitration
 payment_provider = "disabled"

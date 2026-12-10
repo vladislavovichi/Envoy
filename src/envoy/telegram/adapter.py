@@ -27,6 +27,7 @@ from envoy.domain.telegram import (
     TextEntity,
     Update,
 )
+from envoy.observability.metrics import observe
 from envoy.payments.stars_api import (
     Gift,
     StarsRejected,
@@ -90,14 +91,18 @@ class AiogramAdapter:
     async def call_raw(self, method: str, **params: Any) -> Any:
         request = RawMethod(**params)
         object.__setattr__(request, "__api_method__", method)
-        try:
-            return await self._bot(request)
-        except TelegramRetryAfter as exc:
-            raise RetryAfter(float(exc.retry_after)) from None
-        except TelegramNetworkError, TelegramServerError:
-            raise TransientSendError("Telegram transport temporarily unavailable") from None
-        except TelegramAPIError as exc:
-            raise BotApiError(str(exc.message)) from None
+        with observe("telegram_api", method) as result:
+            try:
+                return await self._bot(request)
+            except TelegramRetryAfter as exc:
+                result.outcome = "rate_limited"
+                raise RetryAfter(float(exc.retry_after)) from None
+            except TelegramNetworkError, TelegramServerError:
+                result.outcome = "transient_error"
+                raise TransientSendError("Telegram transport temporarily unavailable") from None
+            except TelegramAPIError as exc:
+                result.outcome = "rejected"
+                raise BotApiError(str(exc.message)) from None
 
     @staticmethod
     def _markup(reply_markup: ReplyMarkup) -> dict[str, Any]:
