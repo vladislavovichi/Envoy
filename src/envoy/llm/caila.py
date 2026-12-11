@@ -23,7 +23,7 @@ def _model_arguments(response: object) -> object:
     try:
         arguments = response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"]
         return _json_or_text(arguments) if isinstance(arguments, str) else arguments
-    except (KeyError, IndexError, TypeError):
+    except KeyError, IndexError, TypeError:
         return None
 
 
