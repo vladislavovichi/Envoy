@@ -20,6 +20,8 @@ def _json_or_text(value: str) -> object:
 
 
 def _model_arguments(response: object) -> object:
+    if not isinstance(response, dict):
+        return None
     try:
         arguments = response["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"]
         return _json_or_text(arguments) if isinstance(arguments, str) else arguments
