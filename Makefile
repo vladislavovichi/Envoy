@@ -6,7 +6,7 @@ CORE_COVERAGE = */envoy/journal/*,*/envoy/crypto/*,*/envoy/engine/*,*/envoy/prot
 .PHONY: up app down migrate test test-federation lint check coverage compose-check dist
 
 up:
-	$(DEV) up -d --build --wait app prometheus
+	$(DEV) up -d --build --wait app prometheus alloy
 
 app: up
 
@@ -47,6 +47,7 @@ coverage:
 compose-check:
 	$(BASE) config --quiet
 	$(DEV) config --quiet
+	ENVOY_LOG_DIR=/tmp $(COMPOSE) -f docker/compose.logs.yaml config --quiet
 
 dist:
 	npm --prefix miniapp run build -- --outDir ../src/envoy/_miniapp

@@ -7,6 +7,18 @@ from pydantic import SecretStr
 from envoy.observability.logging import configure_logging
 
 
+def test_log_context_is_attached_and_does_not_leak(capsys) -> None:
+    configure_logging()
+    with structlog.contextvars.bound_contextvars(trace_id="trace-1", conversation_id="chat-1"):
+        structlog.get_logger().info("model_exchange")
+    structlog.get_logger().info("unrelated")
+    first, second = (json.loads(line) for line in capsys.readouterr().out.splitlines())
+    assert first["trace_id"] == "trace-1"
+    assert first["conversation_id"] == "chat-1"
+    assert "timestamp" in first
+    assert "trace_id" not in second
+
+
 def test_exception_log_identifies_failure_without_exposing_message(capsys) -> None:
     configure_logging()
     try:

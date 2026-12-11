@@ -1,6 +1,7 @@
 import asyncio
 from enum import StrEnum
 from importlib.metadata import version
+from pathlib import Path
 from shutil import copyfileobj
 from typing import TYPE_CHECKING, Annotated
 
@@ -201,6 +202,7 @@ def down(service: Annotated[Service | None, typer.Argument()] = None) -> None:
                 return
             if service is None:
                 typer.echo("Caila is stopped." if stop_caila() else "Caila is managed externally.")
+                manage_local_logs(start=False)
             postgres = configured_local_postgres()
             if postgres is not None:
                 postgres.stop()
@@ -247,10 +249,24 @@ def run_background(
             if restarting or (running is not None and running.miniapp is not True):
                 stop_bot()
             launch_bot(settings, migrate_first)
+            manage_local_logs(start=True)
     except (OSError, ValueError) as exc:
         action = "restart" if restarting else "startup"
         typer.echo(f"Envoy {action} failed. {exc}", err=True)
         raise typer.Exit(1) from None
+
+
+def manage_local_logs(*, start: bool) -> None:
+    from envoy.observability.local_logs import LocalLogs
+
+    try:
+        logs = LocalLogs(Path.cwd())
+        if start:
+            logs.start()
+        else:
+            logs.stop()
+    except (OSError, ValueError) as exc:
+        typer.echo(f"Log collection {'startup' if start else 'shutdown'} failed: {exc}", err=True)
 
 
 def launch_bot(settings: Settings, migrate_first: bool, *, disable_miniapp: bool = False) -> None:
