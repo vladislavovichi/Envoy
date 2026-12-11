@@ -1,0 +1,13 @@
+loki.source.file "envoy" {
+  targets = [
+    {"__path__" = "/var/log/envoy/bot.log", "job" = "envoy", "service_name" = "app"},
+    {"__path__" = "/var/log/envoy/caila.log", "job" = "envoy", "service_name" = "caila"},
+  ]
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

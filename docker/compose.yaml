@@ -45,6 +45,8 @@ services:
     restart: 'no'
   caila:
     build: *build
+    labels:
+      envoy.logs: 'true'
     environment:
       ENVOY_CAILA_API_KEY: ${ENVOY_CAILA_API_KEY:-}
     configs:
@@ -63,6 +65,8 @@ services:
     restart: unless-stopped
   app:
     <<: *runtime
+    labels:
+      envoy.logs: 'true'
     environment:
       <<: *postgres-connection
       ENVOY_CAILA_API_KEY: ''
@@ -90,8 +94,33 @@ services:
     volumes:
       - prometheus-data:/prometheus
     restart: unless-stopped
+  loki:
+    image: grafana/loki:3.7.0
+    command: -config.file=/etc/loki/config.yaml
+    ports:
+      - '127.0.0.1:3100:3100'
+    volumes:
+      - loki-data:/tmp/loki
+    configs:
+      - source: loki-config
+        target: /etc/loki/config.yaml
+    restart: unless-stopped
+  alloy:
+    image: grafana/alloy:v1.20.1
+    command: run --storage.path=/var/lib/alloy /etc/alloy/config.alloy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy-data:/var/lib/alloy
+    configs:
+      - source: alloy-config
+        target: /etc/alloy/config.alloy
+    depends_on:
+      - loki
+    restart: unless-stopped
 volumes:
   prometheus-data:
+  loki-data:
+  alloy-data:
   postgres-data:
   postgres-password:
   caila-data:
@@ -99,6 +128,10 @@ volumes:
 configs:
   prometheus-config:
     file: docker/prometheus.yml
+  loki-config:
+    file: docker/loki.yml
+  alloy-config:
+    file: docker/alloy.alloy
   envoy-settings:
     file: docker/envoy.toml
   start-postgres:

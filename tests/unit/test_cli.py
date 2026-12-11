@@ -196,8 +196,13 @@ def test_cli_manages_background_bot_and_local_db(tmp_path, monkeypatch):
         "ENVOY_DATABASE_URL=postgresql://envoy:local-password@127.0.0.1:49153/envoy\n"
     )
     commands = []
+    log_commands = []
 
-    def docker(command, **kwargs):
+    def docker(command, *, env, **kwargs):
+        if command[7].endswith("/logging.compose.yaml"):
+            assert env["ENVOY_LOG_DIR"] == str(tmp_path.resolve() / ".envoy")
+            log_commands.append(command[8:])
+            return subprocess.CompletedProcess(command, 0, stdout="")
         action = command[8]
         commands.append(action)
         if action == "stop":
@@ -269,6 +274,7 @@ def test_cli_manages_background_bot_and_local_db(tmp_path, monkeypatch):
         runner.invoke(app, ["down", "caila"])
 
     assert commands == ["up", "port", "migrate", "ps", "logs", "up", "port", "migrate", "stop"]
+    assert log_commands == [["up", "-d", "--remove-orphans"]] * 3 + [["stop"]]
     result = runner.invoke(app, ["status"])
     assert result.exit_code == 0, result.output
     assert "Bot: stopped" in result.output
@@ -293,10 +299,12 @@ def test_down_ignores_stale_pid_and_external_database(tmp_path, monkeypatch):
     state = tmp_path / ".envoy"
     state.mkdir()
 
-    def unexpected_docker(*args, **kwargs):
-        raise AssertionError("Docker should not be used for external PostgreSQL")
+    def docker(command, **kwargs):
+        assert command[7].endswith("/logging.compose.yaml")
+        assert command[8:] == ["stop"]
+        return subprocess.CompletedProcess(command, 0, stdout="")
 
-    monkeypatch.setattr(subprocess, "run", unexpected_docker)
+    monkeypatch.setattr(subprocess, "run", docker)
     with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) as unrelated:
         try:
             (state / "bot.pid").write_text(f"{unrelated.pid}\n")
@@ -366,4 +374,4 @@ def test_down_stops_local_database_when_caila_is_supervised(tmp_path, monkeypatc
 
     assert result.exit_code == 0, result.output
     assert "Caila is managed externally." in result.output
-    assert stopped == [["stop", "postgres"]]
+    assert stopped == [["stop"], ["stop", "postgres"]]

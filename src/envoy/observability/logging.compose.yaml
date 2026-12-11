@@ -1,0 +1,37 @@
+services:
+  loki:
+    image: grafana/loki:3.7.0
+    command: -config.file=/etc/loki/config.yaml
+    ports:
+      - '127.0.0.1:3100:3100'
+    volumes:
+      - loki-data:/tmp/loki
+    configs:
+      - source: loki-config
+        target: /etc/loki/config.yaml
+    restart: unless-stopped
+  alloy:
+    image: grafana/alloy:v1.20.1
+    command: run --storage.path=/var/lib/alloy /etc/alloy/config.alloy
+    volumes:
+      - type: bind
+        source: ${ENVOY_LOG_DIR:?Set ENVOY_LOG_DIR}
+        target: /var/log/envoy
+        read_only: true
+        bind:
+          create_host_path: false
+      - alloy-data:/var/lib/alloy
+    configs:
+      - source: alloy-config
+        target: /etc/alloy/config.alloy
+    depends_on:
+      - loki
+    restart: unless-stopped
+volumes:
+  loki-data:
+  alloy-data:
+configs:
+  loki-config:
+    file: ./loki.yml
+  alloy-config:
+    file: ./alloy-package.alloy
