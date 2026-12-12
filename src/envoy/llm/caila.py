@@ -197,19 +197,24 @@ class CailaLanguageModel:
         finally:
             duration = perf_counter() - started
             record_operation("llm", "caila_exchange", outcome, duration)
-            logger.info(
-                "model_exchange",
+            diagnostics = dict(
                 model=self._model,
                 operation=request.schema.__name__,
                 outcome=outcome,
                 error=error,
                 duration_ms=round(duration * 1000, 3),
+                response_status=status,
+            )
+            if outcome not in ("ok", "cancelled"):
+                logger.warning("model_exchange_failed", **diagnostics)
+            logger.info(
+                "model_exchange",
+                **diagnostics,
                 user_message=(
                     data.get("message", data.get("text")) if isinstance(data, dict) else None
                 ),
                 model_request=body,
                 request_bytes=request_bytes,
-                response_status=status,
                 response_bytes=response_bytes,
                 model_response=response_data,
                 extracted=_model_arguments(response_data),
