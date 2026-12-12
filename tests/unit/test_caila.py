@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 from aiohttp import web
+from structlog.testing import capture_logs
 
 from envoy.app.bootstrap import build_application
 from envoy.app.settings import Settings
@@ -91,6 +92,58 @@ async def test_caila_translates_acceptance_from_a_counterpart(caila_route) -> No
     assert isinstance(intent, AcceptIntent)
 
 
+async def test_caila_logs_prompt_response_and_reported_usage(caila_route) -> None:
+    model, reply = caila_route
+    response = tool_response('{"kind":"accept"}')
+    response["usage"] = {
+        "prompt_tokens": 13,
+        "completion_tokens": 7,
+        "prompt_tokens_details": {"cached_tokens": 0},
+        "completion_tokens_details": {"reasoning_tokens": 2},
+    }
+    requests = reply(response)
+    with capture_logs() as logs:
+        await model.complete(StructuredRequest("Parse intent", "Да", IntentWire, 2048))
+
+    [exchange] = logs
+    assert exchange["event"] == "model_exchange"
+    assert exchange["operation"] == "IntentWire"
+    assert exchange["model_request"] == requests[0][1]
+    assert exchange["model_request"]["messages"][0]["content"].startswith("Parse intent")
+    assert exchange["model_response"] == response
+    assert exchange["extracted"] == {"kind": "accept"}
+    assert exchange["response_status"] == 200
+    assert exchange["outcome"] == "ok"
+    assert exchange["duration_ms"] >= 0
+    assert exchange["request_bytes"] == int(requests[0][0]["Content-Length"])
+    assert exchange["response_bytes"] > 0
+    assert exchange["prompt_tokens"] == 13
+    assert exchange["completion_tokens"] == 7
+    assert exchange["total_tokens"] == 20
+    assert exchange["cached_prompt_tokens"] == 0
+    assert exchange["reasoning_tokens"] == 2
+    assert "test-key" not in repr(exchange)
+
+
+async def test_caila_logs_request_even_if_it_times_out(caila_route, monkeypatch) -> None:
+    model, _ = caila_route
+
+    def timeout(*args, **kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr("aiohttp.ClientSession.post", timeout)
+    with capture_logs() as logs, pytest.raises(LanguageModelError, match="Caila request failed"):
+        await model.complete(StructuredRequest("Parse intent", "Да", IntentWire, 2048))
+
+    [exchange] = logs
+    assert exchange["model_request"]["messages"][1]["content"] == "Да"
+    assert exchange["outcome"] == "timeout"
+    assert exchange["error"] == "TimeoutError"
+    assert exchange["response_status"] is None
+    assert exchange["model_response"] is None
+    assert exchange["total_tokens"] is None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("arguments", "name", "error"),
@@ -102,5 +155,9 @@ async def test_caila_translates_acceptance_from_a_counterpart(caila_route) -> No
 async def test_caila_rejects_unusable_tool_arguments(arguments, name, error, caila_route) -> None:
     model, reply = caila_route
     reply(tool_response(arguments, name=name))
-    with pytest.raises(LanguageModelError, match=error):
+    with capture_logs() as logs, pytest.raises(LanguageModelError, match=error):
         await model.complete(StructuredRequest("Parse intent", "Да", IntentWire, 2048))
+
+    [exchange] = logs
+    assert exchange["outcome"] == "invalid_response"
+    assert error in exchange["error"]
