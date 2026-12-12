@@ -395,12 +395,6 @@
             'type': 'array',
             'uniqueItems': True,
           }),
-          'max_deals_per_day': dict({
-            'default': 1,
-            'minimum': 0,
-            'title': 'Max Deals Per Day',
-            'type': 'integer',
-          }),
           'max_deposit': dict({
             'default': 0,
             'minimum': 0,

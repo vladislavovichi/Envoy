@@ -46,7 +46,7 @@ from envoy.crypto.keys import SigningKey
 from envoy.engine.engine import NegotiationEngine
 from envoy.engine.opponent import opponent_from_spec
 from envoy.engine.strategy import strategy_from_spec
-from envoy.llm.budget import BudgetedLanguageModel
+from envoy.llm.budget import UsageTrackingLanguageModel
 from envoy.llm.ports import LanguageModel, UsageLedger
 from envoy.llm.translator import LlmTranslator
 from envoy.mandate.compiler import CompiledMandate
@@ -90,7 +90,6 @@ class PipelineConfig:
     agent_name: str = "Envoy"
     inbound_max_text_length: int = 2000
     inbound_rate_per_minute: int = 20
-    llm_daily_token_budget: int = 200_000
     summary_hour: int = SUMMARY_HOUR
     miniapp_url: str | None = None
     personal_plans: PersonalPlans = field(default_factory=FreePersonalPlans)
@@ -196,9 +195,7 @@ def assemble_pipeline(
     renderer = TemplateRenderer(config.timezone)
     window = ReplyWindow(stores.connections, clock)
     authorizer = default_authorizer()
-    translator = LlmTranslator(
-        BudgetedLanguageModel(model, stores.usage, config.llm_daily_token_budget, clock)
-    )
+    translator = LlmTranslator(UsageTrackingLanguageModel(model, stores.usage, clock))
     steps = SessionSteps(
         stores.journal,
         stores.sessions,

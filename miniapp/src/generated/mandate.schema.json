@@ -390,12 +390,6 @@
           "type": "array",
           "uniqueItems": true
         },
-        "max_deals_per_day": {
-          "default": 1,
-          "minimum": 0,
-          "title": "Max Deals Per Day",
-          "type": "integer"
-        },
         "max_deposit": {
           "default": 0,
           "minimum": 0,

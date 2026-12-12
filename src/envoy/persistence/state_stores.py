@@ -147,6 +147,24 @@ class PgMandateStore:
         await db.flush()
         return self._record(row)
 
+    async def cancel(self, owner: OwnerId, mandate_id: MandateId) -> bool:
+        async with self._sessions.begin() as db:
+            return await self.cancel_in(db, owner, mandate_id)
+
+    async def cancel_in(self, db: AsyncSession, owner: OwnerId, mandate_id: MandateId) -> bool:
+        await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(str(owner)))))
+        cancelled = await db.scalar(
+            update(MandateRow)
+            .where(
+                MandateRow.owner_id == owner,
+                MandateRow.id == mandate_id,
+                MandateRow.status == "active",
+            )
+            .values(status="cancelled")
+            .returning(MandateRow.id)
+        )
+        return cancelled is not None
+
     async def discard(self, mandate_id: MandateId) -> StoredMandate:
         return await self._transition(mandate_id, "discarded", None)
 

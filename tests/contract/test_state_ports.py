@@ -109,6 +109,17 @@ async def test_activate_supersedes_previous_version(mandates) -> None:
         await mandates.activate(first.id, b"again")
 
 
+async def test_cancel_only_affects_the_owners_active_mandate(mandates) -> None:
+    draft = await mandates.save_draft(OWNER, meeting_mandate(), b"salt")
+    assert not await mandates.cancel(OWNER, draft.id)
+    await mandates.activate(draft.id, b"signature")
+    assert not await mandates.cancel(OTHER_OWNER, draft.id)
+    assert await mandates.cancel(OWNER, draft.id)
+    assert await mandates.active(OWNER) is None
+    assert (await mandates.get(draft.id)).signature == b"signature"
+    assert not await mandates.cancel(OWNER, draft.id)
+
+
 async def test_active_returns_latest_activated_only(mandates) -> None:
     assert await mandates.active(OWNER) is None
     draft = await mandates.save_draft(OWNER, meeting_mandate(), b"s")

@@ -5,7 +5,7 @@ from envoy.domain.ids import MandateId, OwnerId
 from envoy.mandate.schema import Mandate
 from envoy.ports.ids import IdGenerator
 
-type MandateStatus = Literal["draft", "active", "superseded", "discarded"]
+type MandateStatus = Literal["draft", "active", "superseded", "discarded", "cancelled"]
 type Attestation = Literal["platform", "owner"]
 
 
@@ -33,6 +33,7 @@ class MandateStore(Protocol):
     async def save_draft(self, owner: OwnerId, mandate: Mandate, salt: bytes) -> StoredMandate: ...
     async def activate(self, mandate_id: MandateId, signature: bytes) -> StoredMandate: ...
     async def discard(self, mandate_id: MandateId) -> StoredMandate: ...
+    async def cancel(self, owner: OwnerId, mandate_id: MandateId) -> bool: ...
     async def get(self, mandate_id: MandateId) -> StoredMandate: ...
     async def active(self, owner: OwnerId) -> StoredMandate | None: ...
     async def activate_signed(
@@ -116,6 +117,13 @@ class InMemoryMandateStore:
         activated = replace(record, status="active", signature=signature, attestation="owner")
         self._records[mandate_id] = activated
         return activated
+
+    async def cancel(self, owner: OwnerId, mandate_id: MandateId) -> bool:
+        current = await self.active(owner)
+        if current is None or current.id != mandate_id:
+            return False
+        self._records[mandate_id] = replace(current, status="cancelled")
+        return True
 
     async def discard(self, mandate_id: MandateId) -> StoredMandate:
         record = await self.get(mandate_id)

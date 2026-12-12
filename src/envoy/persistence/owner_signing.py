@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from envoy.app.owner_signing import (
     ActivateMandate,
+    CancelMandate,
     EnrollKey,
     Mutation,
     NoMutation,
@@ -99,6 +100,9 @@ class PgOwnerSigningStore:
                     )
                 except (MandateStateError, MandateNotFound) as error:
                     raise SigningRejected(str(error)) from None
+            case CancelMandate(owner=owner, mandate_id=mandate_id):
+                if not await self._mandates.cancel_in(db, owner, mandate_id):
+                    raise SigningRejected("stale_version")
             case StoreDelegation(delegation=delegation):
                 await db.execute(
                     select(func.pg_advisory_xact_lock(func.hashtext(str(delegation.owner_id))))
