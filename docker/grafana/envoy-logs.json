@@ -1,0 +1,51 @@
+{
+  "uid": "envoy-logs",
+  "title": "Envoy Logs",
+  "schemaVersion": 39,
+  "time": {"from": "now-1h", "to": "now"},
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 2,
+      "title": "Обработка сообщений",
+      "type": "logs",
+      "gridPos": {"h": 18, "w": 24, "x": 0, "y": 0},
+      "datasource": {"type": "loki", "uid": "envoy-loki"},
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "loki", "uid": "envoy-loki"},
+          "editorMode": "code",
+          "expr": "{job=\"envoy\", service_name=\"app\"} | json event=\"event\" | event=~\"user_message_received|model_exchange|intent_translated|meeting_draft_extracted|bot_message_sent|intent_translation_failed|update_failed\"",
+          "queryType": "range"
+        }
+      ]
+    },
+    {
+      "id": 1,
+      "title": "Логи бота и Caila",
+      "type": "logs",
+      "gridPos": {"h": 24, "w": 24, "x": 0, "y": 18},
+      "datasource": {"type": "loki", "uid": "envoy-loki"},
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "loki", "uid": "envoy-loki"},
+          "editorMode": "code",
+          "expr": "{job=\"envoy\", service_name=~\"app|caila\"}",
+          "queryType": "range"
+        }
+      ]
+    }
+  ]
+}
