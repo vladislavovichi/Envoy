@@ -44,7 +44,6 @@ class AuthContext:
     mandate: CompiledMandate
     counterpart_id: int
     now: datetime
-    agreed_today: int
     reply_window_open: bool
     approved: frozenset[OfferHash] = frozenset()
     deposit: DepositTerms | None = None

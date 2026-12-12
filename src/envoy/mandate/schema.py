@@ -16,6 +16,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from envoy.domain.canonical import encode, normalize
 from envoy.domain.offer import IssueValue
@@ -370,7 +371,10 @@ class DepositPolicy(FrozenModel):
 class Limits(FrozenModel):
     max_rounds: int = Field(gt=0)
     session_deadline: timedelta = Field(default=timedelta(days=2), gt=timedelta(0))
-    max_deals_per_day: int = Field(default=1, ge=0)
+    # Keep the original bytes of previously signed mandates and their commitments.
+    max_deals_per_day: SkipJsonSchema[int | None] = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
     max_deposit: int = Field(default=0, ge=0)
     counterparts_allow: frozenset[int] | None = None
     counterparts_deny: frozenset[int] = frozenset()

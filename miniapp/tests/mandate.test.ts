@@ -140,6 +140,19 @@ describe("shared vectors", () => {
 });
 
 describe("owner signing", () => {
+  it("binds cancellation to the displayed mandate and waits for confirmation", async () => {
+    const { server, app } = build();
+    server.active.mandate = { id: "displayed", version: 3, attestation: "platform", body: {} };
+    const displayed = (await app.init()).mandate!;
+    server.active.mandate = { ...server.active.mandate, id: "new", version: 4 };
+    await app.approve(await app.prepareEnroll());
+    const pending = await app.prepareCancel(displayed);
+    expect(JSON.parse(server.requests.at(-1)!.body)).toEqual({
+      purpose: "cancel_mandate", params: { expected_mandate_id: "displayed" },
+    });
+    expect(server.redeemed.has(pending.challenge.id)).toBe(false);
+  });
+
   it("never sends the private key and signs challenge bytes", async () => {
     const { server, app, secure } = build();
     await app.init();

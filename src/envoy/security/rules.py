@@ -58,8 +58,6 @@ class LimitsRule:
             return Deny("session_deadline")
         if action.kind == "send_offer" and ctx.view.round >= limits.max_rounds:
             return Deny("round_limit")
-        if action.kind == "accept_offer" and ctx.agreed_today >= limits.max_deals_per_day:
-            return Deny("daily_deal_limit")
         return None
 
 

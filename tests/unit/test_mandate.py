@@ -83,6 +83,18 @@ def test_json_schema_contains_all_issue_kinds() -> None:
         assert kind in schema
 
 
+def test_legacy_signed_mandate_keeps_its_commitment_without_limiting_new_mandates(
+    meeting_data: dict,
+) -> None:
+    current = Mandate.model_validate(meeting_data)
+    assert "max_deals_per_day" not in current.model_dump()["limits"]
+    meeting_data["limits"]["max_deals_per_day"] = 1
+    legacy = Mandate.model_validate(meeting_data)
+    # Commitment produced by Envoy 0.1.21 for the same meeting.
+    digest = bytes.fromhex("cc57a85b857c14ec783ba48302658397c3156e2795a229c50f12958786f93e76")
+    assert verify_reveal(digest, legacy, b"s" * 32)
+
+
 def test_mandate_schema_snapshot(snapshot) -> None:
     assert Mandate.json_schema() == snapshot
 

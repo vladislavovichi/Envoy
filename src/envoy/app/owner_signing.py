@@ -45,6 +45,12 @@ class ActivateMandate:
 
 
 @dataclass(frozen=True)
+class CancelMandate:
+    owner: OwnerId
+    mandate_id: MandateId
+
+
+@dataclass(frozen=True)
 class StoreDelegation:
     delegation: Delegation
 
@@ -60,7 +66,9 @@ class NoMutation:
     pass
 
 
-type Mutation = EnrollKey | ActivateMandate | StoreDelegation | RevokeDelegations | NoMutation
+type Mutation = (
+    EnrollKey | ActivateMandate | CancelMandate | StoreDelegation | RevokeDelegations | NoMutation
+)
 
 
 class OwnerSigningStore(Protocol):
@@ -126,6 +134,9 @@ class InMemoryOwnerSigningStore:
                     )
                 except (MandateStateError, MandateNotFound) as error:
                     raise SigningRejected(str(error)) from None
+            case CancelMandate(owner=owner, mandate_id=mandate_id):
+                if not await self._mandates.cancel(owner, mandate_id):
+                    raise SigningRejected("stale_version")
             case StoreDelegation(delegation=delegation):
                 self._delegations.setdefault(delegation.owner_id, []).append((delegation, False))
             case RevokeDelegations(owner=owner, agent_key=key):

@@ -187,7 +187,6 @@ def build_harness(
     *,
     topics: bool = True,
     owner_ids: frozenset[int] = frozenset({OWNER_USER}),
-    budget: int = 1_000_000,
     model=None,
     owner_view: str = "text",
     links: str = "request",
@@ -217,7 +216,6 @@ def build_harness(
         PipelineConfig(
             owner_ids=owner_ids,
             timezone="UTC",
-            llm_daily_token_budget=budget,
             subscriptions=InMemorySubscriptions() if paid else None,
             calendar_links=calendar_links,
             miniapp_url=miniapp_url,

@@ -89,17 +89,14 @@ async def test_translation_failure_takes_no_action_and_notifies_owner(mocker) ->
     assert any("не удалось разобрать" in text for text in harness.to_owner())
 
 
-async def test_budget_exceeded_takes_no_action() -> None:
-    harness = build_harness(budget=1)
-    await harness.connect()
-    await harness.activate()
-    await harness.counterpart("привет", IntentWire(kind="unclear"))
+async def test_high_daily_token_usage_does_not_block_the_next_meeting() -> None:
+    harness = await prepared()
+    day = harness.clock.now().date()
+    await harness.pipeline.stores.usage.add(day, 2_000_000)
     await harness.owner_in_chat("/envoy")
-    before = len(harness.to_counterpart())
-    await harness.counterpart("давай", propose(SLOTS[0].isoformat(), "cafe"))
-    assert len(harness.to_counterpart()) == before
-    assert harness.llm.requests == []
-    assert (await harness.events())[-1].reason == "translator_failed"
+    await harness.counterpart("офис в 9", propose(SLOTS[0].isoformat(), "office"))
+    assert (await harness.view()).state is SessionState.AGREED
+    assert await harness.pipeline.stores.usage.add(day, 0) > 2_000_000
 
 
 async def test_unclear_thrice_escalates_notify() -> None:
@@ -153,6 +150,19 @@ async def test_no_active_mandate_tells_owner_and_opens_nothing() -> None:
     assert await harness.session() is None
     assert "Сначала задайте условия встречи" in harness.to_owner()[-1]
     assert harness.to_counterpart() == []
+
+
+async def test_cancelled_mandate_keeps_current_chat_but_blocks_the_next_session() -> None:
+    harness = await prepared()
+    await harness.owner_in_chat("/envoy")
+    session = await harness.session()
+    assert await harness.pipeline.stores.mandates.cancel(session.owner_id, session.mandate_id)
+    await harness.counterpart("когда?", IntentWire(kind="unclear", missing=["time"]))
+    assert harness.to_counterpart()[-1].startswith("Уточните")
+    await harness.owner_in_chat("/stop")
+    await harness.owner_in_chat("/envoy")
+    assert await harness.pipeline.stores.sessions.list_active() == []
+    assert "Сначала задайте условия встречи" in harness.to_owner()[-1]
 
 
 async def test_second_envoy_in_same_chat_does_not_open_twice() -> None:

@@ -5,12 +5,22 @@ from envoy.domain.canonical import encode
 from envoy.domain.ids import MandateId, OfferHash, OwnerId, SessionId
 from envoy.mandate.schema import Mandate
 
-type Purpose = Literal["enroll", "mandate", "delegate", "escalation", "revoke_key"]
+type Purpose = Literal[
+    "enroll", "mandate", "cancel_mandate", "delegate", "escalation", "revoke_key"
+]
 type Choice = Literal["approve", "decline"]
 
-PURPOSES: tuple[Purpose, ...] = ("enroll", "mandate", "delegate", "escalation", "revoke_key")
+PURPOSES: tuple[Purpose, ...] = (
+    "enroll",
+    "mandate",
+    "cancel_mandate",
+    "delegate",
+    "escalation",
+    "revoke_key",
+)
 ENROLL_CONTEXT = "envoy/enroll/v1"
 MANDATE_CONTEXT = "envoy/mandate/v1"
+CANCEL_MANDATE_CONTEXT = "envoy/cancel-mandate/v1"
 ESCALATION_CONTEXT = "envoy/escalation/v1"
 REVOKE_CONTEXT = "envoy/revoke-own-key/v1"
 
@@ -42,6 +52,21 @@ def mandate_bytes(
             "mandate_id": mandate_id,
             "version": version,
             "mandate": mandate.canonical_bytes(),
+            "challenge": challenge,
+            "nonce": nonce,
+        }
+    )
+
+
+def cancel_mandate_bytes(
+    owner: OwnerId, mandate_id: MandateId, version: int, challenge: str, nonce: bytes
+) -> bytes:
+    return encode(
+        {
+            "ctx": CANCEL_MANDATE_CONTEXT,
+            "owner_id": owner,
+            "mandate_id": mandate_id,
+            "version": version,
             "challenge": challenge,
             "nonce": nonce,
         }

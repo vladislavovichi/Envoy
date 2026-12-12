@@ -22,6 +22,18 @@ async def agreed(*, legacy: bool = False, minutes_before: int = 120):
     return harness
 
 
+async def test_owner_can_agree_another_meeting_on_the_same_day() -> None:
+    harness = await agreed()
+    first = await harness.session()
+    harness.clock.advance(timedelta(hours=2))
+    await harness.run_due_jobs()
+    assert (await harness.view()).outcome is Outcome.agreed
+    await harness.owner_in_chat("/envoy")
+    await harness.counterpart("офис в 10", propose(SLOTS[1].isoformat(), "office"))
+    assert (await harness.session()).id != first.id
+    assert (await harness.view()).state is SessionState.AGREED
+
+
 async def test_agreement_notifies_owner_once_and_ignores_unrelated_checklists() -> None:
     harness = await agreed()
     await harness.done(OWNER_USER, 1)
