@@ -199,15 +199,22 @@ class InMemoryCalendarLinks:
 
 
 async def with_calendar(
-    links: CalendarLinks, owner: OwnerId, mandate: Mandate, compiled: CompiledMandate
+    links: CalendarLinks | None,
+    owner: OwnerId,
+    mandate: Mandate,
+    compiled: CompiledMandate,
+    *,
+    now: datetime | None = None,
 ) -> CompiledMandate:
     time = next((issue for issue in compiled.grid.issues if isinstance(issue, DatetimeIssue)), None)
     if compiled.template != "meeting" or time is None:
         return compiled
-    calendar = await links.get(owner)
-    if calendar is None:
-        return compiled
-    busy = await calendar.busy(time.choices)
+    busy = {slot for slot in time.choices if now is not None and slot <= now}
+    remaining = tuple(slot for slot in time.choices if slot not in busy)
+    if links is not None and remaining:
+        calendar = await links.get(owner)
+        if calendar is not None:
+            busy.update(await calendar.busy(remaining))
     if not busy:
         return compiled
     predicate = Cmp(

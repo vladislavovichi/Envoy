@@ -14,7 +14,7 @@ from envoy.domain.telegram import (
     TextEntity,
 )
 from envoy.llm.translator import IntentWire
-from tests.support.harness import MandateDraftWire, build_harness
+from tests.support.harness import MandateDraftWire, build_harness, propose
 from tests.support.mandates import SLOTS, meeting_mandate
 from tests.support.widgets import ESCALATION
 
@@ -144,7 +144,7 @@ async def test_personal_limit_holds_across_chats_and_stop_frees_a_place() -> Non
 
 
 @pytest.mark.parametrize("view", ["text", "widget"])
-async def test_personal_user_can_confirm_a_meeting_and_get_a_checklist(view) -> None:
+async def test_personal_user_can_confirm_a_meeting_and_receive_a_confirmation(view) -> None:
     harness = build_harness(owner_view=view)
     await connect(harness)
     mandate = meeting_mandate(escalation={"always": ["accept_deal"]})
@@ -154,7 +154,9 @@ async def test_personal_user_can_confirm_a_meeting_and_get_a_checklist(view) -> 
     connection = {"connection_id": f"personal-{USER}", "chat_id": 10}
     await harness.counterpart("Привет", **connection)
     await harness.feed(harness.business(USER, "/envoy", **connection))
-    await harness.counterpart("Подходит", IntentWire(kind="accept"), **connection)
+    await harness.counterpart(
+        "офис в девять", propose(SLOTS[0].isoformat(), "office"), **connection
+    )
     if view == "text":
         card = harness.transport.sent[-1]
         assert card.message.chat_id == USER
@@ -166,7 +168,12 @@ async def test_personal_user_can_confirm_a_meeting_and_get_a_checklist(view) -> 
         cause = json.loads(card.state)["cause"]
         await harness.widget_query(f"a:{cause}", card.message.message_id, user_id=USER)
         assert harness.widget_answers()[-1] == "ok"
-    assert [record.message.chat_id for record in harness.transport.checklists] == [10]
+    assert not harness.transport.checklists
+    assert [
+        r.message.chat_id
+        for r in harness.transport.sent
+        if r.message.text.startswith("Договорились")
+    ] == [10]
 
 
 async def test_read_only_connection_cannot_start_a_meeting_and_disconnect_frees_slot() -> None:
@@ -324,7 +331,7 @@ async def test_calendar_excludes_busy_slots_and_rechecks_after_offer(mocker) -> 
         "app-password",
     )
     busy = mocker.patch.object(
-        YandexCalendar, "busy", side_effect=[{SLOTS[0]}, {SLOTS[0], SLOTS[1]}]
+        YandexCalendar, "busy", side_effect=[set(), {SLOTS[0]}, {SLOTS[0], SLOTS[1]}]
     )
     await links.set(owner, calendars)
     mandates = harness.pipeline.stores.mandates
@@ -333,6 +340,9 @@ async def test_calendar_excludes_busy_slots_and_rechecks_after_offer(mocker) -> 
     connection = {"connection_id": f"personal-{USER}", "chat_id": 10}
     await harness.counterpart("Привет", **connection)
     await harness.feed(harness.business(USER, "/envoy", **connection))
+    await harness.counterpart(
+        "офис в девять", propose(SLOTS[0].isoformat(), "office"), **connection
+    )
     first = (await harness.view()).last_outgoing
     assert first is not None
     assert first.values["time"] == SLOTS[1]
@@ -342,7 +352,7 @@ async def test_calendar_excludes_busy_slots_and_rechecks_after_offer(mocker) -> 
     assert view.last_outgoing is not None
     assert view.last_outgoing.values["time"] == SLOTS[2]
     assert not harness.transport.checklists
-    assert busy.await_count == 2
+    assert busy.await_count == 3
 
 
 async def test_calendar_timeout_does_not_consume_approval(mocker) -> None:
@@ -369,7 +379,9 @@ async def test_calendar_timeout_does_not_consume_approval(mocker) -> None:
     connection = {"connection_id": f"personal-{USER}", "chat_id": 10}
     await harness.counterpart("Привет", **connection)
     await harness.feed(harness.business(USER, "/envoy", **connection))
-    await harness.counterpart("Подходит", IntentWire(kind="accept"), **connection)
+    await harness.counterpart(
+        "офис в девять", propose(SLOTS[0].isoformat(), "office"), **connection
+    )
     pending = (await harness.view()).pending
     assert pending is not None
 
@@ -379,7 +391,8 @@ async def test_calendar_timeout_does_not_consume_approval(mocker) -> None:
 
     await callback(harness, f"approve:{pending.cause}")
     assert (await harness.view()).pending is None
-    assert harness.transport.checklists
+    assert (await harness.view()).agreed is not None
+    assert not harness.transport.checklists
 
 
 @pytest.mark.parametrize("invited", [False, True])

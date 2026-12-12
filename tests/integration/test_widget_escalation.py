@@ -49,7 +49,7 @@ async def test_callback_then_widget_and_widget_then_callback() -> None:
     await harness.widget_query(f"d:{cause}", message_id)
     assert harness.widget_answers() == ["stale"]
     assert len(resolutions(await harness.events(), cause)) == 1
-    assert (await harness.view()).state is SessionState.EXECUTING
+    assert (await harness.view()).state is SessionState.AGREED
 
     harness = await escalated()
     cause, message_id = await pending(harness)

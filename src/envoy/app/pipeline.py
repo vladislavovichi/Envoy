@@ -72,7 +72,6 @@ from envoy.security.rules import (
 from envoy.telegram.ports import (
     BotIdentity,
     CallbackAnswerer,
-    ChecklistSender,
     InviteSurface,
     MessageSender,
     TopicCreator,
@@ -80,7 +79,7 @@ from envoy.telegram.ports import (
 )
 
 
-class TelegramSurface(TopicCreator, ChecklistSender, CallbackAnswerer, BotIdentity, Protocol):
+class TelegramSurface(TopicCreator, CallbackAnswerer, BotIdentity, Protocol):
     pass
 
 
@@ -210,7 +209,7 @@ def assemble_pipeline(
         authorizer,
         window,
     )
-    execution = ExecutionFlow(steps, surface, renderer, config.timezone)
+    execution = ExecutionFlow(steps, renderer, config.timezone)
     text_view = TextOwnerView(sender, renderer, stores.owner_views)
     owner_view: OwnerView = text_view if owner_views is None else owner_views(text_view)
     presenter = OwnerPresenter(owner_view, renderer)
