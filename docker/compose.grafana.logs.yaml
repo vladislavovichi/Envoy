@@ -1,0 +1,24 @@
+services:
+  grafana:
+    networks:
+      - loki
+    configs:
+      - source: grafana-loki
+        target: /etc/grafana/provisioning/datasources/envoy-loki.yaml
+      - source: grafana-dashboards
+        target: /etc/grafana/provisioning/dashboards/envoy.yaml
+      - source: grafana-envoy-logs
+        target: /etc/grafana/dashboards/envoy-logs.json
+
+networks:
+  loki:
+    external: true
+    name: '${ENVOY_LOKI_NETWORK:?Set ENVOY_LOKI_NETWORK to the Docker network of Envoy Loki}'
+
+configs:
+  grafana-loki:
+    file: ./grafana/envoy-loki.yaml
+  grafana-dashboards:
+    file: ./grafana/envoy-dashboards.yaml
+  grafana-envoy-logs:
+    file: ./grafana/envoy-logs.json
