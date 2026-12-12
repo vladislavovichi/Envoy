@@ -1,3 +1,4 @@
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -62,7 +63,7 @@ class RenderedCard:
 class MessageRenderer(Protocol):
     def offer(self, offer: Offer) -> str: ...
     def accept(self, offer: Offer) -> str: ...
-    def clarification(self, missing: Sequence[str]) -> str: ...
+    def clarification(self, missing: Sequence[str], *, partial_time: str | None = None) -> str: ...
     def rejection(self, reason: str | None) -> str: ...
     def disclosure(self, owner_name: str, agent_name: str) -> str: ...
     def deal_summary(self, offer: Offer) -> str: ...
@@ -115,8 +116,15 @@ class TemplateRenderer:
     def accept(self, offer: Offer) -> str:
         return f"Договорились о встрече\n\n{self._terms(offer.values)}"
 
-    def clarification(self, missing: Sequence[str]) -> str:
-        if set(missing) == {"time", "place"}:
+    def clarification(self, missing: Sequence[str], *, partial_time: str | None = None) -> str:
+        fields = set(missing)
+        if partial_time is not None and "time" in fields and fields <= {"time", "place"}:
+            where = " и где" if "place" in fields else ""
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", partial_time):
+                return f"Уточните, пожалуйста, во сколько{where} вам удобно встретиться."
+            if re.fullmatch(r"\d{1,2}:\d{2}", partial_time):
+                return f"Уточните, пожалуйста, в какой день{where} вам удобно встретиться."
+        if fields == {"time", "place"}:
             return "Уточните, пожалуйста, когда и где вам удобно встретиться."
         if missing:
             names = ", ".join(ISSUE_LABELS.get(issue, issue) for issue in missing)
