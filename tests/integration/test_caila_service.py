@@ -88,7 +88,9 @@ async def test_caila_cli_records_complete_upstream_exchanges(tmp_path, monkeypat
         assert second["status"] == 429
         assert third["status"] is None
         assert third["error"]
-        [exchange] = logs
+        failure, exchange = logs
+        assert failure["event"] == "model_exchange_failed"
+        assert failure["response_status"] == 502
         assert exchange["outcome"] == "transport_error"
         assert exchange["response_status"] == 502
         assert exchange["error"] == third["error"]

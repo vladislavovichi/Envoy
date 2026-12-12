@@ -15,6 +15,7 @@ def test_log_context_is_attached_and_does_not_leak(capsys) -> None:
     first, second = (json.loads(line) for line in capsys.readouterr().out.splitlines())
     assert first["trace_id"] == "trace-1"
     assert first["conversation_id"] == "chat-1"
+    assert first["level"] == "info"
     assert "timestamp" in first
     assert "trace_id" not in second
 
@@ -26,7 +27,9 @@ def test_exception_log_identifies_failure_without_exposing_message(capsys) -> No
     except ValueError:
         structlog.get_logger().exception("update_failed")
     output = capsys.readouterr().out
-    error = json.loads(output)["exception"]
+    record = json.loads(output)
+    assert record["level"] == "error"
+    error = record["exception"]
     assert error["type"] == "ValueError"
     assert "test_exception_log_identifies_failure" in error["frames"][-1]
     assert "private message" not in output
