@@ -31,6 +31,7 @@ def b64(data: bytes) -> str:
 def meeting_mandate() -> dict:
     return {
         "template": "meeting",
+        "meeting_timezone": MEETING_STATE["timezone"],
         "issues": [
             {
                 "id": "time",
