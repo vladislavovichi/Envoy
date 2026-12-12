@@ -1,0 +1,182 @@
+{
+  "uid": "envoy-caila",
+  "title": "Envoy · Caila",
+  "description": "Вызовы модели, расход токенов и журнал запросов Caila.",
+  "tags": [
+    "Envoy",
+    "Caila",
+    "LLM"
+  ],
+  "schemaVersion": 39,
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "templating": {
+    "list": [
+      {
+        "name": "prometheus",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "refresh": 1
+      },
+      {
+        "name": "log_search",
+        "label": "Поиск по журналу",
+        "type": "textbox",
+        "query": "",
+        "current": {"text": "", "value": ""}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Запросы",
+      "description": "Все завершённые попытки обращения Envoy к Caila за выбранный период.",
+      "type": "stat",
+      "gridPos": {"h":4,"w":8,"x":0,"y":0},
+      "datasource": {"type":"prometheus","uid":"${prometheus}"},
+      "fieldConfig": {"defaults":{"unit":"short","color":{"mode":"fixed","fixedColor":"blue"},"noValue":"—","decimals":0}},
+      "options": {"colorMode":"value","graphMode":"none","justifyMode":"center","reduceOptions":{"calcs":["lastNotNull"]}},
+      "targets": [
+        {"refId":"A","expr":"sum(increase(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\"}[$__range]))","editorMode":"code","range":false,"instant":true}
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Сбои",
+      "description": "HTTP-ошибки, таймауты, сетевые сбои, невалидные ответы и прерванные вызовы.",
+      "type": "stat",
+      "gridPos": {"h":4,"w":8,"x":8,"y":0},
+      "datasource": {"type":"prometheus","uid":"${prometheus}"},
+      "fieldConfig": {"defaults":{"unit":"short","color":{"mode":"fixed","fixedColor":"red"},"noValue":"—","decimals":0}},
+      "options": {"colorMode":"value","graphMode":"none","justifyMode":"center","reduceOptions":{"calcs":["lastNotNull"]}},
+      "targets": [
+        {"refId":"A","expr":"sum(increase(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\",outcome!=\"ok\"}[$__range])) or (sum(increase(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\"}[$__range])) * 0)","editorMode":"code","range":false,"instant":true}
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Входные токены",
+      "description": "Токены входных данных по отчётам Caila.",
+      "type": "stat",
+      "gridPos": {"h":4,"w":8,"x":0,"y":4},
+      "datasource": {"type":"prometheus","uid":"${prometheus}"},
+      "fieldConfig": {"defaults":{"unit":"short","color":{"mode":"fixed","fixedColor":"blue"},"noValue":"—","decimals":0}},
+      "options": {"colorMode":"value","graphMode":"none","justifyMode":"center","reduceOptions":{"calcs":["lastNotNull"]}},
+      "targets": [
+        {"refId":"A","expr":"sum(increase(envoy_caila_tokens_total{kind=\"prompt\"}[$__range]))","editorMode":"code","range":false,"instant":true}
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Выходные токены",
+      "description": "Токены генерации по отчётам Caila.",
+      "type": "stat",
+      "gridPos": {"h":4,"w":8,"x":8,"y":4},
+      "datasource": {"type":"prometheus","uid":"${prometheus}"},
+      "fieldConfig": {"defaults":{"unit":"short","color":{"mode":"fixed","fixedColor":"green"},"noValue":"—","decimals":0}},
+      "options": {"colorMode":"value","graphMode":"none","justifyMode":"center","reduceOptions":{"calcs":["lastNotNull"]}},
+      "targets": [
+        {"refId":"A","expr":"sum(increase(envoy_caila_tokens_total{kind=\"completion\"}[$__range]))","editorMode":"code","range":false,"instant":true}
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Всего токенов",
+      "description": "Значение total_tokens от Caila или сумма входных и выходных, когда провайдер вернул обе части.",
+      "type": "stat",
+      "gridPos": {"h":4,"w":8,"x":16,"y":4},
+      "datasource": {"type":"prometheus","uid":"${prometheus}"},
+      "fieldConfig": {"defaults":{"unit":"short","color":{"mode":"fixed","fixedColor":"purple"},"noValue":"—","decimals":0}},
+      "options": {"colorMode":"value","graphMode":"none","justifyMode":"center","reduceOptions":{"calcs":["lastNotNull"]}},
+      "targets": [
+        {"refId":"A","expr":"sum(increase(envoy_caila_tokens_total{kind=\"total\"}[$__range]))","editorMode":"code","range":false,"instant":true}
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Задержка p95",
+      "description": "95-й перцентиль времени вызова со стороны бота за выбранный период, включая проверку ответа.",
+      "type": "stat",
+      "gridPos": {"h":4,"w":8,"x":16,"y":0},
+      "datasource": {"type":"prometheus","uid":"${prometheus}"},
+      "fieldConfig": {"defaults":{"unit":"s","color":{"mode":"fixed","fixedColor":"orange"},"noValue":"—"}},
+      "options": {"colorMode":"value","graphMode":"none","justifyMode":"center","reduceOptions":{"calcs":["lastNotNull"]}},
+      "targets": [
+        {"refId":"A","expr":"histogram_quantile(0.95, sum by (le) (rate(envoy_operation_duration_seconds_bucket{component=\"llm\",operation=\"caila_exchange\"}[$__range])))","editorMode":"code","range":false,"instant":true}
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Запросы по исходам",
+      "description": "Количество попыток в минуту.",
+      "type": "timeseries",
+      "gridPos": {"h":8,"w":12,"x":0,"y":8},
+      "datasource": {"type":"prometheus","uid":"${prometheus}"},
+      "fieldConfig": {"defaults":{"unit":"short","min":0,"color":{"mode":"palette-classic"},"custom":{"drawStyle":"line","lineWidth":2,"fillOpacity":12,"showPoints":"auto"}}},
+      "options": {"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},
+      "targets": [
+        {"refId":"A","expr":"sum by (outcome) (rate(envoy_operations_total{component=\"llm\",operation=\"caila_exchange\"}[$__rate_interval])) * 60","legendFormat":"{{outcome}}","editorMode":"code","range":true,"instant":false}
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Расход токенов в минуту",
+      "description": "Кешированные токены и токены рассуждения, если Caila их сообщает, входят в соответствующие общие счётчики.",
+      "type": "timeseries",
+      "gridPos": {"h":8,"w":12,"x":12,"y":8},
+      "datasource": {"type":"prometheus","uid":"${prometheus}"},
+      "fieldConfig": {"defaults":{"unit":"short","min":0,"color":{"mode":"palette-classic"},"custom":{"drawStyle":"line","lineWidth":2,"fillOpacity":12,"showPoints":"auto"}}},
+      "options": {"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},
+      "targets": [
+        {"refId":"A","expr":"sum(rate(envoy_caila_tokens_total{kind=\"prompt\"}[$__rate_interval])) * 60","legendFormat":"Входные","editorMode":"code","range":true,"instant":false},
+        {"refId":"B","expr":"sum(rate(envoy_caila_tokens_total{kind=\"completion\"}[$__rate_interval])) * 60","legendFormat":"Выходные","editorMode":"code","range":true,"instant":false},
+        {"refId":"C","expr":"sum(rate(envoy_caila_tokens_total{kind=\"cached_prompt\"}[$__rate_interval])) * 60","legendFormat":"Из кеша","editorMode":"code","range":true,"instant":false},
+        {"refId":"D","expr":"sum(rate(envoy_caila_tokens_total{kind=\"reasoning\"}[$__rate_interval])) * 60","legendFormat":"Рассуждение","editorMode":"code","range":true,"instant":false}
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Задержка вызовов",
+      "type": "timeseries",
+      "gridPos": {"h":8,"w":12,"x":0,"y":16},
+      "datasource": {"type":"prometheus","uid":"${prometheus}"},
+      "fieldConfig": {"defaults":{"unit":"s","min":0,"color":{"mode":"palette-classic"},"custom":{"drawStyle":"line","lineWidth":2,"fillOpacity":12,"showPoints":"auto"}}},
+      "options": {"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},
+      "targets": [
+        {"refId":"A","expr":"histogram_quantile(0.5, sum by (le) (rate(envoy_operation_duration_seconds_bucket{component=\"llm\",operation=\"caila_exchange\"}[$__rate_interval])))","legendFormat":"p50","editorMode":"code","range":true,"instant":false},
+        {"refId":"B","expr":"histogram_quantile(0.95, sum by (le) (rate(envoy_operation_duration_seconds_bucket{component=\"llm\",operation=\"caila_exchange\"}[$__rate_interval])))","legendFormat":"p95","editorMode":"code","range":true,"instant":false},
+        {"refId":"C","expr":"histogram_quantile(0.99, sum by (le) (rate(envoy_operation_duration_seconds_bucket{component=\"llm\",operation=\"caila_exchange\"}[$__rate_interval])))","legendFormat":"p99","editorMode":"code","range":true,"instant":false}
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Трафик между Envoy и Caila",
+      "type": "timeseries",
+      "gridPos": {"h":8,"w":12,"x":12,"y":16},
+      "datasource": {"type":"prometheus","uid":"${prometheus}"},
+      "fieldConfig": {"defaults":{"unit":"Bps","min":0,"color":{"mode":"palette-classic"},"custom":{"drawStyle":"line","lineWidth":2,"fillOpacity":12,"showPoints":"auto"}}},
+      "options": {"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},
+      "targets": [
+        {"refId":"A","expr":"sum(rate(envoy_caila_payload_bytes_total{direction=\"request\"}[$__rate_interval]))","legendFormat":"Запросы","editorMode":"code","range":true,"instant":false},
+        {"refId":"B","expr":"sum(rate(envoy_caila_payload_bytes_total{direction=\"response\"}[$__rate_interval]))","legendFormat":"Ответы","editorMode":"code","range":true,"instant":false}
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Промпты, ответы и детали вызовов",
+      "description": "Разверните запись, чтобы увидеть сообщения модели, схему инструмента, полный ответ, usage, исход, длительность и trace_id. Журнал может содержать переписку.",
+      "type": "logs",
+      "gridPos": {"h":19,"w":24,"x":0,"y":24},
+      "datasource": {"type":"loki","uid":"envoy-loki"},
+      "options": {"showTime":true,"showLabels":false,"wrapLogMessage":true,"prettifyLogMessage":true,"enableLogDetails":true,"dedupStrategy":"none","sortOrder":"Descending"},
+      "targets": [
+        {"refId":"A","editorMode":"code","expr":"{job=\"envoy\", service_name=\"app\"} |= \"model_exchange\" |= ${log_search:doublequote} | json event=\"event\" | event=\"model_exchange\"","queryType":"range","maxLines":100}
+      ]
+    }
+  ]
+}

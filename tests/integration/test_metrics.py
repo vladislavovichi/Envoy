@@ -10,7 +10,17 @@ async def test_caila_scrape_exposes_numeric_usage_without_payload(
     aiohttp_server, tmp_path, unused_tcp_port
 ) -> None:
     async def complete(request):
-        return web.json_response({"usage": {"prompt_tokens": 13, "completion_tokens": 7}})
+        return web.json_response(
+            {
+                "usage": {
+                    "prompt_tokens": 13,
+                    "completion_tokens": 7,
+                    "total_tokens": 20,
+                    "prompt_tokens_details": {"cached_tokens": 3},
+                    "completion_tokens_details": {"reasoning_tokens": 2},
+                }
+            }
+        )
 
     upstream = web.Application()
     upstream.router.add_post(CAILA_ROUTE, complete)
@@ -41,7 +51,13 @@ async def test_caila_scrape_exposes_numeric_usage_without_payload(
             0,
         )
 
-    for kind, count in [("prompt", 13), ("completion", 7)]:
+    for kind, count in [
+        ("prompt", 13),
+        ("completion", 7),
+        ("total", 20),
+        ("cached_prompt", 3),
+        ("reasoning", 2),
+    ]:
         metric = f'envoy_caila_tokens_total{{kind="{kind}"}} '
         assert value(body, metric) - value(before, metric) == count
     assert "sensitive prompt" not in body
