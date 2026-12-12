@@ -176,7 +176,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     const close = button("×", "icon-button day-close");
     close.setAttribute("aria-label", "Закрыть");
     close.onclick = () => dialog.close();
-    const fields = element("div", undefined, { class: "day-fields" });
+    const fields = element("div", undefined, { class: original.length ? "day-fields" : "day-fields day-fields-new" });
     const more = button("Ещё время", "text-button add day-more");
     const error = element("p", undefined, { class: "feedback error", role: "alert" });
     const footer = element("div", undefined, { class: "day-sheet-footer" });

@@ -235,7 +235,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
   const activeDetails = disclosure("Действующие условия");
   activeDetails.classList.add("active-details");
   root.classList.add("meeting-screen");
-  header.replaceChildren(element("p", "Envoy", { class: "meeting-brand" }));
+  header.remove();
   const controls = element("footer", undefined, { class: "action-bar" });
   const controlContent = element("div", undefined, { class: "action-content" });
   const feedback = element("p", draftProblem, { class: "feedback", role: "status" });
@@ -480,7 +480,7 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
     });
   }
   renderStatus(initial);
-  content.prepend(header, editor.node, active, activeDetails, agent);
+  content.prepend(editor.node, active, activeDetails, agent);
   root.append(controls, dialog);
 }
 
