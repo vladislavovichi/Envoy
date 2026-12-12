@@ -257,8 +257,9 @@ async def test_delegation_and_active_status_end_at_weekly_boundary(parts) -> Non
     await enroll(api)
     await activate(api, meeting_timezone="Europe/Moscow")
     active = await mandates.active(OWNER)
-    assert active is not None and active.expires_at is not None
+    assert active is not None
     deadline = active.expires_at
+    assert deadline is not None
     assert (await api.active(OWNER))["mandate"]["expires_at"] == deadline.isoformat()
     clock.advance(deadline - clock.now() - timedelta(seconds=1))
     challenge, signature = await sign(api, "delegate", {})
