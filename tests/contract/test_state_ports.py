@@ -24,6 +24,7 @@ from envoy.persistence.state_stores import (
     PgUpdateLedger,
     PgUsageLedger,
 )
+from envoy.ports.clock import FixedClock
 from envoy.ports.ids import SequentialIdGenerator, UuidV7Generator
 from envoy.ports.rng import SystemRng
 from tests.support.mandates import meeting_mandate
@@ -46,11 +47,16 @@ def factory(backend, request):
 
 
 @pytest.fixture
-def mandates(backend, factory):
+def mandate_clock():
+    return FixedClock(T0)
+
+
+@pytest.fixture
+def mandates(backend, factory, mandate_clock):
     if backend == "memory":
-        return InMemoryMandateStore(SequentialIdGenerator())
+        return InMemoryMandateStore(SequentialIdGenerator(), mandate_clock)
     cipher = ContentCipher(SystemRng())
-    return PgMandateStore(factory, UuidV7Generator(), cipher, cipher.generate_key())
+    return PgMandateStore(factory, UuidV7Generator(), cipher, cipher.generate_key(), mandate_clock)
 
 
 @pytest.fixture
@@ -93,6 +99,51 @@ def session_record(number: int, **overrides: object) -> SessionRecord:
     }
     values.update(overrides)
     return SessionRecord(**values)
+
+
+async def test_weekly_expiry_uses_meeting_zone_and_preserves_history(mandates, mandate_clock):
+    draft = await mandates.save_draft(
+        OWNER, meeting_mandate(meeting_timezone="Europe/Moscow"), b"salt"
+    )
+    active = await mandates.activate(draft.id, b"sig")
+    deadline = datetime(2026, 12, 6, 21, tzinfo=UTC)
+    assert active.expires_at == deadline
+    mandate_clock.advance(deadline - T0 - timedelta(seconds=1))
+    assert await mandates.active(OWNER) == active
+    mandate_clock.advance(timedelta(seconds=1))
+    assert await mandates.active(OWNER) is None
+    assert (await mandates.get(active.id)).mandate == active.mandate
+    assert not await mandates.cancel(OWNER, active.id)
+
+    retained = await mandates.save_draft(
+        OWNER, meeting_mandate(meeting_timezone="Europe/Moscow", keep_across_weeks=True), b"salt"
+    )
+    with pytest.raises(MandateStateError, match="stale_version"):
+        await mandates.activate_signed(OWNER, retained.id, active.version, b"sig2")
+    saved = await mandates.activate_signed(OWNER, retained.id, None, b"sig2")
+    assert (await mandates.get(active.id)).status == "superseded"
+    assert saved.expires_at is None
+    mandate_clock.advance(timedelta(days=14))
+    assert await mandates.active(OWNER) == saved
+
+
+async def test_weekly_expiry_accounts_for_clock_change(mandates, mandate_clock):
+    before_clock_change = datetime(2027, 3, 26, 12, tzinfo=UTC)
+    mandate_clock.advance(before_clock_change - T0)
+    draft = await mandates.save_draft(
+        OWNER, meeting_mandate(meeting_timezone="Europe/Berlin"), b"salt"
+    )
+    active = await mandates.activate(draft.id, b"sig")
+    assert active.expires_at == datetime(2027, 3, 28, 22, tzinfo=UTC)
+
+
+async def test_weekly_expiry_uses_legacy_slot_offset(mandates):
+    mandate = meeting_mandate()
+    data = mandate.model_dump(mode="json")
+    data["issues"][0]["choices"] = ["2026-12-01T12:00:00+05:00"]
+    draft = await mandates.save_draft(OWNER, mandate.model_validate(data), b"salt")
+    active = await mandates.activate(draft.id, b"sig")
+    assert active.expires_at == datetime(2026, 12, 6, 19, tzinfo=UTC)
 
 
 async def test_activate_supersedes_previous_version(mandates) -> None:

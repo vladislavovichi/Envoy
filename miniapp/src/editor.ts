@@ -131,12 +131,20 @@ export function meetingEditor(state: MeetingState, onChange: () => void): {
   confirm.input.addEventListener("change", describeConfirmation);
   describeConfirmation();
   const privacy = toggle("Скрыть расписание", "Оператору Envoy расписание доступно.", state.private_calendar ?? false);
+  const keep = toggle("Сохранять условия между неделями", "", state.keep_across_weeks ?? false);
+  const describeKeep = () => {
+    keep.hint.textContent = keep.input.checked
+      ? "Условия действуют до отмены или следующей публикации."
+      : "Условия действуют до понедельника, 00:00 по часовому поясу встречи.";
+  };
+  keep.input.addEventListener("change", describeKeep);
   const advanced = disclosure("Дополнительно");
   const advancedContent = element("div", undefined, { class: "disclosure-content" });
   const zoneField = field("Часовой пояс", timezone);
   advancedContent.append(zoneField, zones, privacy.node);
   advanced.append(advancedContent);
-  rules.append(confirm.node, advanced);
+  describeKeep();
+  rules.append(confirm.node, keep.node, advanced);
 
   const bounds = formBounds();
   const preferences = disclosure("Приоритеты и ограничения");
@@ -210,6 +218,7 @@ export function meetingEditor(state: MeetingState, onChange: () => void): {
       max_rounds: rounds.valueAsNumber,
       confirm_before_agreeing: confirm.input.checked,
       private_calendar: privacy.input.checked,
+      keep_across_weeks: keep.input.checked,
       deposit_stars: deposit.valueAsNumber,
     }),
   };

@@ -52,12 +52,12 @@ def backend(request):
 def parts(backend, request):
     clock = FixedClock(T0)
     if backend == "memory":
-        mandates = InMemoryMandateStore(SequentialIdGenerator())
+        mandates = InMemoryMandateStore(SequentialIdGenerator(), clock)
         store = InMemoryOwnerSigningStore(mandates)
     else:
         factory = request.getfixturevalue("pg_session_factory")
         cipher = ContentCipher(SystemRng())
-        mandates = PgMandateStore(factory, UuidV7Generator(), cipher, cipher.generate_key())
+        mandates = PgMandateStore(factory, UuidV7Generator(), cipher, cipher.generate_key(), clock)
         store = PgOwnerSigningStore(factory, mandates)
     gateway = Gateway()
     api = OwnerApi(
@@ -250,6 +250,26 @@ async def test_reissue_keeps_platform_version_for_old_sessions_and_delegates_sig
     challenge, signature = await sign(api, "revoke_key", {})
     await api.confirm(OWNER, challenge.id, signature)
     assert await store.current(OWNER) is None
+
+
+async def test_delegation_and_active_status_end_at_weekly_boundary(parts) -> None:
+    api, store, mandates, clock, _ = parts
+    await enroll(api)
+    await activate(api, meeting_timezone="Europe/Moscow")
+    active = await mandates.active(OWNER)
+    assert active is not None and active.expires_at is not None
+    deadline = active.expires_at
+    assert (await api.active(OWNER))["mandate"]["expires_at"] == deadline.isoformat()
+    clock.advance(deadline - clock.now() - timedelta(seconds=1))
+    challenge, signature = await sign(api, "delegate", {})
+    await api.confirm(OWNER, challenge.id, signature)
+    assert (await store.current(OWNER)).expires_at == deadline
+    clock.advance(timedelta(seconds=1))
+    assert (await api.active(OWNER))["mandate"] is None
+    with pytest.raises(SigningRejected, match="mandate_not_signed"):
+        await sign(api, "delegate", {})
+    await activate(api, meeting_timezone="Europe/Moscow", keep_across_weeks=True)
+    assert "expires_at" not in (await api.active(OWNER))["mandate"]
 
 
 async def test_escalation_signature_binds_session_and_offer(parts) -> None:

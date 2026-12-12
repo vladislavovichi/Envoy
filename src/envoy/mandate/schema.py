@@ -4,6 +4,7 @@ from decimal import Decimal
 from math import isfinite
 from types import MappingProxyType
 from typing import Annotated, Any, Literal, Self
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
     AwareDatetime,
@@ -413,6 +414,19 @@ class Mandate(FrozenModel):
     opponent: OpponentSpec | None = Field(default=None, exclude_if=lambda value: value is None)
     privacy: PrivacySpec | None = Field(default=None, exclude_if=lambda value: value is None)
     deposit: DepositPolicy | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    meeting_timezone: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    keep_across_weeks: bool = Field(default=False, exclude_if=lambda value: not value)
+
+    @field_validator("meeting_timezone")
+    @classmethod
+    def known_timezone(cls, value: str | None) -> str | None:
+        if value is not None:
+            try:
+                ZoneInfo(value)
+            except ValueError, ZoneInfoNotFoundError:
+                raise ValueError("Unknown meeting timezone") from None
+        return value
 
     @model_validator(mode="after")
     def check_issues(self) -> Self:

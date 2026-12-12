@@ -202,6 +202,7 @@ class OwnerApi:
 
     async def active(self, owner: OwnerId) -> dict[str, Any]:
         stored = await self._mandates.active(owner)
+        expiry = None if stored is None else stored.expires_at
         key = await self._store.owner_key(owner)
         delegation = await self._store.current(owner)
         return {
@@ -213,6 +214,7 @@ class OwnerApi:
                     "id": str(stored.id),
                     "version": stored.version,
                     "attestation": stored.attestation,
+                    **({"expires_at": expiry.isoformat()} if expiry is not None else {}),
                     "body": stored.mandate.model_dump(mode="json"),
                 }
             ),
@@ -335,6 +337,8 @@ class OwnerApi:
             raise SigningRejected("not_enrolled")
         if active is None or active.attestation != "owner":
             raise SigningRejected("mandate_not_signed")
+        expires = self._clock.now() + self._delegation_ttl
+        mandate_expiry = active.expires_at
         return Delegation(
             owner_id=owner,
             owner_key=key,
@@ -344,7 +348,7 @@ class OwnerApi:
             mandate_id=active.id,
             version=active.version,
             commitment=commitment_digest(active.mandate, active.salt),
-            expires_at=self._clock.now() + self._delegation_ttl,
+            expires_at=expires if mandate_expiry is None else min(expires, mandate_expiry),
         )
 
     async def _escalation(

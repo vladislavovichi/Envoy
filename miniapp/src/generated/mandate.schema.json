@@ -786,8 +786,25 @@
       "title": "Issues",
       "type": "array"
     },
+    "keep_across_weeks": {
+      "default": false,
+      "title": "Keep Across Weeks",
+      "type": "boolean"
+    },
     "limits": {
       "$ref": "#/$defs/Limits"
+    },
+    "meeting_timezone": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Meeting Timezone"
     },
     "opponent": {
       "anyOf": [

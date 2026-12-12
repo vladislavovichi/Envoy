@@ -71,6 +71,7 @@ function review(state: MeetingState): HTMLElement {
   row("Когда", state.slots.map((slot) => formatDate(`${slot}Z`, DATE)));
   row("Часовой пояс", [state.timezone]);
   row("Где", state.places);
+  row("Срок действия", [state.keep_across_weeks ? "До отмены или новой публикации" : "До понедельника, 00:00 по часовому поясу встречи"]);
   if (state.excluded.length) row("Исключённые места", state.excluded);
 
   row("Подтверждение", [state.confirm_before_agreeing ? "Вручную" : "По правилам встречи"]);
@@ -387,6 +388,11 @@ async function showEditor(root: HTMLElement, api: ApiClient, telegram: TelegramW
     activeDetails.replaceChildren(element("summary", "Действующие условия"));
     if (mandate) {
       activeDetails.append(element("p", statusText(status), { class: "muted" }));
+      if (mandate.expires_at) {
+        const zone = typeof mandate.body.meeting_timezone === "string" ? mandate.body.meeting_timezone : undefined;
+        const expiryFormat = new Intl.DateTimeFormat("ru", { dateStyle: "long", timeStyle: "short", timeZone: zone });
+        activeDetails.append(element("p", `Действуют до ${formatDate(mandate.expires_at, expiryFormat)}`, { class: "muted" }));
+      }
       const choices = activeChoices(mandate);
       if (choices) activeDetails.append(choices);
       if (app.mode === "sign") {
