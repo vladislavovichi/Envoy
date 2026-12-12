@@ -73,8 +73,12 @@ export class ApiClient {
         ...(init.headers ?? {}),
       },
     });
-    const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-    if (!response.ok) throw new ApiError(response.status, String(body.error ?? response.statusText));
+    const json: unknown = await response.json().catch(() => null);
+    const body = json !== null && typeof json === "object" && !Array.isArray(json)
+      ? json as Record<string, unknown>
+      : null;
+    if (!response.ok) throw new ApiError(response.status, String(body?.error ?? response.statusText));
+    if (body === null) throw new TypeError("Invalid Envoy API response");
     return body as T;
   }
 

@@ -135,7 +135,6 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
     const current = ++revision;
     refresh.disabled = true;
     status.textContent = "Загружаем встречи…";
-    body.replaceChildren();
     try {
       const { meetings, timezone } = await api.meetings();
       if (current !== revision) return;
@@ -143,11 +142,17 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
       render(meetings, timezone);
     } catch (error) {
       if (current !== revision) return;
-      status.textContent = error instanceof ApiError && error.status === 401
-        ? "Откройте Mini App заново из Telegram."
-        : error instanceof ApiError && error.status === 403
-          ? "Для просмотра встреч нужен доступ к Envoy."
+      const statusCode = error instanceof ApiError ? error.status : null;
+      if (statusCode === 401 || statusCode === 403) body.replaceChildren();
+      if (statusCode === 401) {
+        status.textContent = "Откройте Mini App заново из Telegram.";
+      } else if (statusCode === 403) {
+        status.textContent = "Для просмотра встреч нужен доступ к Envoy.";
+      } else {
+        status.textContent = body.hasChildNodes()
+          ? "Не удалось обновить встречи. Показаны данные последней загрузки."
           : "Не удалось загрузить встречи. Нажмите ↻ для повтора.";
+      }
     } finally {
       if (current === revision) refresh.disabled = false;
     }

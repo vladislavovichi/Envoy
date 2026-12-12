@@ -72,10 +72,12 @@ from envoy.persistence.state_stores import (
 )
 from envoy.persistence.subscriptions import PgSubscriptions
 from envoy.persistence.summary_settings import PgSummarySettings
+from envoy.persistence.update_inbox import PgUpdateInbox
 from envoy.ports.clock import Clock
 from envoy.ports.ids import IdGenerator
 from envoy.ports.registry import Registry
 from envoy.protocol.delegation import InMemoryKeyRegistry, KeyRegistry
+from envoy.telegram.inbox import MemoryUpdateInbox, UpdateInbox
 
 type Resources = list[Callable[[], Awaitable[None]]]
 
@@ -89,6 +91,7 @@ class Storage:
     sessions: SessionRepository
     connections: BusinessConnectionRepository
     ledger: UpdateLedger
+    inbox: UpdateInbox
     scheduler: Scheduler
     usage: UsageLedger
     owner_views: OwnerViewStore
@@ -125,6 +128,7 @@ def stores_registry() -> Registry[Storage]:
             sessions=InMemorySessionRepository(),
             connections=InMemoryBusinessConnectionRepository(),
             ledger=InMemoryUpdateLedger(),
+            inbox=MemoryUpdateInbox(),
             scheduler=InMemoryScheduler(),
             usage=InMemoryUsageLedger(),
             owner_views=InMemoryOwnerViewStore(),
@@ -171,6 +175,7 @@ def stores_registry() -> Registry[Storage]:
             sessions=PgSessionRepository(sessions),
             connections=PgBusinessConnectionRepository(sessions),
             ledger=PgUpdateLedger(sessions),
+            inbox=PgUpdateInbox(sessions, cipher, master_key),
             scheduler=PgScheduler(sessions),
             usage=PgUsageLedger(sessions),
             owner_views=PgOwnerViewStore(sessions),

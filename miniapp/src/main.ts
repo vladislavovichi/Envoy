@@ -40,6 +40,9 @@ function explain(error: unknown): string {
     if (error.status === 401 || error.status === 403) {
       return "Откройте Mini App заново из чата с ботом владельца.";
     }
+    if (error.status >= 500) {
+      return "Envoy временно недоступен. Попробуйте ещё раз.";
+    }
     const messages: Record<string, string> = {
       bad_recovery: "Резервный код неверен или уже использован. Обновите статус.",
       recovery_exists: "Код уже создан. Обновите статус.",
@@ -167,7 +170,10 @@ async function start(root: HTMLElement): Promise<void> {
       await refreshPreferences?.();
       return;
     }
-    editorLoad = showEditor(editor, api, new OwnerKey(secure), drafts, device.available);
+    editorLoad = showEditor(editor, api, new OwnerKey(secure), drafts, device.available, () => {
+      editorLoad = undefined;
+      void openEditor();
+    });
     await editorLoad;
   }
   const tabs = element("nav", undefined, { class: "app-tabs", "aria-label": "Разделы Envoy" });
@@ -326,6 +332,7 @@ async function showEditor(
   key: OwnerKey,
   drafts: DraftStore,
   draftStorageAvailable: boolean,
+  retryLoad: () => void,
 ): Promise<(() => Promise<void>) | undefined> {
   const { content, header, loading } = page(root, "Условия встречи", "Загружаем условия…");
   const app = new MiniApp(api, key, drafts);
@@ -336,7 +343,7 @@ async function showEditor(
   } catch (error) {
     loading.textContent = explain(error);
     const retry = button("Повторить загрузку");
-    retry.onclick = () => location.reload();
+    retry.onclick = retryLoad;
     content.append(retry);
     return;
   }

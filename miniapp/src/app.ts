@@ -131,7 +131,7 @@ export class MiniApp {
         this.status = await this.refresh();
         return { status: "confirmed", result, active: this.status };
       } catch (error) {
-        if (error instanceof ApiError) throw error;
+        if (error instanceof ApiError && error.status < 500) throw error;
       }
     }
     this.status = await this.refresh();

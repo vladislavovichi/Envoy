@@ -291,6 +291,36 @@ describe("owner signing", () => {
     expect(new Set(confirms.map((r) => r.body)).size).toBe(1);
   });
 
+  it.each([
+    [200, "<html>Gateway error</html>"],
+    [200, "null"],
+    [502, "<html>Gateway error</html>"],
+  ])("retries the same signature after an unusable HTTP %i response", async (status, body) => {
+    const { server, secure, device } = build();
+    let first = true;
+    const fetch: Fetch = async (url, init) => {
+      const response = await server.fetch(url, init);
+      if (first && url.endsWith("/signature")) {
+        first = false;
+        return new Response(body, { status });
+      }
+      return response;
+    };
+    const app = new MiniApp(
+      new ApiClient("https://envoy.example", "x", fetch),
+      new OwnerKey(secure),
+      new DraftStore(device, secure),
+    );
+    await app.init();
+
+    const outcome = await app.approve(await app.prepareEnroll());
+
+    expect(outcome).toMatchObject({ status: "confirmed", result: { enrolled: true } });
+    const confirms = server.requests.filter((r) => r.url.endsWith("/signature"));
+    expect(confirms).toHaveLength(2);
+    expect(new Set(confirms.map((r) => r.body)).size).toBe(1);
+  });
+
   it("reports missing active status when the signature succeeds but refreshing fails", async () => {
     const { server, secure } = build();
     const app = new MiniApp(
