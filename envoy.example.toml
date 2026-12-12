@@ -38,7 +38,7 @@ miniapp_port = 8080
 # miniapp_static = "/path/to/miniapp"
 # miniapp_url = "https://envoy.example.org/app/"
 
-# Metrics listeners are off until their ports are set.
+# With GRAFANA_ADMIN_PASSWORD set, metrics default to ports 9108 and 9109.
 metrics_host = "127.0.0.1"
 # metrics_port = 9108
 # caila_metrics_port = 9109

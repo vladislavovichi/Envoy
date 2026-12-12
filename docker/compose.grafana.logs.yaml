@@ -3,6 +3,7 @@ services:
     networks:
       - loki
     environment:
+      ENVOY_LOKI_URL: http://loki:3100
       ENVOY_PROMETHEUS_URL: ${ENVOY_PROMETHEUS_URL:-http://prometheus:9090}
     configs:
       - source: grafana-loki

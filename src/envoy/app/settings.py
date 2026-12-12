@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, Field, HttpUrl, SecretStr, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
+    EnvSettingsSource,
     InitSettingsSource,
     PydanticBaseSettingsSource,
     SettingsConfigDict,
@@ -13,6 +14,7 @@ from pydantic_settings import (
 
 DEFAULT_CAILA_ENDPOINT = "https://caila.io/api/openai/v1/chat/completions"
 DEFAULT_CAILA_MODEL = "claude-haiku-5-5"
+GRAFANA_METRICS_PORTS = {"metrics_port": 9108, "caila_metrics_port": 9109}
 
 
 class EnvoySettings(BaseSettings):
@@ -56,6 +58,13 @@ class MetricsConfig(BaseModel):
     caila_metrics_port: int | None = Field(default=None, ge=1, le=65535)
 
 
+def grafana_metrics_defaults(*sources: PydanticBaseSettingsSource) -> dict[str, int]:
+    for source in sources:
+        if isinstance(source, EnvSettingsSource) and "grafana_admin_password" in source.env_vars:
+            return GRAFANA_METRICS_PORTS if source.env_vars["grafana_admin_password"] else {}
+    return {}
+
+
 class CailaSettings(EnvoySettings, CailaConfig, MetricsConfig):
     model_config = SettingsConfigDict(toml_file="envoy.toml")
 
@@ -74,7 +83,13 @@ class CailaSettings(EnvoySettings, CailaConfig, MetricsConfig):
                 "Set caila_api_key through the environment or .env instead of envoy.toml"
             )
         secrets = configured_secrets(CailaConfig, dotenv_settings, env_settings)
-        return init_settings, InitSettingsSource(settings_cls, secrets), config
+        defaults = grafana_metrics_defaults(env_settings, dotenv_settings)
+        return (
+            init_settings,
+            InitSettingsSource(settings_cls, secrets),
+            config,
+            InitSettingsSource(settings_cls, defaults),
+        )
 
 
 class Settings(DatabaseSettings, MiniAppConfig, CailaConfig, MetricsConfig):
@@ -131,7 +146,13 @@ class Settings(DatabaseSettings, MiniAppConfig, CailaConfig, MetricsConfig):
             raise ValueError(f"Set {names} through the environment or .env instead of envoy.toml")
 
         secrets = configured_secrets(settings_cls, dotenv_settings, env_settings)
-        return init_settings, InitSettingsSource(settings_cls, secrets), config
+        defaults = grafana_metrics_defaults(env_settings, dotenv_settings)
+        return (
+            init_settings,
+            InitSettingsSource(settings_cls, secrets),
+            config,
+            InitSettingsSource(settings_cls, defaults),
+        )
 
     @model_validator(mode="before")
     @classmethod

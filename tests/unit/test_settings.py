@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from envoy.app.settings import Settings
+from envoy.app.settings import CailaSettings, Settings
 
 
 def test_missing_mandatory_secrets_fail_clearly(monkeypatch) -> None:
@@ -17,6 +17,25 @@ def test_missing_mandatory_secrets_fail_clearly(monkeypatch) -> None:
 
 def test_settings_snapshot(snapshot) -> None:
     assert sorted(Settings.model_fields) == snapshot
+
+
+@pytest.mark.parametrize("settings_cls", [Settings, CailaSettings])
+def test_grafana_enables_metrics_defaults(tmp_path, monkeypatch, settings_cls) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GRAFANA_ADMIN_PASSWORD", raising=False)
+    monkeypatch.setenv("ENVOY_AGENT_KEY", "11" * 32)
+    monkeypatch.setenv("ENVOY_MASTER_KEY", "22" * 32)
+
+    assert settings_cls().metrics_port is None
+    assert settings_cls().caila_metrics_port is None
+
+    (tmp_path / ".env").write_text("GRAFANA_ADMIN_PASSWORD=example-grafana-password\n")
+    assert settings_cls().metrics_port == 9108
+    assert settings_cls().caila_metrics_port == 9109
+
+    (tmp_path / "envoy.toml").write_text("metrics_port = 19108\ncaila_metrics_port = 19109\n")
+    assert settings_cls().metrics_port == 19108
+    assert settings_cls().caila_metrics_port == 19109
 
 
 def test_env_file_is_gitignored(tmp_path) -> None:
