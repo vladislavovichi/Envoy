@@ -194,6 +194,10 @@ def apply(view: SessionView, event: SessionEvent) -> SessionView:
                 view, commitments_done=view.commitments_done | {(event.party, event.index)}
             )
         case Closed():
+            if event.outcome is Outcome.agreed and (
+                view.state is not SessionState.AGREED or view.agreed is None or view.undelivered
+            ):
+                raise _illegal(view, event)
             if event.outcome is Outcome.fulfilled and view.state is not SessionState.EXECUTING:
                 raise _illegal(view, event)
             return replace(view, state=SessionState.CLOSED, outcome=event.outcome, pending=None)

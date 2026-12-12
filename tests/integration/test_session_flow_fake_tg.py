@@ -35,10 +35,10 @@ def decided(events) -> list[Decided]:
     return [event for event in events if isinstance(event, Decided)]
 
 
-async def test_acceptance_before_first_offer_prompts_with_a_concrete_offer() -> None:
+async def test_acceptance_without_an_offer_asks_for_details() -> None:
     harness = await started(greet=False)
     await harness.counterpart("подходит", IntentWire(kind="accept"))
-    assert harness.to_counterpart()[-1].startswith("Предлагаю")
+    assert "когда и где" in harness.to_counterpart()[-1].lower()
     assert (await harness.view()).agreed is None
 
 
@@ -67,16 +67,65 @@ async def test_unrelated_message_does_not_repeat_the_meeting_question() -> None:
     assert (await harness.view()).partial == {"place": "cafe"}
 
 
-async def test_open_discloses_then_offers_within_mandate() -> None:
+async def test_open_asks_without_disclosing_mandate() -> None:
     harness = await started()
     texts = harness.to_counterpart()
     assert "ИИ-агент" in texts[0]
-    assert texts[1].startswith("Предлагаю")
+    assert len(texts) == 2
+    assert "когда и где" in texts[1].lower()
+    assert all("office" not in text for text in texts)
     view = await harness.view()
     assert view.state is SessionState.NEGOTIATING
     assert view.disclosed
-    assert view.last_outgoing == Offer(values={"time": SLOTS[0], "place": "office"})
+    assert view.last_outgoing is None
+    assert view.round == 0
     assert any("https://t.me/envoy_bot/1000" in text for text in harness.to_owner())
+
+
+async def test_all_slots_expired_only_notifies_owner() -> None:
+    harness = build_harness()
+    await harness.connect()
+    await harness.activate()
+    harness.clock.advance(SLOTS[-1] - harness.clock.now())
+    await harness.counterpart("привет")
+    await harness.owner_in_chat("/envoy")
+    assert await harness.session() is None
+    assert not harness.to_counterpart()
+    assert "новое время" in harness.to_owner()[-1]
+
+
+async def test_expired_proposal_and_late_agreement_get_future_alternatives() -> None:
+    harness = await started()
+    harness.clock.advance(SLOTS[0] - harness.clock.now())
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
+    assert (await harness.view()).last_outgoing.values["time"] == SLOTS[1]
+    harness.clock.advance(timedelta(hours=1))
+    await harness.counterpart("да", IntentWire(kind="accept"))
+    view = await harness.view()
+    assert view.agreed is None
+    assert view.last_outgoing.values["time"] == SLOTS[2]
+
+
+async def test_owner_cannot_confirm_after_meeting_start() -> None:
+    harness = await started(CONFIRMING)
+    harness.clock.advance(SLOTS[0] - harness.clock.now() - timedelta(minutes=5))
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
+    cause = (await harness.view()).pending.cause
+    harness.clock.advance(timedelta(minutes=5))
+    await harness.callback(f"approve:{cause}")
+    assert (await harness.view()).agreed is None
+    assert not any(text.startswith("Договорились") for text in harness.to_counterpart())
+    assert "истекло" in harness.transport.callback_answers[-1][1]
+
+
+async def test_restart_closes_negotiation_when_all_slots_have_passed() -> None:
+    harness = await started()
+    before = harness.to_counterpart()
+    harness.clock.advance(SLOTS[-1] - harness.clock.now())
+    await harness.pipeline.processor.resume(await harness.session())
+    assert (await harness.view()).outcome is Outcome.expired
+    assert harness.to_counterpart() == before
+    assert "новое время" in harness.to_owner()[-1]
 
 
 async def test_redelivered_update_produces_single_reply() -> None:
@@ -148,7 +197,7 @@ async def test_date_place_and_hour_in_separate_replies_complete_one_offer() -> N
     assert not any("трижды" in text for text in harness.to_owner())
 
 
-@pytest.mark.parametrize("clock_text", ["12:00", "в 12 дня хочу"])
+@pytest.mark.parametrize("clock_text", ["12:00", "в 12:00", "в 12 дня хочу"])
 async def test_short_weekday_and_clock_replies_keep_meeting_details(clock_text: str) -> None:
     slot = datetime(2026, 12, 2, 12, tzinfo=UTC)
     place = "Галстяна 1"
@@ -181,7 +230,15 @@ async def test_short_weekday_and_clock_replies_keep_meeting_details(clock_text: 
 
 
 async def test_offer_parked_after_24h_and_flushed_once() -> None:
-    harness = await started()
+    slot = SLOTS[1] + timedelta(days=1)
+    harness = await started(
+        meeting_mandate(
+            issues=[
+                {"id": "time", "kind": "datetime", "choices": [slot.isoformat()]},
+                {"id": "place", "kind": "place", "choices": list(PLACES)},
+            ]
+        )
+    )
     harness.clock.advance(timedelta(hours=25))
     await harness.pipeline.session_flow.flush_undelivered(await harness.session())
     record = await harness.session()
@@ -189,7 +246,7 @@ async def test_offer_parked_after_24h_and_flushed_once() -> None:
     from envoy.security.authorizer import Action
 
     await harness.pipeline.session_flow._act(
-        ctx, 555, Action("send_offer", Offer(values={"time": SLOTS[1], "place": "office"}))
+        ctx, 555, Action("send_offer", Offer(values={"time": slot, "place": "office"}))
     )
     view = await harness.view()
     assert [decision.cause for decision in view.undelivered] == [555]
@@ -211,18 +268,19 @@ async def test_counter_offers_never_leave_mandate() -> None:
             assert compiled.utility.value(decision.offer) >= compiled.reservation
 
 
-async def test_counterpart_accept_reaches_checklist() -> None:
+async def test_counterpart_proposal_agrees_without_shared_checklist() -> None:
     harness = await started()
-    await harness.counterpart("ок, согласен", IntentWire(kind="accept"))
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
     view = await harness.view()
-    assert view.state is SessionState.EXECUTING
+    assert view.state is SessionState.AGREED
     assert harness.to_counterpart()[-1].startswith("Договорились")
-    assert harness.transport.checklists[0].items[0].startswith("Владелец")
+    assert not harness.transport.checklists
+    assert not any(isinstance(event, ChecklistOpened) for event in await harness.events())
 
 
 async def test_approve_executes_accept_once_on_double_click() -> None:
     harness = await started(CONFIRMING)
-    await harness.counterpart("ок", IntentWire(kind="accept"))
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
     view = await harness.view()
     assert view.state is SessionState.PENDING_OWNER
     cause = view.pending.cause
@@ -233,14 +291,14 @@ async def test_approve_executes_accept_once_on_double_click() -> None:
     await harness.callback(f"approve:{cause}")
     accepts = [text for text in harness.to_counterpart() if text.startswith("Договорились")]
     assert len(accepts) == 1
-    assert len(harness.transport.checklists) == 1
+    assert not harness.transport.checklists
     assert harness.transport.callback_answers[-1][1] == "Решение уже не требуется"
-    assert (await harness.view()).state is SessionState.EXECUTING
+    assert (await harness.view()).state is SessionState.AGREED
 
 
 async def test_late_callback_after_timeout_is_rejected_without_action() -> None:
     harness = await started(CONFIRMING)
-    await harness.counterpart("ок", IntentWire(kind="accept"))
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
     cause = (await harness.view()).pending.cause
     harness.clock.advance(timedelta(hours=2))
     await harness.run_due_jobs()
@@ -254,7 +312,7 @@ async def test_late_callback_after_timeout_is_rejected_without_action() -> None:
 
 async def test_callback_from_non_owner_ignored() -> None:
     harness = await started(CONFIRMING)
-    await harness.counterpart("ок", IntentWire(kind="accept"))
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
     cause = (await harness.view()).pending.cause
     await harness.callback(f"approve:{cause}", user_id=COUNTERPART)
     assert (await harness.view()).state is SessionState.PENDING_OWNER
@@ -263,7 +321,7 @@ async def test_callback_from_non_owner_ignored() -> None:
 
 async def test_decline_rejects_and_closes() -> None:
     harness = await started(CONFIRMING)
-    await harness.counterpart("ок", IntentWire(kind="accept"))
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
     cause = (await harness.view()).pending.cause
     await harness.callback(f"decline:{cause}")
     events = await harness.events()
@@ -276,7 +334,7 @@ async def test_decline_rejects_and_closes() -> None:
 
 async def test_escalation_timeout_job_denies_and_closes_expired() -> None:
     harness = await started(CONFIRMING)
-    await harness.counterpart("ок", IntentWire(kind="accept"))
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
     harness.clock.advance(timedelta(minutes=59))
     await harness.run_due_jobs()
     assert (await harness.view()).state is SessionState.PENDING_OWNER
@@ -327,6 +385,5 @@ async def test_journal_entries_verify(place: str) -> None:
     JournalVerifier().verify(entries, {AGENT: harness.signing_key.public()})
     assert len([event for event in await harness.events() if isinstance(event, Delivered)]) >= 2
     assert OWNER_USER == record.owner_chat_id
-    assert any(isinstance(event, ChecklistOpened) for event in await harness.events()) is (
-        place == "office"
-    )
+    assert not any(isinstance(event, ChecklistOpened) for event in await harness.events())
+    assert ((await harness.view()).agreed is not None) == (place == "office")

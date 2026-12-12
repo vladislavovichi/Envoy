@@ -43,6 +43,7 @@ from tests.support.sessions import T0
 OWNER_USER = 1
 COUNTERPART = 2
 CONNECTION = "conn"
+MEETING_START = T0.replace(hour=7)
 
 
 def message_is(text: str):
@@ -194,7 +195,7 @@ def build_harness(
     calendar_links: CalendarLinks | None = None,
     miniapp_url: str | None = None,
 ) -> Harness:
-    clock = FixedClock(T0)
+    clock = FixedClock(MEETING_START)
     journal, store, key = build_journal(clock)
     transport = FakeTransport(topics_available=topics)
     llm = ScriptedLanguageModel()

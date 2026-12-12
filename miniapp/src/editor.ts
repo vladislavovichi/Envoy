@@ -1,4 +1,5 @@
 import { DEPOSIT_WARNING, formBounds, type MeetingState } from "./mandate";
+import { dayChoices, slotError, splitSlot } from "./schedule";
 
 export function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -26,12 +27,6 @@ export function field(label: string, control: HTMLInputElement | HTMLTextAreaEle
   return node;
 }
 
-function section(title: string): HTMLElement {
-  const node = element("section", undefined, { class: "section" });
-  node.append(element("h2", title));
-  return node;
-}
-
 export function disclosure(title: string): HTMLDetailsElement {
   const node = element("details", undefined, { class: "disclosure" });
   node.append(element("summary", title));
@@ -42,68 +37,125 @@ function orderedFields(
   initial: string[],
   kind: "time" | "place",
   onChange: () => void,
-): { node: HTMLDivElement; values: () => string[] } {
+  timezone?: HTMLInputElement,
+) {
   const isTime = kind === "time";
-  const label = isTime ? "Вариант времени" : "Место";
+  const label = isTime ? "вариант времени" : "место";
   const node = element("div", undefined, { class: `ordered-fields ordered-${kind}` });
+  const title = element("div", undefined, { class: "section-title" });
+  const add = button("Добавить", "text-button add");
+  add.setAttribute("aria-label", isTime ? "Добавить время" : "Добавить место");
+  title.append(element("h2", isTime ? "Когда" : "Где"), add);
   const list = element("ol");
-  const add = button(isTime ? "Добавить время" : "Добавить место", "text-button add");
+  const hint = element("p", "Первый вариант — самый удобный.", { class: "muted priority-hint" });
   const entries: { node: HTMLElement; input: HTMLInputElement; time?: HTMLInputElement }[] = [];
+  const zoneLabel = button("", "zone-button");
+  if (timezone) {
+    zoneLabel.onclick = () => {
+      const advanced = timezone.closest("details");
+      if (advanced) advanced.open = true;
+      timezone.focus();
+      timezone.select();
+    };
+  }
+  let sequence = 0;
 
   function render(): void {
+    hint.hidden = entries.length < 2;
     list.replaceChildren(...entries.map((entry, index) => {
       const { input, time } = entry;
       const row = element("li");
-      const rank = element("label", String(index + 1), { for: input.id, class: "rank" });
-      input.setAttribute("aria-label", `${isTime ? "Дата варианта" : label} ${index + 1}`);
+      input.setAttribute("aria-label", `${isTime ? "Дата варианта" : "Место"} ${index + 1}`);
       time?.setAttribute("aria-label", `Время варианта ${index + 1}`);
-      const actions = element("div", undefined, { class: "row-actions" });
-      const move = (offset: number, title: string, symbol: string): HTMLButtonElement => {
-        const action = button(symbol, "icon-button move-button");
-        action.setAttribute("aria-label", `${title} ${label.toLowerCase()} ${index + 1}`);
-        action.disabled = entries[index + offset] === undefined;
-        action.onclick = () => {
+      if (entries.length > 1) {
+        const actions = element("div", undefined, { class: "row-actions" });
+        actions.append(element("span", `Вариант ${index + 1}`, { class: "muted" }));
+        const move = (offset: number, title: string, symbol: string) => {
+          if (!entries[index + offset]) return;
+          const action = button(symbol, "icon-button");
+          action.setAttribute("aria-label", `${title} ${label} ${index + 1}`);
+          action.onclick = () => {
+            entries.splice(index, 1);
+            entries.splice(index + offset, 0, entry);
+            render();
+            entry.node.closest("li")?.querySelector("button")?.focus();
+            onChange();
+          };
+          actions.append(action);
+        };
+        move(-1, "Поднять", "↑");
+        move(1, "Опустить", "↓");
+        const remove = button("×", "icon-button");
+        remove.setAttribute("aria-label", `Удалить ${label} ${index + 1}`);
+        remove.onclick = () => {
           entries.splice(index, 1);
-          entries.splice(index + offset, 0, entry);
           render();
-          const replacement = entry.node.closest("li")?.querySelectorAll("button")[offset < 0 ? 0 : 1];
-          (replacement && !replacement.disabled ? replacement : input).focus();
+          (entries[index]?.input ?? entries[index - 1]?.input ?? add).focus();
           onChange();
         };
-        return action;
-      };
-      const remove = button("×", "icon-button");
-      remove.setAttribute("aria-label", `Удалить ${isTime ? "вариант времени" : "место"} ${index + 1}`);
-      remove.onclick = () => {
-        entries.splice(index, 1);
-        render();
-        (entries[index]?.input ?? entries[index - 1]?.input ?? add).focus();
-        onChange();
-      };
-      actions.append(move(-1, "Поднять", "↑"), move(1, "Опустить", "↓"), remove);
-      row.append(rank, entry.node, actions);
+        actions.append(remove);
+        row.append(actions);
+      }
+      row.append(entry.node);
       return row;
     }));
+    if (timezone) {
+      const quickDays = entries.length === 1 && list.querySelector(".quick-days");
+      (quickDays || node).append(zoneLabel);
+    }
   }
 
-  let sequence = 0;
+  function updateDays(): void {
+    if (!timezone) return;
+    const zone = timezone.value.trim();
+    zoneLabel.textContent = zone === "Europe/Moscow" ? "Москва" : zone.replaceAll("_", " ") || "Часовой пояс";
+    zoneLabel.setAttribute("aria-label", `Изменить часовой пояс, сейчас ${zone}`);
+    let days: string[] = [];
+    try {
+      days = dayChoices(zone);
+    } catch {
+      // The zone can be incomplete while the user is editing it.
+    }
+    for (const { input, node } of entries) {
+      input.min = days[0] ?? "";
+      node.querySelectorAll<HTMLButtonElement>(".day-choice").forEach((choice, index) => {
+        choice.disabled = !days[index];
+        choice.setAttribute("aria-pressed", String(input.value === days[index]));
+      });
+    }
+  }
+
   function create(value: string): HTMLInputElement {
     const input = element("input", undefined, {
       type: isTime ? "date" : "text",
       id: `${kind}-${++sequence}`,
-      ...(isTime ? {} : { placeholder: "Название места" }),
     });
-    if (isTime) {
-      const [date = "", ...clock] = value.split("T");
+    if (isTime && timezone) {
       const time = element("input", undefined, {
-        type: "text", placeholder: "ЧЧ:ММ", autocomplete: "off", spellcheck: "false",
+        type: "time", id: `clock-${sequence}`, step: "60", lang: "ru",
       });
-      input.value = date;
-      time.value = clock.join("T");
+      [input.value, time.value] = splitSlot(value);
+      const group = element("div", undefined, { class: "slot" });
       const fields = element("div", undefined, { class: "slot-fields" });
-      fields.append(input, time);
-      entries.push({ node: fields, input, time });
+      fields.append(field("Дата", input), field("Время", time));
+      const days = element("div", undefined, { class: "quick-days" });
+      for (const [index, title] of ["Сегодня", "Завтра"].entries()) {
+        const choice = button(title, "day-choice");
+        choice.onclick = () => {
+          input.value = dayChoices(timezone.value.trim())[index]!;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          if (!time.value) {
+            time.focus();
+            try { time.showPicker?.(); } catch { /* The native field remains usable. */ }
+          }
+        };
+        days.append(choice);
+      }
+      input.addEventListener("input", updateDays);
+      group.append(fields, days);
+      entries.push({ node: group, input, time });
     } else {
+      input.placeholder = "Адрес, место или ссылка";
       input.value = value;
       entries.push({ node: input, input });
     }
@@ -114,18 +166,42 @@ function orderedFields(
   add.onclick = () => {
     const input = create("");
     render();
+    updateDays();
     input.focus();
+    onChange();
   };
+  if (timezone) {
+    timezone.addEventListener("input", updateDays);
+    node.addEventListener("focusin", updateDays);
+    window.addEventListener("focus", updateDays);
+    updateDays();
+  }
+  node.append(title, list, hint);
   render();
-  node.append(list, add);
   return {
     node,
     values: () => entries.map(({ input, time }) => {
       const value = input.value.trim();
-      const clock = time?.value.trim();
-      if (clock === undefined || (!value && !clock)) return value;
-      return `${value}T${clock}`;
+      if (!time || (!value && !time.value)) return value;
+      return `${value}T${time.value}`;
     }).filter(Boolean),
+    check: () => {
+      const seen = new Set<string>();
+      for (const { input, time } of entries) {
+        const value = time ? `${input.value}T${time.value}` : input.value.trim();
+        const error = seen.has(value)
+          ? (time ? "Это время уже добавлено." : "Это место уже добавлено.")
+          : time && timezone ? slotError(value, timezone.value.trim())
+          : value ? "" : "Укажите место встречи.";
+        if (error) {
+          const control = time && input.value && input.value >= input.min ? time : input;
+          control.setAttribute("aria-invalid", "true");
+          control.focus();
+          throw new Error(error);
+        }
+        seen.add(value);
+      }
+    },
   };
 }
 
@@ -135,25 +211,23 @@ function numberInput(id: string, value: number, min: number, max: number, step =
   });
 }
 
-function toggle(label: string, description: string, checked: boolean): { node: HTMLLabelElement; input: HTMLInputElement } {
+function toggle(label: string, description: string, checked: boolean): { node: HTMLLabelElement; input: HTMLInputElement; hint: HTMLElement } {
   const node = element("label", undefined, { class: "toggle" });
   const copy = element("span");
-  copy.append(element("strong", label), element("small", description, { class: "muted" }));
+  const hint = element("small", description, { class: "muted" });
+  copy.append(element("strong", label), hint);
   const input = element("input", undefined, { type: "checkbox", role: "switch" });
   input.checked = checked;
   node.append(copy, input);
-  return { node, input };
+  return { node, input, hint };
 }
 
 export function meetingEditor(state: MeetingState, onChange: () => void): {
   node: HTMLElement;
   current: () => MeetingState;
+  check: () => void;
 } {
   const node = element("div", undefined, { class: "meeting-editor" });
-  const slots = orderedFields(state.slots, "time", onChange);
-  const places = orderedFields(state.places, "place", onChange);
-  const timeSection = section("Время");
-  const placeSection = section("Места");
   const timezone = element("input", undefined, {
     id: "timezone", value: state.timezone, spellcheck: "false", autocapitalize: "none", list: "timezones",
   });
@@ -161,17 +235,24 @@ export function meetingEditor(state: MeetingState, onChange: () => void): {
   for (const zone of new Set([state.timezone, "UTC", ...(Intl.supportedValuesOf?.("timeZone") ?? [])])) {
     zones.append(element("option", undefined, { value: zone }));
   }
-  const timeFields = element("div", undefined, { class: "entry-fields" });
-  timeFields.append(slots.node, field("Часовой пояс", timezone), zones);
-  timeSection.append(timeFields);
-  placeSection.append(places.node);
-
-
-
-  const rules = section("Правила встречи");
-  const confirm = toggle("Подтверждать встречу вручную", "Агент спросит вас перед согласованием.", state.confirm_before_agreeing);
-  const privacy = toggle("Скрывать расписание от собеседника", "Оператору Envoy расписание доступно.", state.private_calendar ?? false);
-  rules.append(confirm.node, privacy.node);
+  const slots = orderedFields(state.slots, "time", onChange, timezone);
+  const places = orderedFields(state.places, "place", onChange);
+  const rules = element("div", undefined, { class: "rules" });
+  const confirm = toggle("Согласовать со мной", "", state.confirm_before_agreeing);
+  const describeConfirmation = () => {
+    confirm.hint.textContent = confirm.input.checked
+      ? "Агент дождётся вашего решения."
+      : "Агент сможет подтвердить встречу сам.";
+  };
+  confirm.input.addEventListener("change", describeConfirmation);
+  describeConfirmation();
+  const privacy = toggle("Скрыть расписание", "Оператору Envoy расписание доступно.", state.private_calendar ?? false);
+  const advanced = disclosure("Дополнительно");
+  const advancedContent = element("div", undefined, { class: "disclosure-content" });
+  const zoneField = field("Часовой пояс", timezone);
+  advancedContent.append(zoneField, zones, privacy.node);
+  advanced.append(advancedContent);
+  rules.append(confirm.node, advanced);
 
   const bounds = formBounds();
   const preferences = disclosure("Приоритеты и ограничения");
@@ -206,13 +287,34 @@ export function meetingEditor(state: MeetingState, onChange: () => void): {
   const depositContent = element("div", undefined, { class: "disclosure-content" });
   depositContent.append(field("Сумма в Stars", deposit, "Укажите 0, если залог не нужен."), element("p", DEPOSIT_WARNING, { class: "notice" }));
   depositSection.append(depositContent);
-  rules.append(preferences, depositSection);
-  const priority = element("p", "Расположите время и места в порядке предпочтения.", { class: "muted priority-hint" });
-  node.append(priority, timeSection, placeSection, rules);
-  node.addEventListener("input", onChange);
+  advancedContent.append(preferences, depositSection);
+  node.append(slots.node, places.node, rules);
+  node.addEventListener("input", () => {
+    node.querySelectorAll("[aria-invalid]").forEach(input => input.removeAttribute("aria-invalid"));
+    onChange();
+  });
 
   return {
     node,
+    check: () => {
+      try {
+        dayChoices(timezone.value.trim());
+      } catch {
+        advanced.open = true;
+        timezone.focus();
+        throw new Error("Выберите часовой пояс из списка.");
+      }
+      slots.check();
+      places.check();
+      for (const input of [reservation, rounds, deposit]) {
+        if (input.value && input.validity.valid) continue;
+        advanced.open = true;
+        (input === deposit ? depositSection : preferences).open = true;
+        input.setAttribute("aria-invalid", "true");
+        input.focus();
+        throw new Error(`Укажите число от ${input.min} до ${input.max}.`);
+      }
+    },
     current: () => ({
       slots: slots.values(),
       timezone: timezone.value.trim(),
