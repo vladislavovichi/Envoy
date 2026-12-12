@@ -22,13 +22,13 @@ class BotState:
 
 
 def start_bot(
-    prepare: Callable[[], None],
+    prepare: Callable[[], None] | None,
     *,
     miniapp: MiniAppConfig,
     miniapp_enabled: bool,
     disable_miniapp: bool,
 ) -> int | None:
-    command = [sys.executable, "-u", "-m", "envoy", "run", "--foreground"]
+    command = [sys.executable, "-u", "-m", "envoy", "up", "bot", "--foreground"]
     if disable_miniapp:
         command.append("--without-miniapp")
     return _BOT.start(

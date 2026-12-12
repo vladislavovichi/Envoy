@@ -59,7 +59,7 @@ def test_cli_controls_miniapp_and_keeps_bot_running(tmp_path, unused_tcp_port):
         assert "Bot link: https://example.org/app/" in miniapp_status
         assert "HTTPS URL" in miniapp_status
 
-        cli("down", "miniapp")
+        cli("stop", "miniapp")
         with pytest.raises(URLError):
             page()
         assert "Bot: running" in cli("status")
@@ -82,4 +82,4 @@ def test_cli_controls_miniapp_and_keeps_bot_running(tmp_path, unused_tcp_port):
         assert "Bot link: https://new.example.org/app/" in cli("status", "miniapp", "url")
         assert cli("logs", "miniapp") == cli("logs", "bot")
     finally:
-        cli("down")
+        cli("stop", "all")

@@ -86,6 +86,6 @@ async def test_caila_cli_records_complete_upstream_exchanges(tmp_path, monkeypat
             S_IMODE((await asyncio.to_thread(Path(".envoy/caila.sqlite3").stat)).st_mode) == 0o600
         )
     finally:
-        await cli("down", "caila")
+        await cli("stop", "caila")
 
     assert "stopped" in await cli("status", "caila")
