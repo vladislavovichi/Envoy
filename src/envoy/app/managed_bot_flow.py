@@ -1,7 +1,9 @@
 import asyncio
 import base64
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Literal, Protocol
 
 import structlog
@@ -10,6 +12,7 @@ from envoy.crypto.aead import ContentCipher
 from envoy.domain.ids import OwnerId, owner_for_user
 from envoy.domain.telegram import ManagedBotUpdate, Update
 from envoy.ports.rng import Rng
+from envoy.telegram.inbox import deliveries, retry_delivery
 from envoy.telegram.ports import BotManager, ManagedBotProfile
 
 logger = structlog.get_logger()
@@ -186,11 +189,23 @@ class ManagedBotFlow:
         self._running[record.bot_id] = _Running(token, client, task)
 
     async def _loop(self, bot_id: int, client: ManagedBotProfile, handler: UpdateHandler) -> None:
-        async for update in client.updates():
+        async def process(update: Update) -> None:
             try:
                 await handler(update)
             except Exception:
                 logger.exception("managed_bot_update_failed", bot=bot_id)
+                raise
+
+        async with aclosing(deliveries(client)) as stream:
+            async for delivery in stream:
+                if delivery.acknowledge is None:
+                    try:
+                        await process(delivery.update)
+                    except Exception:
+                        continue
+                else:
+                    await retry_delivery(partial(process, delivery.update))
+                    await retry_delivery(delivery.acknowledge)
 
     async def _stop(self, bot_id: int) -> None:
         current = self._running.pop(bot_id, None)

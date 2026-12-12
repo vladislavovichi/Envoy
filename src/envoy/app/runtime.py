@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import AbstractAsyncContextManager, nullcontext
+from contextlib import AbstractAsyncContextManager, aclosing, nullcontext
 from datetime import datetime
 from hashlib import sha256
 from uuid import uuid4
@@ -13,12 +13,15 @@ from envoy.app.dialogs import DialogAdmission
 from envoy.app.jobs import ScheduledJobs
 from envoy.app.processor import UpdateProcessor
 from envoy.app.recovery import Recovery
-from envoy.domain.telegram import Update
+from envoy.domain.telegram import BusinessMessageUpdate, Update
 from envoy.observability.metrics import observe
 from envoy.ports.clock import Clock
+from envoy.telegram.inbox import UpdateDelivery, deliveries, retry_delivery
 from envoy.telegram.ports import UpdateSource
 
 logger = structlog.get_logger()
+
+type PendingUpdate = tuple[UpdateDelivery, DialogAdmission | None]
 
 
 class Runtime:
@@ -63,27 +66,57 @@ class Runtime:
             group.create_task(self._jobs())
 
     async def _updates(self) -> None:
-        pending: asyncio.Queue[tuple[Update, DialogAdmission | None] | None] = asyncio.Queue()
-        async with asyncio.TaskGroup() as group:
+        pending: asyncio.Queue[PendingUpdate | None] = asyncio.Queue()
+        async with asyncio.TaskGroup() as group, aclosing(deliveries(self._source)) as stream:
             group.create_task(self._process_updates(pending))
-            async for update in self._source.updates():
-                try:
-                    priority = await self._processor.is_priority_stop(update)
-                except Exception:
-                    logger.exception("stop_routing_failed", update_id=update.update_id)
-                    priority = False
+            async for delivery in stream:
+                update = delivery.update
+                priority = await self._priority(delivery)
                 if priority:
-                    await self._process_update(update)
+                    assert isinstance(update, BusinessMessageUpdate)
+                    self._processor.cancel_admissions(update)
+                    if delivery.supersede is not None:
+                        await retry_delivery(delivery.supersede)
+                    await self._handle(delivery)
                 else:
-                    pending.put_nowait((update, self._processor.admission(update)))
+                    pending.put_nowait((delivery, self._processor.admission(update)))
                     await asyncio.sleep(0)
             pending.put_nowait(None)
 
-    async def _process_updates(
-        self, pending: asyncio.Queue[tuple[Update, DialogAdmission | None] | None]
-    ) -> None:
+    async def _priority(self, delivery: UpdateDelivery) -> bool:
+        async def route() -> bool:
+            try:
+                return await self._processor.is_priority_stop(delivery.update)
+            except Exception:
+                logger.exception("stop_routing_failed", update_id=delivery.update.update_id)
+                raise
+
+        if delivery.acknowledge is not None:
+            return await retry_delivery(route)
+        try:
+            return await route()
+        except Exception:
+            return False
+
+    async def _process_updates(self, pending: asyncio.Queue[PendingUpdate | None]) -> None:
         while (item := await pending.get()) is not None:
-            await self._process_update(*item)
+            await self._handle(*item)
+
+    async def _handle(
+        self, delivery: UpdateDelivery, admission: DialogAdmission | None = None
+    ) -> None:
+        async def process() -> None:
+            if admission is None or admission.valid:
+                await self._process_update(delivery.update, admission)
+
+        if delivery.acknowledge is None:
+            try:
+                await process()
+            except Exception:
+                pass
+            return
+        await retry_delivery(process)
+        await retry_delivery(delivery.acknowledge)
 
     async def _process_update(
         self, update: Update, admission: DialogAdmission | None = None
@@ -106,6 +139,7 @@ class Runtime:
                 logger.info("update_processed")
             except Exception:
                 logger.exception("update_failed")
+                raise
 
     async def run_due_jobs(self) -> None:
         await self._scheduled_jobs.run_due()
