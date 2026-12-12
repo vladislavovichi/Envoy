@@ -1,7 +1,9 @@
 import asyncio
 import json
+import logging
 import os
 import socket
+import sqlite3
 from collections.abc import AsyncIterator
 from fcntl import LOCK_EX, LOCK_NB, flock
 from pathlib import Path
@@ -23,6 +25,8 @@ from envoy.observability.metrics import (
 
 CAILA_SOCKET = Path(".envoy/caila/socket")
 CAILA_TRAFFIC = CailaTraffic(Path(".envoy/caila.sqlite3"))
+_TRAFFIC_CLEANUP_INTERVAL = 3600
+logger = logging.getLogger(__name__)
 
 
 def create_caila_app(
@@ -48,6 +52,29 @@ def create_caila_app(
     async def serve_metrics(app: web.Application) -> AsyncIterator[None]:
         async with metrics_server(metrics_host, metrics_port):
             yield
+
+    async def maintain_traffic(app: web.Application) -> AsyncIterator[None]:
+        stopped = asyncio.Event()
+
+        async def prune_periodically() -> None:
+            while not stopped.is_set():
+                try:
+                    async with asyncio.timeout(_TRAFFIC_CLEANUP_INTERVAL):
+                        await stopped.wait()
+                    return
+                except TimeoutError:
+                    pass
+                try:
+                    await asyncio.to_thread(traffic.prune)
+                except sqlite3.Error:
+                    logger.exception("Could not prune expired Caila traffic")
+
+        task = asyncio.create_task(prune_periodically())
+        try:
+            yield
+        finally:
+            stopped.set()
+            await task
 
     async def complete(request: web.Request) -> web.Response:
         with observe("caila", "completion") as result:
@@ -97,7 +124,7 @@ def create_caila_app(
         return web.Response(status=status, body=response)
 
     app = web.Application(client_max_size=0)
-    app.cleanup_ctx.extend((upstream_session, serve_metrics))
+    app.cleanup_ctx.extend((upstream_session, serve_metrics, maintain_traffic))
     app.router.add_post(CAILA_ROUTE, complete)
     return app
 
