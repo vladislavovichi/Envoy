@@ -110,6 +110,18 @@ class Translator(Protocol):
 _DATETIME = TypeAdapter(datetime)
 _TIMEDELTA = TypeAdapter(timedelta)
 _RELATIVE_DAYS = {"сегодня": 0, "завтра": 1, "послезавтра": 2}
+_WEEKDAYS = {
+    "понедельник": 0,
+    "вторник": 1,
+    "среда": 2,
+    "среду": 2,
+    "четверг": 3,
+    "пятница": 4,
+    "пятницу": 4,
+    "суббота": 5,
+    "субботу": 5,
+    "воскресенье": 6,
+}
 _HOUR_MINUTE = r"(?:[01]?\d|2[0-3]):[0-5]\d"
 _TIME_ONLY = re.compile(
     rf"(?:(?:могу встретиться|могу|давайте встретимся)\s+)?"
@@ -117,6 +129,21 @@ _TIME_ONLY = re.compile(
     rf"(?P<times>{_HOUR_MINUTE}(?:\s*(?:,|или)\s*(?:в\s+)?{_HOUR_MINUTE})*)[.!]?",
     re.IGNORECASE,
 )
+
+
+def _standalone_datetime_part(text: str, now: datetime, timezone: str) -> str | None:
+    part = " ".join(text.strip().lower().rstrip(".!?").split())
+    part = part.removeprefix("в ").removesuffix(" хочу")
+    weekday = _WEEKDAYS.get(part)
+    if weekday is not None:
+        today = now.astimezone(ZoneInfo(timezone)).date()
+        return (today + timedelta(days=(weekday - today.weekday()) % 7)).isoformat()
+    if re.fullmatch(_HOUR_MINUTE, part):
+        return part
+    daytime = re.fullmatch(r"(1[0-2]|[1-9]) дня", part)
+    if daytime is not None:
+        return f"{int(daytime[1]) % 12 + 12}:00"
+    return None
 
 
 def _relative_time_slots(text: str, now: datetime, timezone: str) -> list[str]:
@@ -259,24 +286,33 @@ class LlmTranslator:
         *,
         previous: Mapping[str, str] | None = None,
     ) -> Intent:
-        data = json.dumps(
-            {
-                "now": now.isoformat(),
-                "timezone": timezone,
-                "issues": [{"id": issue.id, "kind": issue.kind} for issue in issues],
-                "message": re.sub(r"(?<!\w)([01]?\d|2[0-3]);([0-5]\d)(?!\w)", r"\1:\2", text),
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-        try:
-            wire = await self._model.complete(
-                StructuredRequest(INTENT_SYSTEM, data, IntentWire, self._max_tokens)
+        time_issues = [issue.id for issue in issues if issue.kind == "datetime"]
+        part = _standalone_datetime_part(text, now, timezone) if len(time_issues) == 1 else None
+        if part is not None:
+            source = "local"
+            wire = IntentWire(kind="propose", values=[WireValue(issue=time_issues[0], value=part)])
+        else:
+            source = "model"
+            data = json.dumps(
+                {
+                    "now": now.isoformat(),
+                    "timezone": timezone,
+                    "issues": [{"id": issue.id, "kind": issue.kind} for issue in issues],
+                    "message": re.sub(r"(?<!\w)([01]?\d|2[0-3]);([0-5]\d)(?!\w)", r"\1:\2", text),
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
             )
-        except LanguageModelError as error:
-            logger.info("intent_translation_failed", message=text, error=type(error).__name__)
-            raise TranslationFailed("Intent translation failed") from error
-        logger.info("intent_translated", message=text, extracted=wire.model_dump(mode="json"))
+            try:
+                wire = await self._model.complete(
+                    StructuredRequest(INTENT_SYSTEM, data, IntentWire, self._max_tokens)
+                )
+            except LanguageModelError as error:
+                logger.info("intent_translation_failed", message=text, error=type(error).__name__)
+                raise TranslationFailed("Intent translation failed") from error
+        logger.info(
+            "intent_translated", message=text, extracted=wire.model_dump(mode="json"), source=source
+        )
         return self._intent(wire, issues, timezone, previous or {})
 
     @staticmethod
