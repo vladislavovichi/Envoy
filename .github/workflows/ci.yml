@@ -203,6 +203,9 @@ jobs:
           assert files("envoy").joinpath("_miniapp", "index.html").is_file()
           assert load_widget("mandate")
           PY
+            if [[ "$package" == *.whl ]]; then
+              bash "$GITHUB_WORKSPACE/scripts/check_runtime.sh" "$venv/bin/envoy"
+            fi
           done
 
       - name: Upload Python release files
@@ -231,41 +234,9 @@ jobs:
           java -XX:+UseParallelGC -jar "$jar" -workers auto -config formal/Negotiation.cfg formal/Negotiation.tla
           java -XX:+UseParallelGC -jar "$jar" -workers auto -config formal/NegotiationLive.cfg formal/Negotiation.tla
 
-      - name: Set up Buildx
+      - name: Check VPS update sequence
         if: matrix.part == 'compose'
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build runtime image
-        if: matrix.part == 'compose'
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: docker/Dockerfile
-          target: runtime
-          load: true
-          push: false
-          tags: envoy-runtime:ci
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Check runtime image
-        if: matrix.part == 'compose'
-        run: |
-          docker run --rm envoy-runtime:ci envoy --version
-          docker run --rm -i envoy-runtime:ci python - <<'PY'
-          import importlib.util
-          import os
-          import shutil
-          from importlib.resources import files
-
-          assert os.getuid() != 0
-          for name in ("poetry", "pytest", "black"):
-              assert shutil.which(name) is None
-              assert importlib.util.find_spec(name) is None
-          assert not os.path.exists("/app/.env")
-          assert files("envoy").joinpath("_miniapp", "index.html").is_file()
-          PY
+        run: bash scripts/check_update.sh
 
       - name: Generate Compose environment
         if: matrix.part == 'compose'
@@ -276,34 +247,6 @@ jobs:
       - name: Validate Compose configurations
         if: matrix.part == 'compose'
         run: make compose-check
-
-      - name: Start the application with Compose
-        id: compose-start
-        if: matrix.part == 'compose'
-        run: |
-          docker compose --project-directory . -f docker/compose.yaml -f docker/compose.dev.yaml \
-            -f docker/compose.ci.yaml up -d --no-build --wait --wait-timeout 60 app prometheus alloy
-
-      - name: Show Compose logs
-        if: ${{ failure() && steps.compose-start.outcome == 'failure' }}
-        run: docker compose --project-directory . -f docker/compose.yaml logs --no-color
-
-      - name: Stop Compose services
-        if: ${{ always() && steps.compose-start.outcome != 'skipped' && steps.compose-start.outcome != '' }}
-        run: make down
-
-      - name: Save tested release image
-        if: github.ref_type == 'tag' && matrix.part == 'compose'
-        run: docker image save envoy-runtime:ci | gzip -1 > "$RUNNER_TEMP/envoy-runtime.tar.gz"
-
-      - name: Upload tested release image
-        if: github.ref_type == 'tag' && matrix.part == 'compose'
-        uses: actions/upload-artifact@v7
-        with:
-          name: runtime-release
-          path: ${{ runner.temp }}/envoy-runtime.tar.gz
-          compression-level: 0
-          if-no-files-found: error
 
   release:
     name: Publish release
@@ -316,7 +259,6 @@ jobs:
       queue: max
     permissions:
       contents: write
-      packages: write
     outputs:
       latest: ${{ steps.latest.outputs.tag }}
     env:
@@ -353,13 +295,6 @@ jobs:
           name: python-release
           path: dist
 
-      - name: Download tested release image
-        if: steps.status.outputs.published == 'false'
-        uses: actions/download-artifact@v8
-        with:
-          name: runtime-release
-          path: image
-
       - name: Prepare release assets
         if: steps.status.outputs.published == 'false'
         working-directory: dist
@@ -373,21 +308,6 @@ jobs:
           fi
           gh release upload "$GITHUB_REF_NAME" --clobber "$wheel" "$sdist" SHA256SUMS
 
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish tested image
-        if: steps.status.outputs.published == 'false'
-        run: |
-          image="ghcr.io/${GH_REPO,,}"
-          docker image load --input image/envoy-runtime.tar.gz
-          docker image tag envoy-runtime:ci "$image:$GITHUB_REF_NAME"
-          docker image push "$image:$GITHUB_REF_NAME"
-
       - name: Publish GitHub release
         if: steps.status.outputs.published == 'false'
         run: |
@@ -399,14 +319,10 @@ jobs:
           fi
           gh release edit "$GITHUB_REF_NAME" --tag "$GITHUB_REF_NAME" --verify-tag --draft=false --latest="$is_latest"
 
-      - name: Update the latest image tag
+      - name: Resolve latest GitHub release
         id: latest
         run: |
           latest="$(gh release view --json tagName --jq .tagName)"
-          if [[ "$latest" == "$GITHUB_REF_NAME" ]]; then
-            image="ghcr.io/${GH_REPO,,}"
-            docker buildx imagetools create --prefer-index=false --tag "$image:latest" "$image:$GITHUB_REF_NAME"
-          fi
           echo "tag=$latest" >> "$GITHUB_OUTPUT"
 
   deploy:

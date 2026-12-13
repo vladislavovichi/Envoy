@@ -49,7 +49,7 @@ git tag -a v0.1.0 -m "Envoy 0.1.0"
 git push origin v0.1.0
 ```
 
-После прохождения CI в [GitHub Releases](https://github.com/vladislavovichi/Envoy/releases) появятся wheel, исходный архив и файл `SHA256SUMS`. Проверенный Docker-образ публикуется в GHCR с тегом релиза и `latest`. `latest` указывает на наибольшую опубликованную стабильную версию `vX.Y.Z`.
+После прохождения CI в [GitHub Releases](https://github.com/vladislavovichi/Envoy/releases) появятся wheel, исходный архив и файл `SHA256SUMS`. CI проверяет установленный wheel с локальными сервисами Docker Compose. Образ Envoy собирается только при локальной разработке через `make up`.
 
 ### Обновление VPS из CI
 
@@ -64,4 +64,4 @@ git push origin v0.1.0
 | Секрет окружения `production` | `VPS_KNOWN_HOSTS` | Строка `known_hosts` с адресом из `VPS_HOST` и публичным ключом хоста, проверенным через консоль VPS |
 | Переменная репозитория в **Settings → Secrets and variables → Actions → Variables** | `ENVOY_DEPLOY_ENABLED` | `true` включает деплой после публикации релиза |
 
-После публикации последнего стабильного релиза job **Deploy to VPS** скачает wheel этого тега на сервере и проверит SHA-256. Затем он остановит сервисы, установит пакет и выполнит `envoy up all --migrate`. Envoy будет недоступен на время обновления. При временной ошибке обновления можно повторно запустить упавший job в GitHub Actions.
+После публикации последнего стабильного релиза job **Deploy to VPS** скачает wheel этого тега на сервере и проверит SHA-256. Затем он выполнит `envoy stop bot` и `envoy stop caila`, установит пакет и запустит `envoy up all --migrate`. На это время бот, Mini App и Caila будут недоступны. PostgreSQL, Redis и мониторинг продолжают работать при неизменных образах и конфигурации. Compose запускает недостающие сервисы и может пересоздать контейнеры при изменениях. При пересоздании Redis теряет данные в памяти. При временной ошибке обновления можно повторно запустить упавший job в GitHub Actions.
