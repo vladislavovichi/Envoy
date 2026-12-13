@@ -12,7 +12,6 @@ from envoy.app.daily_summary import DailySummary
 from envoy.app.jobs import ScheduledJobs
 from envoy.app.processor import UpdateProcessor
 from envoy.app.recovery import Recovery
-from envoy.domain.telegram import BusinessMessageUpdate, MessageUpdate
 from envoy.observability.metrics import observe
 from envoy.ports.clock import Clock
 from envoy.telegram.ports import UpdateSource
@@ -78,10 +77,7 @@ class Runtime:
                 update_kind=update.kind,
             ):
                 try:
-                    if isinstance(update, (MessageUpdate, BusinessMessageUpdate)):
-                        logger.info("user_message_received", message=update.text)
-                    else:
-                        logger.info("update_received")
+                    logger.info("update_received")
                     await self._processor.process(update)
                     logger.info("update_processed")
                 except Exception:

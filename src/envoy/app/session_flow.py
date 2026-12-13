@@ -529,6 +529,7 @@ class SessionFlow:
                 IssueDescriptor(issue.id, issue.kind) for issue in ctx.compiled.grid.issues
             ]
             try:
+                logger.info("user_message_received", message=update.text)
                 intent = await self._translator.parse_intent(
                     update.text or "",
                     descriptors,
