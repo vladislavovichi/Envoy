@@ -114,3 +114,25 @@ async def test_per_chat_rate_holds_when_global_limiter_is_congested(sender) -> N
     times = [when for chat, when in sent if chat == 99]
     assert times[1] - times[0] >= 0.045
     assert all(right[1] - left[1] >= 0.018 for left, right in zip(sent, sent[1:], strict=False))
+
+
+async def test_cancelling_a_call_interrupts_retry_and_frees_the_chat(sender) -> None:
+    attempted = asyncio.Event()
+
+    async def send(chat_id, text, **kwargs):
+        if text == "cancel":
+            attempted.set()
+            raise RetryAfter(60)
+        return SentMessage(1, chat_id, text)
+
+    sender.send_message.side_effect = send
+    queue = queue_for(sender, max_retry_after=60)
+    async with asyncio.timeout(2):
+        pending = asyncio.create_task(queue.submit(1, "cancel"))
+        await attempted.wait()
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert (await queue.submit(1, "next")).text == "next"
+        await queue.close()
+    assert sender.send_message.await_count == 2

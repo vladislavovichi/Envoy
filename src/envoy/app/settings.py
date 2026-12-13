@@ -1,5 +1,6 @@
 from math import isfinite
 from typing import Literal, Self
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, HttpUrl, SecretStr, field_validator, model_validator
@@ -37,6 +38,22 @@ class DatabaseSettings(EnvoySettings):
             driver, separator, address = value.get_secret_value().partition("://")
             if separator and driver in {"postgres", "postgresql"}:
                 return SecretStr(f"postgresql+asyncpg://{address}")
+        return value
+
+
+class RedisSettings(EnvoySettings):
+    redis_url: SecretStr | None = None
+
+    @field_validator("redis_url")
+    @classmethod
+    def valid_redis_url(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            url = urlsplit(value.get_secret_value())
+            if not (
+                (url.scheme in {"redis", "rediss"} and url.hostname)
+                or (url.scheme == "unix" and url.path)
+            ):
+                raise ValueError("Use a redis://, rediss:// or unix:// Redis URL")
         return value
 
 
@@ -92,7 +109,7 @@ class CailaSettings(EnvoySettings, CailaConfig, MetricsConfig):
         )
 
 
-class Settings(DatabaseSettings, MiniAppConfig, CailaConfig, MetricsConfig):
+class Settings(DatabaseSettings, RedisSettings, MiniAppConfig, CailaConfig, MetricsConfig):
     model_config = SettingsConfigDict(toml_file="envoy.toml", extra="forbid")
     journal_store: str = "memory"
     telegram_transport: str = "fake"

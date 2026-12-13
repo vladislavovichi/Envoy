@@ -60,6 +60,7 @@ from envoy.observability.metrics import metrics_server
 from envoy.payments.registry import compensators, payment_providers
 from envoy.payments.stars import StarsProvider
 from envoy.payments.stars_api import StarsApi
+from envoy.persistence.dialog_state import RedisDialogState
 from envoy.ports.clock import Clock, FixedClock, SystemClock
 from envoy.ports.ids import IdGenerator, SequentialIdGenerator, UuidV7Generator
 from envoy.ports.registry import Registry
@@ -557,6 +558,13 @@ def build_application(
     summary_settings = SummarySettings(
         storage.summary_settings, settings.summary_hour, settings.summary_enabled
     )
+    redis_state = (
+        None
+        if settings.redis_url is None
+        else RedisDialogState(settings.redis_url.get_secret_value(), str(agent))
+    )
+    if redis_state is not None:
+        resources.append(redis_state.close)
     pipeline = assemble_pipeline(
         PipelineConfig(
             owner_ids=settings.owner_ids,
@@ -588,6 +596,7 @@ def build_application(
         owner_view,
         widgets,
         wiring,
+        dialog_state=redis_state,
     )
     if wiring is not None:
         pipeline.processor.disputes = wiring.disputes
@@ -631,7 +640,11 @@ def build_application(
             *startup,
         ],
         ticks=ticks,
-        metrics=lambda: metrics_server(settings.metrics_host, settings.metrics_port),
+        metrics=lambda: metrics_server(
+            settings.metrics_host,
+            settings.metrics_port,
+            collect=None if redis_state is None else redis_state.collect_metrics,
+        ),
     )
 
     async def close() -> None:
