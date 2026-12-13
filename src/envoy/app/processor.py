@@ -222,6 +222,8 @@ class UpdateProcessor:
         if self._access is None or sender in ("owner", "owner_in_business_chat"):
             return True
         match update:
+            case MessageUpdate() if self._owner_flow.miniapp_url is not None:
+                return True
             case CallbackUpdate() if update.data in PERSONAL_ACTIONS:
                 return True
             case MessageUpdate() if sender == "personal":
@@ -271,7 +273,13 @@ class UpdateProcessor:
             and isinstance(update, MessageUpdate)
             and update.chat_id == update.user_id
             and not update.is_bot
-            and (update.text or "").split(maxsplit=1)[:1] in (["/start"], ["/menu"])
+            and (
+                (update.text or "").split(maxsplit=1)[:1] == ["/start"]
+                or (
+                    self._owner_flow.miniapp_url is None
+                    and (update.text or "").split(maxsplit=1)[:1] == ["/menu"]
+                )
+            )
         ):
             await self._access.admin_invites.remember(
                 update.user_id, update.sender_name, update.username
@@ -288,6 +296,8 @@ class UpdateProcessor:
                 await self._owner_flow.on_admin_invite_redeemed(
                     update.user_id, accepted, member=code.startswith("userTo_")
                 )
+            case MessageUpdate() if self._owner_flow.miniapp_url is not None:
+                await self._miniapp_start(update)
             case BusinessConnectionUpdate():
                 await self._connections.upsert(update.connection)
                 if not update.connection.enabled:
@@ -363,7 +373,13 @@ class UpdateProcessor:
                 else:
                     await self._draft(update, text)
             case CallbackUpdate():
-                if update.data in PERSONAL_ACTIONS and update.chat_id == update.user_id:
+                if (
+                    self._owner_flow.miniapp_url is not None
+                    and update.chat_id == update.user_id
+                    and (update.data in PERSONAL_ACTIONS or update.data.startswith("mandate_"))
+                ):
+                    await self._owner_flow.on_start(update.user_id, update)
+                elif update.data in PERSONAL_ACTIONS and update.chat_id == update.user_id:
                     async with self._locks.for_key(("personal-cabinet", update.user_id)):
                         await self._personal_home(update.user_id, update)
                 elif update.data.startswith(CALLBACK_PREFIX) and self._agents is not None:
@@ -387,9 +403,30 @@ class UpdateProcessor:
         async with self._locks.for_key(("owner-draft", update.chat_id)):
             await self._owner_flow.on_text(owner_for_user(update.user_id), update.chat_id, text)
 
+    async def _miniapp_start(self, update: MessageUpdate) -> None:
+        if update.chat_id != update.user_id:
+            return
+        parts = (update.text or "").split()
+        if not parts:
+            return
+        command = parts[0]
+        argument = parts[1] if len(parts) == 2 else ""
+        if command == "/start" and (
+            not argument or (argument.startswith("bizChat") and argument[7:].lstrip("-").isdigit())
+        ):
+            await self._owner_flow.on_start(update.user_id)
+        elif argument and command in ("/start", "/authorize") and self._invitations is not None:
+            await self._invitations.on_private(update)
+
     async def _personal_home(
         self, user_id: int, callback: CallbackUpdate | None = None, *, action: str | None = None
     ) -> None:
+        if self._owner_flow.miniapp_url is not None:
+            if callback is None and action == "personal:subscription":
+                await self._owner_flow.on_subscription_required(user_id)
+            else:
+                await self._owner_flow.on_start(user_id, callback)
+            return
         connected = await self._connections.has_enabled(user_id)
         can_reply = connected and await self._connections.has_enabled(user_id, require_reply=True)
         plan = await self._personal_plans.for_user(user_id)

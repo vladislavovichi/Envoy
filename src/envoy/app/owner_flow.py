@@ -20,7 +20,7 @@ from envoy.mandate.commitment import attestation_bytes, commitment_digest
 from envoy.mandate.ports import MandateNotFound, MandateStateError, MandateStore
 from envoy.ports.clock import Clock
 from envoy.ports.rng import Rng
-from envoy.telegram.formatting import heading_entities
+from envoy.telegram.formatting import heading_entities, miniapp_markup
 from envoy.telegram.ports import CallbackAnswerer, MessageEditor, MessageSender, SendRejected
 
 ONBOARDING = (
@@ -44,6 +44,11 @@ MISSING_TIME_AND_PLACE = (
     "Укажите, когда и где вам удобно встретиться. Например, завтра с 18:00 до 19:00 в кафе Север."
 )
 _CONTEXT_TTL = timedelta(minutes=30)
+MINIAPP_WELCOME = (
+    "Envoy · помощник для встреч\n\n"
+    "Envoy договаривается с собеседниками об удобном времени и месте в Telegram.\n\n"
+    "Условия, встречи и настройки — в Mini App. Сюда Envoy присылает итог и напоминания."
+)
 
 
 class OwnerFlow:
@@ -59,6 +64,8 @@ class OwnerFlow:
         clock: Clock,
         timezone: str,
         rng: Rng,
+        *,
+        miniapp_url: str | None = None,
     ) -> None:
         self._translator = translator
         self._mandates = mandates
@@ -70,26 +77,56 @@ class OwnerFlow:
         self._clock = clock
         self._timezone = timezone
         self._rng = rng
+        self.miniapp_url = miniapp_url
         self._pending: dict[tuple[OwnerId, int], tuple[datetime, MandateDraftWire]] = {}
 
-    async def on_start(self, chat_id: int) -> None:
+    async def on_start(self, chat_id: int, callback: CallbackUpdate | None = None) -> None:
+        if self.miniapp_url is not None:
+            await self._miniapp_message(chat_id, MINIAPP_WELCOME, callback=callback)
+            return
         await self._sender.send_message(
             chat_id, ONBOARDING, entities=heading_entities(ONBOARDING, ("/envoy", "/stop"))
         )
 
     async def on_admin_invite_redeemed(self, user_id: int, accepted: bool, *, member: bool) -> None:
-        await self._sender.send_message(
-            user_id,
-            (
-                (
-                    "Доступ к Envoy получен. Откройте /menu."
-                    if member
-                    else "Права администратора получены. Откройте /menu."
+        title = "Доступ к Envoy получен" if member else "Права администратора получены"
+        invalid = "Код недействителен, уже использован или истёк."
+        if self.miniapp_url is not None:
+            if accepted:
+                await self._miniapp_message(
+                    user_id, f"{title}\n\nВстречи и настройки доступны в Mini App."
                 )
-                if accepted
-                else "Код недействителен, уже использован или истёк."
-            ),
+            else:
+                text = f"Приглашение не принято\n\n{invalid}"
+                await self._sender.send_message(user_id, text, entities=heading_entities(text))
+            return
+        await self._sender.send_message(
+            user_id, f"{title}. Откройте /menu." if accepted else invalid
         )
+
+    async def on_subscription_required(self, user_id: int) -> None:
+        await self._miniapp_message(
+            user_id,
+            "Нужна подписка\n\nЧтобы продолжить, откройте профиль в Mini App.",
+        )
+
+    async def _miniapp_message(
+        self, user_id: int, text: str, *, callback: CallbackUpdate | None = None
+    ) -> None:
+        assert self.miniapp_url is not None
+        markup = miniapp_markup(self.miniapp_url)
+        entities = heading_entities(text)
+        if callback is not None:
+            await self._answerer.answer_callback(callback.callback_id)
+            if callback.message_id is not None and isinstance(self._sender, MessageEditor):
+                try:
+                    await self._sender.edit_message(
+                        user_id, callback.message_id, text, reply_markup=markup, entities=entities
+                    )
+                    return
+                except SendRejected:
+                    pass
+        await self._sender.send_message(user_id, text, reply_markup=markup, entities=entities)
 
     async def on_personal_start(
         self,

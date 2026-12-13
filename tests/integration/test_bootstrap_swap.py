@@ -9,7 +9,7 @@ from envoy.app.bootstrap import build_application, default_registries
 from envoy.app.settings import Settings
 from envoy.domain.events import JournalEntryType
 from envoy.domain.ids import SessionId
-from envoy.domain.telegram import SentMessage
+from envoy.domain.telegram import MessageUpdate, SentMessage, TextEntity
 from envoy.ports.registry import UnknownImplementation
 from envoy.telegram.memory import FakeTransport
 from envoy.telegram.ports import MessageSender
@@ -89,6 +89,9 @@ async def test_bot_publishes_telegram_profile_at_startup(
         if method == "getUpdates":
             polling.set()
             return web.json_response({"ok": True, "result": []})
+        if method == "sendMessage":
+            result = {"message_id": 1, "chat": {"id": 42}, "text": calls[method]["text"]}
+            return web.json_response({"ok": True, "result": result})
         if method == "setChatMenuButton" and menu_rejected:
             return web.json_response(
                 {"ok": False, "error_code": 400, "description": "Invalid button"}, status=400
@@ -115,18 +118,24 @@ async def test_bot_publishes_telegram_profile_at_startup(
             button = json.loads(calls["setChatMenuButton"]["menu_button"])
             assert button["type"] == "web_app"
             assert button["web_app"]["url"] == url
-            assert button["text"] == ("Условия" if agent_protocol else "Мандат")
+            assert button["text"] == ("Условия" if agent_protocol else "Открыть Envoy")
         commands = calls["setMyCommands"]
         assert json.loads(commands["scope"]) == {"type": "all_private_chats"}
-        expected = {"menu"} if agent_protocol else {"start", "menu", "draft"}
         hints = {item["command"]: item["description"] for item in json.loads(commands["commands"])}
-        assert hints.keys() == expected
-        assert all(hints.values())
-        assert hints["menu"] == ("Показать кабинет" if agent_protocol else "Открыть личный кабинет")
+        assert hints == {"start": "Начать работу с Envoy"}
         description = calls["setMyDescription"]["description"]
         assert description.startswith("Бот для согласования встреч" if agent_protocol else "Envoy")
         assert len(description) <= 512
         assert description.endswith(app.public_key.fingerprint()) is agent_protocol
+        if url is not None:
+            await app.pipeline.processor.process(MessageUpdate(1, 42, 42, text="/start"))
+            message = calls["sendMessage"]
+            assert json.loads(message["entities"]) == [
+                {"type": "bold", "offset": 0, "length": len(message["text"].splitlines()[0])}
+            ]
+            assert json.loads(message["reply_markup"])["inline_keyboard"] == [
+                [{"text": "Открыть Mini App", "web_app": {"url": url}, "style": "primary"}]
+            ]
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -152,7 +161,12 @@ async def test_composition_root_wires_ports_with_autospec_mocks(mocker) -> None:
     try:
         assert (await app.sender.send_message(42, "hello")).message_id == 1
         sender.send_message.assert_awaited_once_with(
-            42, "hello", reply_markup=None, business_connection_id=None, thread_id=None
+            42,
+            "hello",
+            reply_markup=None,
+            business_connection_id=None,
+            thread_id=None,
+            entities=(TextEntity("bold", 0, 5),),
         )
     finally:
         await app.close()

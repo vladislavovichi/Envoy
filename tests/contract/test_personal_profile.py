@@ -101,11 +101,30 @@ async def test_subscriber_can_sign_a_mandate_in_miniapp(aiohttp_server) -> None:
     server = await aiohttp_server(api.app())
     active = server + "/miniapp/mandates/active"
     challenges = server + "/miniapp/challenges"
+    subscription = server + "/miniapp/profile/subscription"
     key = SigningKey.generate()
     async with aiohttp.ClientSession() as client:
         async with client.get(active, headers=headers(2)) as response:
             assert response.status == 403
-        await subscriptions.pay(2, NOW)
+        async with client.post(subscription) as response:
+            assert response.status == 401
+        async with client.get(subscription, headers=headers(2)) as response:
+            assert response.status == 200
+            assert await response.json() == {
+                "included": False,
+                "active": False,
+                "expires_at": None,
+                "price": 199,
+            }
+        for _ in range(2):
+            async with client.post(subscription, headers=headers(2)) as response:
+                assert response.status == 200
+                assert response.headers["Cache-Control"] == "no-store"
+                state = await response.json()
+                assert state["active"]
+                assert state["expires_at"] == "2027-01-31T12:00:00+00:00"
+        async with client.get(subscription, headers=headers(1)) as response:
+            assert await response.json() == {"included": True}
         await subscriptions.pay(3, NOW)
         for purpose, params in (
             ("enroll", {"public_key": b64(key.public().to_bytes())}),

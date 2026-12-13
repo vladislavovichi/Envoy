@@ -52,7 +52,7 @@ from envoy.mandate.compiler import CompiledMandate
 from envoy.mandate.schema import DatetimeIssue
 from envoy.security.authorizer import Action, Allow, Deny, Escalate
 from envoy.security.projection import ClarificationProjection, OfferProjection
-from envoy.telegram.formatting import heading_entities
+from envoy.telegram.formatting import heading_entities, miniapp_markup
 from envoy.telegram.links import topic_link
 from envoy.telegram.ports import (
     BotIdentity,
@@ -107,6 +107,7 @@ class SessionFlow:
         *,
         calendar_links: CalendarLinks | None = None,
         meeting_bookings: MeetingBookings | None = None,
+        miniapp_url: str | None = None,
     ) -> None:
         self._steps = steps
         self._connections = connections
@@ -123,6 +124,7 @@ class SessionFlow:
         self._agent_name = agent_name
         self._calendar_links = calendar_links
         self._meeting_bookings = meeting_bookings
+        self._miniapp_url = miniapp_url
 
     async def open(
         self,
@@ -150,11 +152,24 @@ class SessionFlow:
                 return active.id
             stored = await steps.mandates.active(owner)
             if stored is None:
-                await steps.sender.send_message(
-                    connection.user_chat_id,
-                    "Сначала задайте условия встречи. Напишите здесь, когда и где вам удобно, "
-                    "и сохраните карточку. Затем отправьте /envoy в чате с собеседником.",
-                )
+                if self._miniapp_url is None:
+                    await steps.sender.send_message(
+                        connection.user_chat_id,
+                        "Сначала задайте условия встречи. Напишите здесь, когда и где вам удобно, "
+                        "и сохраните карточку. Затем отправьте /envoy в чате с собеседником.",
+                    )
+                else:
+                    text = (
+                        "Сначала задайте условия встречи\n\n"
+                        "Сохраните время и место в Mini App. "
+                        "Затем отправьте /envoy в чате с собеседником."
+                    )
+                    await steps.sender.send_message(
+                        connection.user_chat_id,
+                        text,
+                        reply_markup=miniapp_markup(self._miniapp_url),
+                        entities=heading_entities(text, ("/envoy",)),
+                    )
                 return None
             if (
                 active_limit is not None

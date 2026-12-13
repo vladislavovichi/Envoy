@@ -8,7 +8,7 @@ from aiohttp import web
 from envoy.app.bootstrap import build_application, default_registries
 from envoy.app.settings import Settings
 from envoy.domain.events import OwnerResolved
-from envoy.domain.ids import owner_for_user, owner_stream
+from envoy.domain.ids import owner_for_user
 from envoy.domain.session import SessionState, fold
 from envoy.domain.telegram import (
     BusinessConnection,
@@ -107,6 +107,7 @@ class Driver:
 
 def build(model=None, *, start: datetime | None = None, **kwargs):
     kwargs.setdefault("journal_store", "memory")
+    kwargs.setdefault("miniapp_url", None)
     transport = FakeTransport()
     registries = default_registries()
     if start is not None:
@@ -135,8 +136,7 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         miniapp_port=unused_tcp_port,
         bot_token="123456:TEST",
     )
-    llm.add(
-        lambda data: "text" in json.loads(data),
+    mandate = build_meeting_mandate(
         MandateDraftWire(
             template="meeting",
             time_slots=["2026-12-03T10:00:00+00:00", "2026-12-03T12:00:00+00:00"],
@@ -145,6 +145,7 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
             max_rounds=4,
             confirm_before_agreeing=True,
         ),
+        "UTC",
     )
     llm.add(message_is("Здравствуйте"), IntentWire(kind="unclear"))
     llm.add(
@@ -160,13 +161,11 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
     llm.add(message_is("Ладно, согласен на ваш вариант"), IntentWire(kind="accept"))
     try:
         await driver.feed(MessageUpdate(driver.next_id(), OWNER, OWNER, text="/start"))
-        await driver.feed(
-            MessageUpdate(
-                driver.next_id(), OWNER, OWNER, text="3 декабря в 10 или 12, офис или кафе"
-            )
-        )
-        confirm = driver.transport.sent[-1].reply_markup.buttons[0][0].data
-        await driver.callback(confirm)
+        assert driver.transport.sent[-1].reply_markup.buttons[0][0].web_app_url
+        store = driver.app.pipeline.stores.mandates
+        owner = owner_for_user(OWNER)
+        draft = await store.save_draft(owner, mandate, b"s" * 32)
+        await store.activate_signed(owner, draft.id, None, b"signature")
         await driver.feed(
             BusinessConnectionUpdate(driver.next_id(), BusinessConnection(CONNECTION, OWNER, OWNER))
         )
@@ -203,9 +202,8 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         )
         assert all(r.message.chat_id == OWNER for r in driver.transport.widgets.values())
         assert bool(driver.transport.widgets) is (owner_view == "widget")
-        for stream in (record.id, owner_stream(owner_for_user(OWNER))):
-            entries = await driver.app.reader.read(stream)
-            driver.app.verifier.verify(entries, {entries[0].author: driver.app.public_key})
+        entries = await driver.app.reader.read(record.id)
+        driver.app.verifier.verify(entries, {entries[0].author: driver.app.public_key})
     finally:
         await driver.app.close()
 
