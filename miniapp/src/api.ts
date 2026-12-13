@@ -1,5 +1,13 @@
 import type { SigningChallenge } from "./crypto";
 
+export interface Meeting {
+  start: string;
+  end: string | null;
+  place: string | null;
+  chat_id: number;
+  reminder: string | null;
+}
+
 export interface ActiveStatus {
   enrolled: boolean;
   owner_key?: string | null;
@@ -17,6 +25,8 @@ export interface AdminSettings extends SummarySettings {
   summary_timezone: string;
   grafana_url: string | null;
 }
+
+export type AccessRole = "user" | "admin";
 
 export interface DirectoryUser {
   user_id: number;
@@ -56,21 +66,32 @@ export class ApiClient {
     return body as T;
   }
 
-  adminSettings(): Promise<AdminSettings> {
-    return this.request("/miniapp/admin/settings");
+  meetings(): Promise<{ meetings: Meeting[]; timezone: string }> {
+    return this.request("/miniapp/meetings", { cache: "no-store" });
   }
 
-  adminUsers(admins: boolean, query: string, after: number): Promise<{ users: DirectoryUser[]; more: boolean }> {
-    const params = new URLSearchParams({ admins: admins ? "1" : "0", q: query, after: String(after) });
-    return this.request(`/miniapp/admin/users?${params}`);
+  adminSettings(): Promise<AdminSettings> {
+    return this.request("/miniapp/admin/settings", { cache: "no-store" });
+  }
+
+  adminUsers(granted: boolean, query: string, after: number, role: AccessRole): Promise<{ users: DirectoryUser[]; more: boolean }> {
+    const flag = role === "user" ? "granted" : "admins";
+    const params = new URLSearchParams({ [flag]: granted ? "1" : "0", q: query, after: String(after) });
+    return this.request(`/miniapp/admin/${role === "user" ? "members" : "users"}?${params}`);
+  }
+
+  invite(username: string, role: AccessRole): Promise<{ command: string }> {
+    return this.request(role === "user" ? "/miniapp/admin/member-invites" : "/miniapp/admin/invites", {
+      method: "POST", body: JSON.stringify({ username }),
+    });
   }
 
   resetInvites(): Promise<{ reset: boolean }> {
     return this.request("/miniapp/admin/invites", { method: "DELETE" });
   }
 
-  setAdmin(userId: number, enabled: boolean): Promise<{ admin: boolean }> {
-    return this.request(`/miniapp/admin/users/${userId}`, { method: enabled ? "PUT" : "DELETE" });
+  setAccess(userId: number, enabled: boolean, role: AccessRole): Promise<unknown> {
+    return this.request(`/miniapp/admin/${role === "user" ? "members" : "users"}/${userId}`, { method: enabled ? "PUT" : "DELETE" });
   }
 
   updateAdminSettings(changes: Partial<SummarySettings>): Promise<AdminSettings> {
