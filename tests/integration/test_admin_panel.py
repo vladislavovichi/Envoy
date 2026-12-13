@@ -288,19 +288,20 @@ async def test_username_invite_only_grants_matching_account_then_revokes(
 
 @pytest.mark.parametrize("backend", ["memory", "postgres"])
 async def test_member_access_and_promotion_are_separate(
-    backend, pg_url, pg_session_factory, unused_tcp_port
+    backend, pg_url, pg_session_factory, unused_tcp_port, monkeypatch
 ):
     app = build_application(
         settings(
             owner_ids={42},
             bot_token=TOKEN,
             miniapp_port=unused_tcp_port,
+            miniapp_url=APP_URL,
             journal_store=backend,
             database_url=pg_url,
         )
     )
     processor = app.pipeline.processor
-    task = asyncio.create_task(app.runtime.run())
+    task = await start_ready(app, monkeypatch)
     base = f"http://127.0.0.1:{unused_tcp_port}/miniapp"
     try:
         await processor.process(MessageUpdate(1, 55, 55, text="/start", username="first"))
@@ -326,6 +327,7 @@ async def test_member_access_and_promotion_are_separate(
             [row] = settings_card.reply_markup.buttons
             [open_app] = row
             assert open_app.text == "Открыть Mini App"
+            assert open_app.web_app_url == APP_URL
             await check("admin/users/55", 200, owner, "PUT")
             await check("admin/settings", 200)
             await check("admin/users/55", 200, owner, "DELETE")
