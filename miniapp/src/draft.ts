@@ -9,6 +9,8 @@ type Sensitive = Pick<MeetingState, (typeof SENSITIVE_FIELDS)[number]>;
 type Public = Omit<MeetingState, (typeof SENSITIVE_FIELDS)[number]>;
 
 export class DraftStore {
+  private pendingWrite = Promise.resolve();
+
   constructor(
     private readonly device: KeyValueStore,
     private readonly secure: KeyValueStore,
@@ -30,7 +32,17 @@ export class DraftStore {
     }
   }
 
-  async save(state: MeetingState): Promise<void> {
+  save(state: MeetingState): Promise<void> {
+    const write = this.pendingWrite.then(() => this.write(state));
+    this.pendingWrite = write.catch(() => undefined);
+    return write;
+  }
+
+  waitForWrites(): Promise<void> {
+    return this.pendingWrite;
+  }
+
+  private async write(state: MeetingState): Promise<void> {
     if (!this.device.available) return;
     const { time_weight, reservation, ...visible } = state;
     const record: { public: Public; sealed?: string } = { public: visible };
