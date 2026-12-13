@@ -199,6 +199,9 @@ def assemble_pipeline(
     dialog_state: DialogState | None = None,
     connection_lookup: ConnectionLookup | None = None,
 ) -> Pipeline:
+    miniapp_url = config.miniapp_url
+    if miniapp_url is not None and not miniapp_url.startswith("https://"):
+        miniapp_url = None
     renderer = TemplateRenderer(config.timezone)
     window = ReplyWindow(stores.connections, clock)
     authorizer = default_authorizer()
@@ -233,6 +236,7 @@ def assemble_pipeline(
         config.agent_name,
         calendar_links=config.calendar_links,
         meeting_bookings=stores.meeting_bookings,
+        miniapp_url=miniapp_url,
     )
     owner_flow = OwnerFlow(
         translator,
@@ -245,6 +249,7 @@ def assemble_pipeline(
         clock,
         config.timezone,
         rng,
+        miniapp_url=miniapp_url,
     )
     access = (
         None

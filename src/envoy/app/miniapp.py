@@ -31,7 +31,7 @@ from envoy.app.owner_signing import (
     StoreDelegation,
 )
 from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, YandexCalendar
-from envoy.app.personal_plan import PersonalAccess
+from envoy.app.personal_plan import SUBSCRIPTION_PRICE, PersonalAccess
 from envoy.app.summary_settings import SummaryOverrides, SummarySettings
 from envoy.crypto.keys import PublicKey
 from envoy.domain.ids import AgentId, MandateId, OfferHash, OwnerId, SessionId, owner_for_user
@@ -494,6 +494,9 @@ class OwnerApi:
             app.router.add_route("GET", "/miniapp/profile/calendar", self._http_calendar)
             app.router.add_route("PUT", "/miniapp/profile/calendar", self._http_calendar)
             app.router.add_route("DELETE", "/miniapp/profile/calendar", self._http_calendar)
+        if self._access is not None:
+            app.router.add_get("/miniapp/profile/subscription", self._http_subscription)
+            app.router.add_post("/miniapp/profile/subscription", self._http_subscription)
         if self._access is not None and self._summary_settings is not None:
             app.router.add_get("/miniapp/admin/settings", self._http_admin_settings)
             app.router.add_patch("/miniapp/admin/settings", self._http_admin_settings)
@@ -537,6 +540,30 @@ class OwnerApi:
         elif owner not in self._owners:
             raise web.HTTPUnauthorized()
         return owner
+
+    async def _http_subscription(self, request: web.Request) -> web.Response:
+        user = self._user(request).id
+        access = self._access
+        assert access is not None
+        headers = {"Cache-Control": "no-store"}
+        if await access.is_admin(user) or await access.admin_invites.has_app_access(user):
+            return web.json_response({"included": True}, headers=headers)
+        now = access.clock.now()
+        if request.method == "POST":
+            subscription = await access.subscriptions.pay(user, now)
+        else:
+            subscription = await access.subscriptions.get(user)
+        return web.json_response(
+            {
+                "included": False,
+                "active": subscription.active(now),
+                "expires_at": (
+                    None if subscription.expires_at is None else subscription.expires_at.isoformat()
+                ),
+                "price": SUBSCRIPTION_PRICE,
+            },
+            headers=headers,
+        )
 
     async def _http_create_invite(self, request: web.Request) -> web.Response:
         actor = self._user(request).id

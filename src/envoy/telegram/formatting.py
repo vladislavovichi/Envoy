@@ -3,6 +3,10 @@ from html import escape
 from envoy.domain.telegram import InlineButton, ReplyMarkup, TextEntity
 
 
+def miniapp_markup(url: str) -> ReplyMarkup:
+    return ReplyMarkup(((InlineButton("Открыть Mini App", style="primary", web_app_url=url),),))
+
+
 def _utf16_length(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
