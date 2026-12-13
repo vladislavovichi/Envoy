@@ -1,5 +1,5 @@
 import { button, disclosure, element, field } from "./dom";
-import { calendarDay, dayChoices, replaceDaySlots, slotIssue, splitSlot, weekStart } from "./schedule";
+import { calendarDay, dayChoices, replaceDaySlots, slotIssue, slotLabel, splitSlot, weekStart } from "./schedule";
 
 const dateFormat = (options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat("ru", { ...options, timeZone: "UTC" });
@@ -17,7 +17,11 @@ const dateKey = (value: string) => {
 };
 
 export function availability(initial: string[], timezone: HTMLInputElement, onChange: () => void) {
-  let slots = initial.filter(Boolean).map(value => splitSlot(value).join("T"));
+  let slots = initial.filter(Boolean).map(value => {
+    const [day, start, end] = splitSlot(value);
+    const finish = value.split("/")[1];
+    return end ? `${day}T${start}/${finish?.includes("T") ? finish : end}` : `${day}T${start}`;
+  });
   let offset = 0;
   let selected = "";
   let zone = timezone.value.trim();
@@ -81,7 +85,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     list.replaceChildren();
     for (const day of days) {
       const current = date(day);
-      const times = slots.filter(value => dateKey(value) === day).map(value => splitSlot(value)[1]).filter(Boolean);
+      const times = slots.filter(value => dateKey(value) === day).map(slotLabel).filter(Boolean);
       const label = capitalize(fullDay.format(current));
       const cell = button("", "week-day");
       cell.dataset.day = day;
@@ -117,13 +121,13 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     rankList.replaceChildren(...slots.map((value, index) => {
       const row = element("li");
       const day = dateKey(value);
-      const clock = splitSlot(value)[1];
+      const clock = slotLabel(value);
       if (day) {
         row.append(element("span", `${shortDate.format(date(day))} · ${clock || "Укажите время"}`));
       } else {
         const input = element("input", undefined, { type: "date", id: `legacy-day-${index}` });
         input.onchange = () => {
-          slots[index] = `${input.value}T${clock}`;
+          slots[index] = `${input.value}T${value.slice(value.indexOf("T") + 1)}`;
           render();
           renderPriorities();
           rankList.children[index]?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
@@ -167,8 +171,8 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     selected = day;
     for (const cell of strip.children) cell.setAttribute("aria-pressed", String((cell as HTMLElement).dataset.day === day));
 
-    const original = slots.flatMap((value, index) => dateKey(value) === day ? [{ index, clock: splitSlot(value)[1] }] : []);
-    const entries: { index: number | undefined; input: HTMLInputElement; row: HTMLElement }[] = [];
+    const original = slots.flatMap((value, index) => dateKey(value) === day ? [{ index, times: splitSlot(value), nextDay: value.split("/")[1]?.includes("T") ?? false }] : []);
+    const entries: { index: number | undefined; input: HTMLInputElement; end: HTMLInputElement; overnight: HTMLInputElement; row: HTMLElement }[] = [];
     const form = element("form", undefined, { class: "day-form" });
     form.noValidate = true;
     const body = element("div", undefined, { class: "day-sheet-body" });
@@ -188,14 +192,20 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
       error.textContent = "";
       fields.querySelector("[aria-invalid]")?.removeAttribute("aria-invalid");
     }
-    function appendTime(clock = "", index?: number): HTMLInputElement {
+    function appendTime(clock = "", finish = "", nextDay = false, index?: number): HTMLInputElement {
       const input = element("input", undefined, { type: "time", id: `day-clock-${++sequence}`, step: "60", lang: "ru" });
       input.value = clock;
+      const end = element("input", undefined, { type: "time", id: `day-end-${sequence}`, step: "60", lang: "ru" });
+      end.value = finish;
+      const overnight = element("input", undefined, { type: "checkbox", id: `day-overnight-${sequence}` });
+      overnight.checked = nextDay;
+      const overnightLabel = element("label", undefined, { class: "day-overnight" });
+      overnightLabel.append(overnight, "Окончание на следующий день");
       const remove = button("×", "icon-button");
       remove.setAttribute("aria-label", `Удалить время ${sequence}`);
       const row = element("div", undefined, { class: "day-time" });
-      row.append(field("Время начала", input), remove);
-      const entry = { index, input, row };
+      row.append(field("Время начала", input), field("Время окончания", end), remove, overnightLabel);
+      const entry = { index, input, end, overnight, row };
       entries.push(entry);
       fields.append(row);
       remove.onclick = () => {
@@ -208,7 +218,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
       return input;
     }
 
-    for (const { index, clock } of original) appendTime(clock, index);
+    for (const { index, times: [, start, end], nextDay } of original) appendTime(start, end, nextDay, index);
     if (!original.length) appendTime();
     more.onclick = () => appendTime().focus();
     fields.addEventListener("input", clearError);
@@ -216,11 +226,15 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     form.onsubmit = event => {
       event.preventDefault();
       clearError();
-      const values = entries.map(({ input }) => `${day}T${input.value}`);
+      const values = entries.map(({ input, end, overnight }) => {
+        const finish = overnight.checked ? `${calendarDay(day, 1)}T${end.value}` : end.value;
+        return `${day}T${input.value}/${finish}`;
+      });
       const issue = slotIssue(values, zone);
       if (issue || (!original.length && !values.length)) {
         error.textContent = issue?.message ?? "Добавьте хотя бы один вариант времени.";
-        const input = issue && entries[issue.index]?.input;
+        const entry = issue && entries[issue.index];
+        const input = entry && (entry.input.value && (!entry.end.value || (!entry.overnight.checked && entry.end.value <= entry.input.value)) ? entry.end : entry.input);
         if (input) input.setAttribute("aria-invalid", "true");
         (input || more).focus();
         return;

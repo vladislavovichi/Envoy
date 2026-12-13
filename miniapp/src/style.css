@@ -425,13 +425,14 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .day-sheet-body > .muted { margin-top: 4px; }
 .day-close { position: absolute; top: 17px; right: 7px; }
 .day-fields { display: grid; gap: 10px; margin-block: 16px 12px; }
-.day-time { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: end; gap: 5px; }
-.day-fields-new .day-time:only-child { grid-template-columns: minmax(0, 1fr); }
+.day-time { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) 44px; align-items: end; gap: 5px; }
+.day-fields-new .day-time:only-child { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .day-fields-new .day-time:only-child > button { display: none; }
 .day-time .field label { color: var(--ink); font-size: .9rem; }
 .day-time input[type="time"] { text-align: left; background: var(--surface); border-color: var(--line); border-radius: var(--radius); }
 .day-time input::-webkit-date-and-time-value { text-align: left; }
 .day-time > button { min-height: 48px; }
+.day-overnight { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: .9rem; }
 .day-more { width: 100%; margin: 0; padding-inline: 12px; text-align: left; background: var(--tint); border-radius: var(--radius); }
 .day-sheet-body .feedback:not(:empty) { margin-top: 8px; }
 .day-sheet-footer { flex: none; padding: 14px var(--gutter) max(12px, var(--bottom-inset)); }

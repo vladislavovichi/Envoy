@@ -35,10 +35,19 @@ describe("time editor", () => {
   });
 
   it("restores times from older drafts and supports incomplete drafts", () => {
-    expect(splitSlot("2027-01-01T9:05")).toEqual(["2027-01-01", "09:05"]);
-    expect(splitSlot("T12:15")).toEqual(["", "12:15"]);
-    expect(splitSlot("2027-01-01T")).toEqual(["2027-01-01", ""]);
-    expect(splitSlot("2027-01-01T25:72")).toEqual(["2027-01-01", ""]);
+    expect(splitSlot("2027-01-01T9:05")).toEqual(["2027-01-01", "09:05", ""]);
+    expect(splitSlot("T12:15")).toEqual(["", "12:15", ""]);
+    expect(splitSlot("2027-01-01T")).toEqual(["2027-01-01", "", ""]);
+    expect(splitSlot("2027-01-01T25:72")).toEqual(["2027-01-01", "", ""]);
+  });
+
+  it("requires a finish after the start for edited intervals", () => {
+    const now = Date.parse("2026-12-13T00:00:00Z");
+    expect(splitSlot("2026-12-14T09:30/10:15")).toEqual(["2026-12-14", "09:30", "10:15"]);
+    expect(slotError("2026-12-14T09:30/", "Europe/Moscow", now)).toMatch(/окончания/);
+    expect(slotError("2026-12-14T09:30/09:30", "Europe/Moscow", now)).toMatch(/позже/);
+    expect(slotError("2026-12-14T09:30/10:15", "Europe/Moscow", now)).toBe("");
+    expect(slotError("2026-12-14T23:30/2026-12-15T00:15", "Europe/Moscow", now)).toBe("");
   });
 
   it("identifies which input to correct before signing", () => {
