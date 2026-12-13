@@ -134,6 +134,25 @@ class DurationIssue(_RangeIssue[timedelta]):
 class DatetimeIssue(_IssueBase):
     kind: Literal["datetime"]
     choices: tuple[AwareDatetime, ...] = Field(min_length=1)
+    ends: tuple[AwareDatetime | None, ...] = Field(default=(), exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def valid_intervals(self) -> Self:
+        if self.ends and (
+            self.id != "time"
+            or len(self.ends) != len(self.choices)
+            or any(
+                end is not None and end <= start
+                for start, end in zip(self.choices, self.ends, strict=True)
+            )
+        ):
+            raise ValueError("Meeting interval ends must follow their corresponding starts")
+        return self
+
+    def end_times(self) -> dict[datetime, datetime | None]:
+        if not self.ends:
+            return dict.fromkeys(self.choices)
+        return dict(zip(self.choices, self.ends, strict=True))
 
     @field_validator("choices")
     @classmethod
@@ -443,6 +462,10 @@ class Mandate(FrozenModel):
         if required is not None and {issue.id: issue.kind for issue in self.issues} != required:
             listed = ", ".join(f"{name}:{kind}" for name, kind in required.items())
             raise ValueError(f"Template {self.template} requires issues {listed}")
+        if self.template != "meeting" and any(
+            isinstance(issue, DatetimeIssue) and issue.ends for issue in self.issues
+        ):
+            raise ValueError("Time intervals require a meeting mandate")
         self._check_privacy()
         cells = 1
         for issue in self.issues:

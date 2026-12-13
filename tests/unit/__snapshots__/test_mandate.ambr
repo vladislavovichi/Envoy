@@ -120,6 +120,23 @@
             'title': 'Choices',
             'type': 'array',
           }),
+          'ends': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'anyOf': list([
+                dict({
+                  'format': 'date-time',
+                  'type': 'string',
+                }),
+                dict({
+                  'type': 'null',
+                }),
+              ]),
+            }),
+            'title': 'Ends',
+            'type': 'array',
+          }),
           'id': dict({
             'maxLength': 64,
             'minLength': 1,

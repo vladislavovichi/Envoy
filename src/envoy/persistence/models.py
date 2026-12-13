@@ -9,6 +9,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    ForeignKeyConstraint,
     Index,
     Integer,
     LargeBinary,
@@ -16,7 +17,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
@@ -47,7 +48,7 @@ class EntryKeyRow(Base):
 class MandateRow(Base):
     __tablename__ = "mandates"
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
-    owner_id: Mapped[UUID] = mapped_column(Uuid, index=True)
+    owner_id: Mapped[UUID] = mapped_column(Uuid)
     version: Mapped[int] = mapped_column(Integer)
     body_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
     salt: Mapped[bytes] = mapped_column(LargeBinary)
@@ -259,6 +260,27 @@ class AgentAuthorizationRow(Base):
     bot_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
 
 
+class MandateCardSlotRow(Base):
+    __tablename__ = "mandate_widget_slots"
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    message_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    position: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    selected: Mapped[bool] = mapped_column(Boolean)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("chat_id", "message_id"),
+            ("mandate_widgets.chat_id", "mandate_widgets.message_id"),
+            name="fk_mandate_widget_slots_widget",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "ends_at IS NULL OR starts_at < ends_at", name="mandate_widget_slots_valid_interval"
+        ),
+    )
+
+
 class MandateCardRow(Base):
     __tablename__ = "mandate_widgets"
     chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
@@ -267,9 +289,29 @@ class MandateCardRow(Base):
     user_id: Mapped[int] = mapped_column(BigInteger)
     revision: Mapped[int] = mapped_column(Integer)
     draft_id: Mapped[UUID] = mapped_column(Uuid)
-    slots: Mapped[list[Any]] = mapped_column(JSON)
-    selected: Mapped[list[Any]] = mapped_column(JSON)
     issues: Mapped[list[Any]] = mapped_column(JSON)
+    slots: Mapped[list[MandateCardSlotRow]] = relationship(
+        lazy="joined", order_by=MandateCardSlotRow.position
+    )
+
+
+class ManagedBotTrustedUserRow(Base):
+    __tablename__ = "managed_bot_trusted_users"
+    owner_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    request_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    position: Mapped[int] = mapped_column(Integer)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("owner_id", "request_id"),
+            ("managed_bots.owner_id", "managed_bots.request_id"),
+            name="fk_managed_bot_trusted_users_bot",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint(
+            "owner_id", "request_id", "position", name="uq_managed_bot_trusted_users_position"
+        ),
+    )
 
 
 class ManagedBotRow(Base):
@@ -282,7 +324,9 @@ class ManagedBotRow(Base):
     bot_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, unique=True)
     username: Mapped[str | None] = mapped_column(String(64), nullable=True)
     token: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
-    trusted: Mapped[list[Any]] = mapped_column(JSON)
+    trusted_users: Mapped[list[ManagedBotTrustedUserRow]] = relationship(
+        lazy="joined", order_by=ManagedBotTrustedUserRow.position
+    )
 
 
 class DepositRow(Base):
@@ -380,3 +424,15 @@ class CalendarLinkRow(Base):
     __tablename__ = "personal_calendars"
     owner_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     credentials: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class MeetingBookingRow(Base):
+    __tablename__ = "meeting_bookings"
+    owner_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    session_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("starts_at < ends_at", name="meeting_bookings_valid_interval"),
+        Index("ix_meeting_bookings_owner_start", "owner_id", "starts_at"),
+    )
