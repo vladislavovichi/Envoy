@@ -36,6 +36,15 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+  redis:
+    image: redis:7-alpine
+    command: [redis-server, --save, '', --appendonly, 'no', --maxmemory-policy, noeviction]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
   migrate:
     <<: *runtime
     depends_on:
@@ -70,14 +79,17 @@ services:
     environment:
       <<: *postgres-connection
       ENVOY_CAILA_API_KEY: ''
+      ENVOY_REDIS_URL: ${ENVOY_REDIS_URL:-redis://redis:6379/0}
     volumes:
       - postgres-password:/run/envoy-postgres:ro
       - caila-socket:/app/.envoy/caila:ro
-    command: [envoy, run, --foreground]
+    command: [envoy, up, bot, --foreground]
     depends_on:
       migrate:
         condition: service_completed_successfully
       caila:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     restart: unless-stopped
   prometheus:

@@ -39,11 +39,12 @@ def bounded_retry_wait(state: RetryCallState, maximum: float) -> float:
     return min(float(wait_exponential(multiplier=0.1, min=0.001)(state)), maximum)
 
 
-@dataclass(frozen=True)
+@dataclass
 class PendingCall:
     operation: Callable[[], Awaitable[Any]]
     result: asyncio.Future[Any]
     queued_at: float
+    running: asyncio.Task[Any] | None = None
 
 
 class OutboundQueue:
@@ -103,12 +104,19 @@ class OutboundQueue:
             raise RuntimeError("Outbound queue is closed")
         result: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         queue = self._queues.setdefault(chat_id, asyncio.Queue())
-        queue.put_nowait(PendingCall(operation, result, perf_counter()))
+        pending = PendingCall(operation, result, perf_counter())
+        queue.put_nowait(pending)
         QUEUE_DEPTH.inc()
         worker = self._workers.get(chat_id)
         if worker is None or worker.done():
             self._workers[chat_id] = asyncio.create_task(self._drain(chat_id, queue))
-        return cast(T, await result)
+        try:
+            return cast(T, await result)
+        except asyncio.CancelledError:
+            if pending.running is not None:
+                pending.running.cancel()
+                await asyncio.gather(pending.running, return_exceptions=True)
+            raise
 
     def _wait(self, state: RetryCallState) -> float:
         return bounded_retry_wait(state, self._max_retry_after)
@@ -134,25 +142,33 @@ class OutboundQueue:
             try:
                 if pending.result.cancelled():
                     continue
-                with observe("telegram_outbound", "call"):
-                    async for attempt in AsyncRetrying(
-                        retry=retry_if_exception_type((RetryAfter, TransientSendError)),
-                        stop=stop_after_attempt(5),
-                        wait=self._wait,
-                        reraise=True,
-                    ):
-                        with attempt:
-                            await self._admit(limiter)
-                            if attempt.retry_state.attempt_number == 1:
-                                QUEUE_WAIT.observe(perf_counter() - pending.queued_at)
-                            outcome = await pending.operation()
-                            if not pending.result.done():
-                                pending.result.set_result(outcome)
+                pending.running = asyncio.create_task(self._execute(pending, limiter))
+                outcome = await pending.running
+                if not pending.result.done():
+                    pending.result.set_result(outcome)
+            except asyncio.CancelledError:
+                if not pending.result.cancelled():
+                    raise
             except Exception as exc:
                 if not pending.result.done():
                     pending.result.set_exception(exc)
             finally:
                 queue.task_done()
+
+    async def _execute(self, pending: PendingCall, limiter: AsyncLimiter) -> Any:
+        with observe("telegram_outbound", "call"):
+            async for attempt in AsyncRetrying(
+                retry=retry_if_exception_type((RetryAfter, TransientSendError)),
+                stop=stop_after_attempt(5),
+                wait=self._wait,
+                reraise=True,
+            ):
+                with attempt:
+                    await self._admit(limiter)
+                    if attempt.retry_state.attempt_number == 1:
+                        QUEUE_WAIT.observe(perf_counter() - pending.queued_at)
+                    return await pending.operation()
+        raise RuntimeError("Outbound retry ended without a result")
 
     async def run(self) -> None:
         await self._closed.wait()

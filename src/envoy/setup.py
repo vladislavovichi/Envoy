@@ -16,10 +16,12 @@ from envoy.app.settings import (
     DEFAULT_CAILA_ENDPOINT,
     DEFAULT_CAILA_MODEL,
     DatabaseSettings,
+    RedisSettings,
     Settings,
     configured_secrets,
 )
 from envoy.persistence.local_postgres import LocalPostgres
+from envoy.persistence.local_redis import LocalRedis
 
 DEPLOYMENT_DEFAULTS = {
     "journal_store": "postgres",
@@ -93,6 +95,40 @@ def configure_database(*, initialize: bool, restart: bool = False) -> None:
             asyncio.run(prepare_database(url))
         if dotenv_values(env_path, interpolate=False).get("ENVOY_DATABASE_URL") != url:
             write_file(env_path, existing_text(env_path), 0o600, {"database_url": url})
+    finally:
+        os.close(directory_fd)
+
+
+def configured_local_redis() -> LocalRedis | None:
+    if RedisSettings(_env_file=None).redis_url is not None:
+        return None
+    directory = Path.cwd()
+    password = dotenv_values(directory / ".env", interpolate=False).get(
+        "ENVOY_LOCAL_REDIS_PASSWORD"
+    )
+    return LocalRedis(directory, password) if password else None
+
+
+def configure_redis(*, initialize: bool = False, restart: bool = False) -> None:
+    from fcntl import LOCK_EX, flock
+
+    directory = Path.cwd()
+    env_path = (directory / ".env").resolve()
+    directory_fd = os.open(directory, os.O_RDONLY)
+    try:
+        flock(directory_fd, LOCK_EX)
+        redis = configured_local_redis()
+        if redis is None:
+            if not initialize:
+                return
+            if RedisSettings().redis_url is not None:
+                raise ValueError("Redis is managed externally.")
+            password = token_hex(32)
+            write_file(env_path, existing_text(env_path), 0o600, {"local_redis_password": password})
+            redis = LocalRedis(directory, password)
+        url = redis.start(restart=restart)
+        if dotenv_values(env_path, interpolate=False).get("ENVOY_REDIS_URL") != url:
+            write_file(env_path, existing_text(env_path), 0o600, {"redis_url": url})
     finally:
         os.close(directory_fd)
 

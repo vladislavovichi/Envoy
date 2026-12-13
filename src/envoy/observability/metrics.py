@@ -98,8 +98,10 @@ async def miniapp_metrics(
         return response
 
 
-def metrics_app() -> web.Application:
+def metrics_app(collect: Callable[[], Awaitable[None]] | None = None) -> web.Application:
     async def scrape(request: web.Request) -> web.Response:
+        if collect is not None:
+            await collect()
         return web.Response(body=generate_latest(), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
     app = web.Application()
@@ -108,11 +110,13 @@ def metrics_app() -> web.Application:
 
 
 @asynccontextmanager
-async def metrics_server(host: str, port: int | None) -> AsyncIterator[None]:
+async def metrics_server(
+    host: str, port: int | None, *, collect: Callable[[], Awaitable[None]] | None = None
+) -> AsyncIterator[None]:
     if port is None:
         yield
         return
-    runner = web.AppRunner(metrics_app(), access_log=None)
+    runner = web.AppRunner(metrics_app(collect), access_log=None)
     await runner.setup()
     try:
         await web.TCPSite(runner, host, port).start()
