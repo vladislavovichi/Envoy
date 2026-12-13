@@ -8,7 +8,7 @@ import { showCalendar } from "./calendar";
 import { createRecovery, OwnerKey } from "./crypto";
 import { DraftStore } from "./draft";
 import { button, disclosure, element, meetingEditor } from "./editor";
-import { buildMandate, type MeetingState } from "./mandate";
+import { buildMandate, readMeetingMandate, type MeetingState } from "./mandate";
 import { StorageUnavailable } from "./storage";
 import { stores, webApp } from "./telegram";
 
@@ -297,12 +297,16 @@ async function showEditor(
     return;
   }
 
+  let displayed = initial.mandate;
+  const saved = readMeetingMandate(displayed?.body, DEFAULTS.timezone);
   let state = DEFAULTS;
   let draftProblem = "";
-  try {
-    state = await app.loadDraft(DEFAULTS);
-  } catch {
-    draftProblem = "Черновик не удалось прочитать. Можно заполнить условия заново.";
+  if (!saved) {
+    try {
+      state = await app.loadDraft(DEFAULTS);
+    } catch {
+      draftProblem = "Черновик не удалось прочитать. Можно заполнить условия заново.";
+    }
   }
 
   loading.remove();
@@ -329,27 +333,33 @@ async function showEditor(
   announce(draftProblem, Boolean(draftProblem));
   const preferenceFeedback = element("p", undefined, { class: "feedback", role: "status" });
   let syncingPreferences = false;
-  const editor = meetingEditor({ ...state, ...preferences }, () => {
-    if (feedback.textContent) announce("");
-  }, (changes) => void syncPreferences(changes));
-  editor.node.append(preferenceFeedback);
+  let editor = createEditor(saved);
 
-  async function syncPreferences(changes?: Partial<MeetingPreferences>): Promise<void> {
-    if (syncingPreferences) return;
+  function createEditor(mandate: MeetingState | null) {
+    const form = meetingEditor(mandate ?? { ...state, ...preferences }, () => {
+      if (feedback.textContent) announce("");
+    }, (key, value) => void syncPreferences(key, value), mandate);
+    form.node.append(preferenceFeedback);
+    return form;
+  }
+
+  async function syncPreferences(key?: keyof MeetingPreferences, value = false): Promise<void> {
+    if (syncingPreferences || (key === undefined && displayed?.body.template === "meeting")) return;
     syncingPreferences = true;
     editor.setPreferencesDisabled(true);
     preferenceFeedback.classList.remove("error");
-    preferenceFeedback.textContent = changes ? "Сохраняем настройки…" : "";
+    preferenceFeedback.textContent = key ? "Сохраняем настройки…" : "";
     try {
-      preferences = await (changes ? api.updateMeetingPreferences(changes) : api.meetingPreferences());
-      preferenceFeedback.textContent = changes ? "Настройки сохранены." : "";
+      preferences = await (key ? api.updateMeetingPreferences({ [key]: value }) : api.meetingPreferences());
+      editor.setPreferences(key ? { [key]: preferences[key] } : preferences);
+      preferenceFeedback.textContent = key ? "Настройки сохранены." : "";
     } catch (error) {
+      if (key) editor.setPreferences({ [key]: !value });
       preferenceFeedback.classList.add("error");
-      preferenceFeedback.textContent = changes
+      preferenceFeedback.textContent = key
         ? `Не удалось подтвердить сохранение. ${explain(error)}`
         : `Не удалось обновить настройки. ${explain(error)}`;
     } finally {
-      editor.setPreferences(preferences);
       editor.setPreferencesDisabled(false);
       syncingPreferences = false;
     }
@@ -447,7 +457,7 @@ async function showEditor(
         if (error instanceof ApiError && error.reason === "stale_version") markStale(explain(error));
         else announce(explain(error), true);
       } finally {
-        trigger.disabled = false;
+        trigger.disabled = trigger === publish && !refresh.hidden;
       }
     };
   }
@@ -477,7 +487,13 @@ async function showEditor(
   }
 
   operation(refresh, async () => {
-    renderStatus(await app.init());
+    const status = await app.init();
+    if (status.mandate?.id !== displayed?.id) {
+      const replacement = createEditor(readMeetingMandate(status.mandate?.body, DEFAULTS.timezone));
+      editor.node.replaceWith(replacement.node);
+      editor = replacement;
+    }
+    renderStatus(status);
     announce("Статус обновлён.");
   });
 
@@ -551,6 +567,7 @@ async function showEditor(
     refresh.hidden = true;
     publish.disabled = false;
     const { mandate } = status;
+    displayed = mandate;
     active.hidden = Boolean(mandate);
     activeVersion.textContent = statusText(status);
     activeDetails.hidden = !mandate;
@@ -644,9 +661,10 @@ async function showEditor(
       if (syncingPreferences) throw new Error("Дождитесь синхронизации настроек.");
       editor.check();
       const draft = editor.current();
-      buildMandate(draft);
+      const current = displayed;
+      buildMandate(draft, current?.body, DEFAULTS.timezone);
       const signDraft = async () => {
-        confirm(await app.preparePublish(draft), "Подписать и опубликовать", "Условия опубликованы.", [review(draft)]);
+        confirm(await app.preparePublish(draft, current, DEFAULTS.timezone), "Подписать и опубликовать", "Условия опубликованы.", [review(draft)]);
       };
       if (app.status?.enrolled) {
         await withKey(signDraft);

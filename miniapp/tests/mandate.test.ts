@@ -9,6 +9,7 @@ import {
   DEPOSIT_WARNING,
   buildMandate,
   formBounds,
+  readMeetingMandate,
   requiredFields,
   zonedIso,
   type MeetingState,
@@ -131,6 +132,32 @@ describe("shared vectors", () => {
     expect(buildMandate(STATE)).toEqual(vectors.meeting.mandate);
   });
 
+  it("restores signed preferences and time priority from the active mandate", () => {
+    const state = {
+      ...STATE,
+      slots: ["2026-12-04T23:00/2026-12-05T00:30", "2026-12-03T10:00/11:00", "2026-12-03T09:00"],
+      confirm_before_agreeing: false,
+      private_calendar: true,
+      keep_across_weeks: true,
+      deposit_stars: 25,
+    };
+    const body = buildMandate(state);
+    expect(readMeetingMandate(body, "UTC")).toEqual(state);
+    expect(buildMandate(readMeetingMandate(body, "UTC")!, body, "UTC")).toEqual(body);
+  });
+
+  it("keeps the original instants and additional rules of a legacy mandate", () => {
+    const { meeting_timezone, ...old } = vectors.meeting.mandate;
+    const body = { ...old, limits: { ...old.limits, session_deadline: "PT4H" } };
+    const state = readMeetingMandate(body, "UTC")!;
+    expect(state.slots[0]).toBe("2026-12-03T09:00");
+    const updated = buildMandate({ ...state, slots: [state.slots[0] + "/10:00", ...state.slots.slice(1)] }, body, "UTC");
+    expect(updated).toEqual({
+      ...body,
+      issues: [{ ...old.issues[0], ends: [null, "2026-12-03T10:00:00+00:00", null] }, old.issues[1]],
+    });
+  });
+
   it("derives the form from the generated server schema", () => {
     const built = buildMandate(STATE);
     for (const field of requiredFields()) expect(built).toHaveProperty(field);
@@ -148,6 +175,24 @@ describe("shared vectors", () => {
 });
 
 describe("owner signing", () => {
+  it("publishes a single edited time against the mandate displayed in the editor", async () => {
+    const { server, app } = build();
+    const body = vectors.meeting_deposit.mandate;
+    server.active.mandate = { id: "displayed", version: 3, attestation: "owner", body };
+    const displayed = (await app.init()).mandate!;
+    const state = readMeetingMandate(body, "UTC")!;
+    await app.preparePublish({ ...state, slots: ["2026-12-10T10:00", ...state.slots.slice(1)] }, displayed, "UTC");
+    const { params } = JSON.parse(server.requests.at(-1)!.body);
+    expect(params.expected_mandate_id).toBe("displayed");
+    expect(params.body).toEqual({
+      ...body,
+      issues: expect.any(Array),
+      utility: { ...body.utility, value_functions: { ...body.utility.value_functions, time: expect.any(Object) } },
+    });
+    expect(params.body.issues[0].choices).toContain("2026-12-10T10:00:00+03:00");
+    expect(params.body.issues[1]).toEqual(body.issues[1]);
+  });
+
   it("binds cancellation to the displayed mandate and waits for confirmation", async () => {
     const { server, app } = build();
     server.active.mandate = { id: "displayed", version: 3, attestation: "platform", body: {} };
