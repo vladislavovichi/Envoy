@@ -21,7 +21,9 @@ Compose монтирует [`docker/envoy.toml`](../docker/envoy.toml) в кон
 
 Если база уже создана старой версией Compose, при первом запуске обновлённого стека сохраните прежний `ENVOY_POSTGRES_PASSWORD` в `.env`, чтобы перенести его в том. После успешного запуска удалите обе переменные PostgreSQL из `.env` для встроенной базы. Явный `ENVOY_DATABASE_URL` по-прежнему поддерживается для собственной настройки подключения.
 
-`make up` запускает PostgreSQL и Caila, применяет миграции и запускает приложение. Compose хранит журнал трафика в томе `caila-data`. Для выгрузки используйте `docker compose --project-directory . -f docker/compose.yaml exec -T caila envoy caila export`. Команда `make down` сохраняет журнал. `make migrate` применяет миграции отдельно. Образ `runtime` содержит рабочие зависимости и запускается без root.
+Compose запускает Redis во внутренней сети на порту 6379. Бот использует его для согласования обработки и остановки диалогов. Ключи операций имеют срок жизни, а журнал переговоров хранится в PostgreSQL. Для своего сервера задайте `ENVOY_REDIS_URL` в `.env`.
+
+`make up` запускает PostgreSQL, Redis и Caila, применяет миграции и запускает приложение. Compose хранит журнал трафика в томе `caila-data`. Для выгрузки используйте `docker compose --project-directory . -f docker/compose.yaml exec -T caila envoy caila export`. Команда `make down` сохраняет журнал. `make migrate` применяет миграции отдельно. Образ `runtime` содержит рабочие зависимости и запускается без root.
 
 ## Локальные проверки
 

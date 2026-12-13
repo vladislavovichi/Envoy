@@ -483,3 +483,37 @@ def test_grafana_lifecycle_uses_installation_logs_and_metrics(tmp_path, monkeypa
         (grafana, ["up", "--wait", "--wait-timeout", "90"]),
         (grafana, ["down", "--volumes"]),
     ]
+
+
+def test_cli_manages_local_redis(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ENVOY_REDIS_URL", raising=False)
+    commands = []
+    passwords = []
+
+    def docker(command, *, env, **kwargs):
+        assert command[7].endswith("/redis.compose.yaml")
+        commands.append(command[8])
+        passwords.append(env["ENVOY_LOCAL_REDIS_PASSWORD"])
+        output = {"port": "127.0.0.1:49155\n", "ps": "Up (healthy)\n", "logs": "Redis ready\n"}
+        return subprocess.CompletedProcess(command, 0, stdout=output.get(command[8], ""))
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    runner = CliRunner()
+    for args in (
+        ["init", "redis"],
+        ["restart", "redis"],
+        ["status", "redis"],
+        ["logs", "redis"],
+        ["stop", "redis"],
+    ):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        assert passwords[0] not in result.output
+    assert commands == ["up", "port", "stop", "up", "port", "ps", "logs", "stop"]
+    assert passwords == [passwords[0]] * len(commands)
+    env_file = tmp_path / ".env"
+    assert (
+        dotenv_values(env_file)["ENVOY_REDIS_URL"] == f"redis://:{passwords[0]}@127.0.0.1:49155/0"
+    )
+    assert S_IMODE(env_file.stat().st_mode) == 0o600
