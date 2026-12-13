@@ -72,6 +72,9 @@ class InMemoryBusinessConnectionRepository:
     async def upsert(self, connection: BusinessConnection) -> None:
         self._connections[connection.id] = connection
 
+    async def insert_if_missing(self, connection: BusinessConnection) -> None:
+        self._connections.setdefault(connection.id, connection)
+
     async def get(self, id: str) -> BusinessConnection | None:
         return self._connections.get(id)
 

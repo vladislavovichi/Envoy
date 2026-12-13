@@ -378,7 +378,7 @@ def _managed(
     )
 
 
-def _admin_url(settings: Settings) -> str | None:
+def _miniapp_view_url(settings: Settings, view: str) -> str | None:
     if settings.miniapp_port is None or settings.bot_token is None or not settings.miniapp_url:
         return None
     try:
@@ -390,7 +390,7 @@ def _admin_url(settings: Settings) -> str | None:
     params = [
         (key, value) for key, value in parse_qsl(url.query, keep_blank_values=True) if key != "view"
     ]
-    params.append(("view", "admin"))
+    params.append(("view", view))
     return url._replace(query=urlencode(params), fragment="").geturl()
 
 
@@ -418,6 +418,7 @@ def _miniapp(
         agent_key=signing_key.public().to_bytes(),
         agent_id=agent,
         bot_id=0 if flow is None else flow.bot_id,
+        meetings=pipeline.execution.upcoming,
         escalations=flow,
         access=PersonalAccess(
             storage.subscriptions, settings.owner_ids, clock, storage.admin_invites
@@ -574,7 +575,8 @@ def build_application(
             inbound_rate_per_minute=settings.inbound_rate_per_minute,
             summary_hour=settings.summary_hour,
             summary_settings=summary_settings,
-            admin_url=_admin_url(settings),
+            admin_url=_miniapp_view_url(settings, "admin"),
+            meetings_url=_miniapp_view_url(settings, "meetings"),
             miniapp_url=settings.miniapp_url,
             subscriptions=storage.subscriptions,
             calendar_links=storage.calendar_links,
@@ -597,6 +599,7 @@ def build_application(
         widgets,
         wiring,
         dialog_state=redis_state,
+        connection_lookup=getattr(raw_sender, "get_business_connection", None),
     )
     if wiring is not None:
         pipeline.processor.disputes = wiring.disputes

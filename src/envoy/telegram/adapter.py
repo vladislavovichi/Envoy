@@ -20,6 +20,7 @@ from tenacity import AsyncRetrying, retry_if_exception_type
 
 from envoy.domain.telegram import (
     BotMessageUpdate,
+    BusinessConnection,
     InlineButton,
     ReplyMarkup,
     SentMessage,
@@ -35,7 +36,7 @@ from envoy.payments.stars_api import (
     StarTransaction,
 )
 from envoy.telegram.formatting import rich_card_html
-from envoy.telegram.mapping import ALLOWED_UPDATES, map_update
+from envoy.telegram.mapping import ALLOWED_UPDATES, map_business_connection, map_update
 from envoy.telegram.outbound import RetryAfter, TransientSendError, bounded_retry_wait
 from envoy.telegram.ports import QueryExpired, SendRejected, TopicUnavailable, WidgetRejected
 
@@ -103,6 +104,21 @@ class AiogramAdapter:
             except TelegramAPIError as exc:
                 result.outcome = "rejected"
                 raise BotApiError(str(exc.message)) from None
+
+    async def get_business_connection(self, connection_id: str) -> BusinessConnection | None:
+        try:
+            async with asyncio.timeout(5):
+                raw = await self.call_raw(
+                    "getBusinessConnection", business_connection_id=connection_id
+                )
+        except BotApiError, RetryAfter, TransientSendError, TimeoutError:
+            return None
+        if not isinstance(raw, dict):
+            return None
+        try:
+            return map_business_connection(raw)
+        except KeyError, TypeError, ValueError, AttributeError:
+            return None
 
     @staticmethod
     def _markup(reply_markup: ReplyMarkup) -> dict[str, Any]:

@@ -229,7 +229,7 @@ async def test_subscription_unlocks_personal_bot_and_expires() -> None:
     await callback(harness, harness.transport.sent[-1].reply_markup.buttons[0][0].data)
     assert await mandates.active(owner_for_user(USER)) is not None
     await private(harness, "/draft")
-    assert harness.transport.sent[-1].reply_markup.buttons[0][0].web_app_url == miniapp_url
+    assert harness.transport.sent[-1].reply_markup.buttons[0][0].web_app_url == miniapp_url + "#draft"
     await harness.feed(
         harness.business(USER, "/envoy", chat_id=10, connection_id=f"personal-{USER}")
     )
@@ -413,7 +413,7 @@ async def test_admin_can_open_the_personal_cabinet_and_create_a_meeting_draft(in
     )
 
     await private(harness, "/draft")
-    assert harness.transport.sent[-1].reply_markup.buttons[0][0].web_app_url == editor_url
+    assert harness.transport.sent[-1].reply_markup.buttons[0][0].web_app_url == editor_url + "#draft"
     text = "Завтра в 12:00 в кафе"
     harness.llm.add(
         lambda data: json.loads(data).get("text") == text,

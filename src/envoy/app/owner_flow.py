@@ -77,11 +77,15 @@ class OwnerFlow:
             chat_id, ONBOARDING, entities=heading_entities(ONBOARDING, ("/envoy", "/stop"))
         )
 
-    async def on_admin_invite_redeemed(self, user_id: int, accepted: bool) -> None:
+    async def on_admin_invite_redeemed(self, user_id: int, accepted: bool, *, member: bool) -> None:
         await self._sender.send_message(
             user_id,
             (
-                "Права администратора получены. Откройте /menu."
+                (
+                    "Доступ к Envoy получен. Откройте /menu."
+                    if member
+                    else "Права администратора получены. Откройте /menu."
+                )
                 if accepted
                 else "Код недействителен, уже использован или истёк."
             ),
