@@ -482,7 +482,9 @@ class SessionFlow:
             Delivered(
                 cause=decided.cause,
                 message_id=message.message_id,
-                text=text if decided.kind in ("send_offer", "ask_clarification") else None,
+                conversation_text=(
+                    text if decided.kind in ("send_offer", "ask_clarification") else None
+                ),
             ),
         )
         await self._after_delivery(ctx, decided)
@@ -569,12 +571,12 @@ class SessionFlow:
             match event:
                 case IntentParsed() if event.cause == cause:
                     break
-                case IntentParsed(text=str() as text):
+                case IntentParsed(conversation_text=str() as text):
                     history.append({"speaker": "counterpart", "text": text[:CONTEXT_TURN_CHARS]})
                 case Decided(verdict="allow", kind="send_offer" | "ask_clarification"):
                     decisions[event.cause] = event
                 case Delivered() if (decision := decisions.get(event.cause)) is not None:
-                    text = event.text if event.text is not None else self._text(ctx, decision)
+                    text = event.conversation_text or self._text(ctx, decision)
                     history.append({"speaker": "envoy", "text": text[:CONTEXT_TURN_CHARS]})
                     active_offer = decision.offer
                     last_question = text if decision.kind == "ask_clarification" else None
@@ -620,7 +622,7 @@ class SessionFlow:
             parsed = IntentParsed(
                 cause=cause,
                 intent=validate_intent(intent, ctx.compiled.grid),
-                text=(
+                conversation_text=(
                     (update.text or "")[:CONTEXT_TURN_CHARS]
                     if not isinstance(intent, OffTopic)
                     else None

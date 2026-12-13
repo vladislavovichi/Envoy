@@ -72,7 +72,7 @@ class Disclosed(_Event):
 class IntentParsed(_Event):
     cause: int
     intent: Intent
-    text: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    conversation_text: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Decided(_Event):
@@ -98,7 +98,7 @@ class OwnerResolved(_Event):
 class Delivered(_Event):
     cause: int
     message_id: int
-    text: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    conversation_text: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ChecklistOpened(_Event):
