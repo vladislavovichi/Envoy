@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from hashlib import sha256
+from re import fullmatch
 from types import MappingProxyType
 from typing import Any
 from uuid import UUID, uuid7
@@ -310,6 +311,17 @@ class AgentFlow:
             return None
         return delegation, stored
 
+    def _handshake_deadline(self, session: AgentSession) -> datetime:
+        return min(session.deadline, session.created_at + self._limits.reply_wait)
+
+    async def _pair_full(self, peer_bot_id: int, now: datetime) -> bool:
+        active = await self._repo.active_with(self._bot_id, peer_bot_id)
+        count = sum(
+            session.phase is not Phase.HANDSHAKE or now < self._handshake_deadline(session)
+            for session in active
+        )
+        return count >= self._limits.sessions_per_pair
+
     def _advertised(self, compiled: CompiledMandate) -> Capabilities:
         extra = () if self._privacy is None else self._privacy.capabilities(compiled)
         terms = self._offered(compiled)
@@ -441,11 +453,12 @@ class AgentFlow:
         return saved
 
     async def _transmit(self, session: AgentSession, step: Step) -> None:
+        destination = f"@{session.peer_username}" if session.peer_username else session.peer_bot_id
         for text in [*step.sends, *step.acks]:
             try:
-                await self._sender.send_message(session.peer_bot_id, text)
-            except SendRejected:
-                logger.warning("agent_send_rejected", sid=str(session.id))
+                await self._sender.send_message(destination, text)
+            except SendRejected as error:
+                logger.warning("agent_send_rejected", sid=str(session.id), reason=str(error))
         for text, markup in step.notices:
             try:
                 await self._sender.send_message(session.owner_chat_id, text, reply_markup=markup)
@@ -577,7 +590,9 @@ class AgentFlow:
         items = list(self._advertised(step.compiled).items())
         self._enqueue(step, "capabilities", {"items": items})
 
-    async def open(self, peer_bot_id: int, owner: OwnerId) -> SessionId:
+    async def open(
+        self, peer_bot_id: int, owner: OwnerId, *, peer_username: str | None = None
+    ) -> SessionId:
         if owner != self._owner:
             raise PermissionError("Agent bot serves a different owner")
         now = self._clock.now()
@@ -585,14 +600,14 @@ class AgentFlow:
         if own is None:
             raise PermissionError("No valid owner delegation for the active mandate")
         delegation, stored = own
-        active = await self._repo.active_with(self._bot_id, peer_bot_id)
-        if len(active) >= self._limits.sessions_per_pair:
+        if await self._pair_full(peer_bot_id, now):
             raise PermissionError("Too many concurrent sessions with this agent")
         sid = SessionId(self._new_id())
         session = AgentSession(
             id=sid,
             bot_id=self._bot_id,
             peer_bot_id=peer_bot_id,
+            peer_username=peer_username,
             owner_id=self._owner,
             owner_chat_id=self._owner_user,
             mandate_id=stored.id,
@@ -603,10 +618,16 @@ class AgentFlow:
         )
         async with self._lock(sid):
             step = Step(session, stored, self._compile(stored), [], now)
+            self._start_handshake(step)
             self._open_journal(step)
             self._enqueue(step, "hello", self._hello(delegation), chain=delegation_map(delegation))
             await self._persist(step, 0, None)
         return sid
+
+    def _start_handshake(self, step: Step) -> None:
+        step.session = replace(
+            step.session, timers=MappingProxyType({"reply": self._handshake_deadline(step.session)})
+        )
 
     def _open_journal(self, step: Step) -> None:
         session = step.session
@@ -689,7 +710,7 @@ class AgentFlow:
 
     async def _reject_unknown(
         self,
-        peer: int,
+        update: BotMessageUpdate,
         decoded: DecodedEnvelope,
         reason: str,
         supported: tuple[str, ...],
@@ -711,10 +732,11 @@ class AgentFlow:
             ),
             self._key,
         )
+        destination = f"@{update.from_username}" if update.from_username else update.from_bot_id
         try:
-            await self._sender.send_message(peer, text)
-        except SendRejected:
-            logger.warning("agent_send_rejected", sid=str(envelope.sid))
+            await self._sender.send_message(destination, text)
+        except SendRejected as error:
+            logger.warning("agent_send_rejected", sid=str(envelope.sid), reason=str(error))
 
     async def _first_contact(
         self, update: BotMessageUpdate, decoded: DecodedEnvelope, now: datetime, inbound: Inbound
@@ -732,7 +754,7 @@ class AgentFlow:
                 return
             case Rejected(reason=reason, supported=supported):
                 await self._repo.mark(inbound)
-                await self._reject_unknown(update.from_bot_id, decoded, reason, supported, now)
+                await self._reject_unknown(update, decoded, reason, supported, now)
                 return
             case KeyChanged(presented=presented):
                 await self._repo.mark(inbound)
@@ -744,20 +766,20 @@ class AgentFlow:
             return
         if self._human_sessions is not None and await self._human_sessions.get(envelope.sid):
             await self._repo.mark(inbound)
-            await self._reject_unknown(update.from_bot_id, decoded, "session_exists", (), now)
+            await self._reject_unknown(update, decoded, "session_exists", (), now)
             return
         own = await self._delegation(now)
-        active = await self._repo.active_with(self._bot_id, update.from_bot_id)
-        if own is None or len(active) >= self._limits.sessions_per_pair:
+        if own is None or await self._pair_full(update.from_bot_id, now):
             reason = "no_delegation" if own is None else "too_many_sessions"
             await self._repo.mark(inbound)
-            await self._reject_unknown(update.from_bot_id, decoded, reason, (), now)
+            await self._reject_unknown(update, decoded, reason, (), now)
             return
         delegation, stored = own
         session = AgentSession(
             id=envelope.sid,
             bot_id=self._bot_id,
             peer_bot_id=update.from_bot_id,
+            peer_username=update.from_username,
             owner_id=self._owner,
             owner_chat_id=self._owner_user,
             mandate_id=stored.id,
@@ -774,6 +796,7 @@ class AgentFlow:
             peer_seq=1,
         )
         step = Step(session, stored, self._compile(stored), [], now)
+        self._start_handshake(step)
         self._open_journal(step)
         self._journal_event(step, PeerMessage(direction="in", text=update.text))
         self._enqueue(step, "hello", self._hello(delegation), chain=delegation_map(delegation))
@@ -801,7 +824,7 @@ class AgentFlow:
 
         async def refuse(reason: str) -> None:
             await self._repo.mark(inbound)
-            await self._reject_unknown(update.from_bot_id, decoded, reason, (), now)
+            await self._reject_unknown(update, decoded, reason, (), now)
 
         if self._invitations is None or self._human_sessions is None:
             await refuse("invitations_disabled")
@@ -849,6 +872,7 @@ class AgentFlow:
             id=record.id,
             bot_id=self._bot_id,
             peer_bot_id=update.from_bot_id,
+            peer_username=update.from_username,
             owner_id=self._owner,
             owner_chat_id=self._owner_user,
             mandate_id=record.mandate_id,
@@ -935,6 +959,12 @@ class AgentFlow:
         if update.from_bot_id != session.peer_bot_id or session.bot_id != self._bot_id:
             await self._repo.mark(inbound)
             return
+        if session.phase is Phase.HANDSHAKE and now >= self._handshake_deadline(session):
+            await self._repo.mark(inbound)
+            return
+        if session.closed and not session.peer_agent_key:
+            await self._repo.mark(inbound)
+            return
         step = await self._load(session, now)
         base = len(step.events)
         if not session.peer_agent_key:
@@ -943,6 +973,8 @@ class AgentFlow:
         if not decoded.verify(PublicKey.from_bytes(session.peer_agent_key)):
             await self._repo.mark(inbound)
             return
+        if update.from_username:
+            session = replace(session, peer_username=update.from_username)
         step.session = self._acknowledged(session, envelope.ack)
         if envelope.type in RECOVERY_TYPES:
             await self._recovery(step, decoded, inbound, base)
@@ -997,6 +1029,7 @@ class AgentFlow:
             return
         session = replace(
             step.session,
+            peer_username=update.from_username or step.session.peer_username,
             peer_agent_key=result.pin.agent_key,
             peer_delegation_expires=result.delegation.expires_at,
             peer_seq=1,
@@ -1743,16 +1776,19 @@ class AgentFlow:
             await self._answerer.answer_callback(update.callback_id, text)
 
     async def on_command(self, update: MessageUpdate) -> None:
-        parts = (update.text or "").split()
-        if len(parts) != 2 or not parts[1].isdigit():
-            reply = "Использование: /agent <числовой ID бота-агента собеседника>"
+        arguments = " ".join((update.text or "").split()[1:])
+        target = fullmatch(r"([0-9]{1,16})(?: @([A-Za-z0-9_]{5,32}))?", arguments)
+        if target is None or int(target[1]) == 0:
+            reply = "Формат команды — /agent <ID бота> @username"
         else:
             try:
-                await self.open(int(parts[1]), owner_for_user(update.user_id))
+                await self.open(
+                    int(target[1]), owner_for_user(update.user_id), peer_username=target[2]
+                )
             except PermissionError as error:
                 reply = f"Не удалось начать переговоры с агентом: {error}."
             else:
-                reply = "Приглашение отправлено агенту собеседника."
+                reply = "Переговоры с агентом запущены."
         try:
             await self._sender.send_message(update.chat_id, reply)
         except SendRejected:
@@ -1793,6 +1829,11 @@ class AgentFlow:
     async def _tick(self, session: AgentSession, now: datetime) -> None:
         step = await self._load(session, now)
         base = len(step.events)
+        if session.phase is Phase.HANDSHAKE and now >= self._handshake_deadline(session):
+            step.session = replace(session, outbox=())
+            self._apply(step, TimerFired("reply"))
+            await self._persist(step, base, None)
+            return
         resend: list[str] = []
         outbox: list[OutboxItem] = []
         for item in session.outbox:

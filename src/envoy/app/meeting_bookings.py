@@ -5,6 +5,7 @@ from envoy.domain.ids import OwnerId, SessionId
 from envoy.domain.offer import Offer
 
 type Interval = tuple[datetime, datetime]
+type Booking = tuple[OwnerId, SessionId]
 
 
 def meeting_interval(offer: Offer) -> Interval | None:
@@ -26,6 +27,8 @@ class MeetingBookings(Protocol):
 
     async def reserve(self, owner: OwnerId, session: SessionId, interval: Interval) -> bool: ...
 
+    async def reserve_pair(self, first: Booking, second: Booking, interval: Interval) -> bool: ...
+
     async def release(self, owner: OwnerId, session: SessionId) -> None: ...
 
 
@@ -43,12 +46,21 @@ class InMemoryMeetingBookings:
         )
 
     async def reserve(self, owner: OwnerId, session: SessionId, interval: Interval) -> bool:
-        key = owner, session
-        if key in self._bookings:
-            return self._bookings[key] == interval
-        if await self.busy(owner, interval, session):
-            return False
-        self._bookings[key] = interval
+        return await self._reserve(((owner, session),), interval)
+
+    async def reserve_pair(self, first: Booking, second: Booking, interval: Interval) -> bool:
+        return await self._reserve((first, second), interval)
+
+    async def _reserve(self, bookings: tuple[Booking, ...], interval: Interval) -> bool:
+        for owner, session in bookings:
+            existing = self._bookings.get((owner, session))
+            if existing is not None:
+                if existing != interval:
+                    return False
+            elif await self.busy(owner, interval, session):
+                return False
+        for booking in bookings:
+            self._bookings[booking] = interval
         return True
 
     async def release(self, owner: OwnerId, session: SessionId) -> None:

@@ -48,6 +48,7 @@ class AgentSession:
     state: NegotiationState
     deadline: datetime
     created_at: datetime
+    peer_username: str | None = None
     peer_agent_key: bytes = b""
     peer_delegation_expires: datetime | None = None
     my_seq: int = 0
@@ -185,6 +186,7 @@ def encode_session(session: AgentSession) -> bytes:
             "id": session.id,
             "bot_id": session.bot_id,
             "peer_bot_id": session.peer_bot_id,
+            "peer_username": session.peer_username,
             "owner_id": session.owner_id,
             "owner_chat_id": session.owner_chat_id,
             "mandate_id": session.mandate_id,
@@ -245,6 +247,7 @@ def decode_session(data: bytes) -> AgentSession:
         id=SessionId(cast(UUID, raw["id"])),
         bot_id=raw["bot_id"],
         peer_bot_id=raw["peer_bot_id"],
+        peer_username=raw.get("peer_username"),
         owner_id=OwnerId(raw["owner_id"]),
         owner_chat_id=raw["owner_chat_id"],
         mandate_id=MandateId(raw["mandate_id"]),

@@ -64,7 +64,7 @@ class FakeTransport:
 
     async def send_message(
         self,
-        chat_id: int,
+        chat_id: int | str,
         text: str,
         *,
         reply_markup: ReplyMarkup | None = None,
@@ -72,6 +72,8 @@ class FakeTransport:
         thread_id: int | None = None,
         entities: tuple[TextEntity, ...] = (),
     ) -> SentMessage:
+        if isinstance(chat_id, str):
+            raise SendRejected("Unknown chat username")
         message = self._next_message(chat_id, text)
         if entities:
             self.message_entities[message.message_id] = entities

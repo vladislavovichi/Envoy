@@ -11,7 +11,9 @@ from envoy.domain.telegram import BusinessConnection
 from envoy.security.widget_projection import SummaryRow
 
 type LedgerStatus = Literal["new", "in_progress", "done"]
-type JobKind = Literal["escalation_timeout", "session_deadline", "commitment_reminder"]
+type JobKind = Literal[
+    "escalation_timeout", "session_deadline", "commitment_reminder", "shared_meeting"
+]
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,7 @@ class SessionRecord:
     closed_at: datetime | None = None
     agreed_at: datetime | None = None
     dashboard_widget: WidgetRef | None = None
+    shared_with: SessionId | None = None
 
 
 class SessionRepository(Protocol):
@@ -85,6 +88,10 @@ class BusinessConnectionRepository(Protocol):
     async def insert_if_missing(self, connection: BusinessConnection) -> None: ...
     async def get(self, id: str) -> BusinessConnection | None: ...
     async def has_enabled(self, user_id: int, *, require_reply: bool = False) -> bool: ...
+    async def recent_chat(
+        self, owner: int, chat_id: int, since: datetime
+    ) -> BusinessConnection | None: ...
+
     async def touch_chat(self, connection_id: str, chat_id: int, at: datetime) -> None: ...
     async def last_incoming_at(self, connection_id: str, chat_id: int) -> datetime | None: ...
 

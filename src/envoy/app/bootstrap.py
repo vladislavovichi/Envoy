@@ -106,7 +106,7 @@ class QueuedSender:
 
     async def send_message(
         self,
-        chat_id: int,
+        chat_id: int | str,
         text: str,
         *,
         reply_markup: ReplyMarkup | None = None,

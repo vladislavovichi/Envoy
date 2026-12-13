@@ -479,8 +479,12 @@ def transition(state: NegotiationState, event: ProtocolEvent) -> Transition:
     if state.phase is Phase.HANDSHAKE:
         if isinstance(event, Opened):
             if event.private:
-                return Transition(replace(state, phase=Phase.PRIVACY), (Schedule("privacy"),))
-            return Transition(replace(state, phase=Phase.NEGOTIATING))
+                return Transition(
+                    replace(state, phase=Phase.PRIVACY), (Cancel("reply"), Schedule("privacy"))
+                )
+            return Transition(replace(state, phase=Phase.NEGOTIATING), (Cancel("reply"),))
+        if event == TimerFired("reply"):
+            return _close(state, Phase.CLOSED, "expired")
         return _ignore(state, "handshake_pending")
     if state.terminal:
         return _settled(state, event)

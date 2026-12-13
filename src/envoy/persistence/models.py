@@ -71,6 +71,7 @@ class SessionRow(Base):
     deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     agreed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    shared_with: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
     dashboard_chat_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     dashboard_message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     dashboard_version: Mapped[int | None] = mapped_column(Integer, nullable=True)

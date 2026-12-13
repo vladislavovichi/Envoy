@@ -1,6 +1,6 @@
 import json
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from aiohttp import web
@@ -366,5 +366,122 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
 
         await publish(f"{end}/2026-12-03T11:30:00+00:00")
         assert await pipeline.session_flow.open(connection, 3, driver.next_id()) is not None
+    finally:
+        await driver.app.close()
+
+
+@pytest.mark.parametrize(
+    "scenario", ["mirror_first", "owner_first", "unshared_chat", "confirm", "no_common"]
+)
+async def test_shared_business_meeting(scenario: str) -> None:
+    await shared_business_meeting(
+        build(start=MEETING_START, model=ScriptedLanguageModel()), scenario
+    )
+
+
+async def test_shared_business_meeting_uses_postgres(pg_url, pg_session_factory) -> None:
+    driver = build(
+        start=MEETING_START,
+        model=ScriptedLanguageModel(),
+        journal_store="postgres",
+        database_url=pg_url,
+    )
+    await shared_business_meeting(driver, "owner_first")
+
+
+async def shared_business_meeting(driver: Driver, scenario: str) -> None:
+    peer_connection = "peer-connection"
+    start = "2026-12-03T10:00:00+00:00"
+    end = "2026-12-03T11:00:00+00:00"
+    try:
+        pipeline = driver.app.pipeline
+        stores = pipeline.stores
+        for user, connection, places in (
+            (OWNER, CONNECTION, ["библиотека", "офис"]),
+            (
+                COUNTERPART,
+                peer_connection,
+                ["кафе"] if scenario == "no_common" else ["кафе", "офис"],
+            ),
+        ):
+            mandate = build_meeting_mandate(
+                MandateDraftWire(
+                    template="meeting",
+                    time_slots=[f"{start}/{end}"],
+                    places=places,
+                    confirm_before_agreeing=scenario == "confirm" and user == COUNTERPART,
+                ),
+                "UTC",
+            )
+            draft = await stores.mandates.save_draft(owner_for_user(user), mandate, b"m" * 32)
+            await stores.mandates.activate(draft.id, b"signature")
+            await driver.feed(
+                BusinessConnectionUpdate(
+                    driver.next_id(), BusinessConnection(connection, user, user)
+                )
+            )
+        await driver.feed(
+            CallbackUpdate(
+                driver.next_id(), "pay-shared", COUNTERPART, COUNTERPART, 1, "personal:pay"
+            )
+        )
+
+        command = BusinessMessageUpdate(
+            driver.next_id(), CONNECTION, COUNTERPART, OWNER, text="/envoy"
+        )
+        mirror = BusinessMessageUpdate(
+            driver.next_id(), peer_connection, OWNER, OWNER, text="/envoy"
+        )
+        if scenario == "unshared_chat":
+            await driver.business(COUNTERPART, "Привет")
+            await driver.feed(command)
+        else:
+            for update in (mirror, command) if scenario == "mirror_first" else (command, mirror):
+                await driver.feed(update)
+        await driver.feed(command)
+        assert not driver.counterpart_texts()
+
+        clock = pipeline.steps.clock
+        assert isinstance(clock, FixedClock)
+        clock.advance(timedelta(seconds=4))
+        await driver.app.runtime.run_due_jobs()
+        await driver.app.runtime.run_due_jobs()
+
+        first = await stores.sessions.find_active(CONNECTION, COUNTERPART)
+        second = await stores.sessions.find_active(peer_connection, OWNER)
+        if scenario == "unshared_chat":
+            assert first is not None
+            assert first.shared_with is None
+            assert second is None
+            assert any("Когда и где" in text for text in driver.counterpart_texts())
+            return
+        if scenario in ("confirm", "no_common"):
+            assert first is None
+            assert second is None
+            assert not driver.counterpart_texts()
+            assert "автоматически не удалось" in driver.transport.sent[-1].message.text
+            return
+        assert first is not None
+        assert second is not None
+        assert first.shared_with == second.id
+        assert second.shared_with == first.id
+        left = await pipeline.execution.upcoming(owner_for_user(OWNER))
+        right = await pipeline.execution.upcoming(owner_for_user(COUNTERPART))
+        assert len(left) == len(right) == 1
+        assert left[0]["place"] == right[0]["place"] == "офис"
+        assert left[0]["start"] == right[0]["start"] == start
+        assert left[0]["end"] == right[0]["end"] == end
+        assert len(driver.counterpart_texts()) == 1
+        assert "Договорились" in driver.counterpart_texts()[0]
+        assert "библиотека" not in driver.counterpart_texts()[0]
+        assert "кафе" not in driver.counterpart_texts()[0]
+
+        await driver.feed(
+            BusinessMessageUpdate(
+                driver.next_id(), peer_connection, OWNER, COUNTERPART, text="/stop"
+            )
+        )
+        assert await pipeline.execution.upcoming(owner_for_user(OWNER)) == []
+        assert await pipeline.execution.upcoming(owner_for_user(COUNTERPART)) == []
     finally:
         await driver.app.close()
