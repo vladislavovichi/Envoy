@@ -9,9 +9,10 @@ from envoy.app.meeting_bookings import Booking, MeetingBookings, meeting_interva
 from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
 from envoy.app.personal_plan import PersonalAccess, PersonalPlans
 from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
-from envoy.app.renderer import MessageRenderer
+from envoy.app.renderer import REPLY_PERMISSION, MessageRenderer
 from envoy.app.session_flow import SessionFlow, session_id_for
 from envoy.app.steps import SessionContext, SessionSteps
+from envoy.app.window import REPLY_WINDOW
 from envoy.domain.canonical import decode
 from envoy.domain.events import (
     Decided,
@@ -27,16 +28,11 @@ from envoy.domain.session import SessionState, SessionView
 from envoy.domain.telegram import BusinessConnection, BusinessMessageUpdate
 from envoy.mandate.compiler import CompiledMandate
 from envoy.mandate.ports import StoredMandate
-from envoy.security.authorizer import Action, Allow, AuthContext, Authorizer
+from envoy.security.authorizer import Action, Allow, AuthContext, Authorizer, Escalate
 from envoy.telegram.ports import SendRejected
 
 logger = structlog.get_logger()
 MIRROR_WAIT = timedelta(seconds=3)
-MIRROR_SKEW = timedelta(seconds=5)
-NO_AGREEMENT = (
-    "Согласовать встречу автоматически не удалось. "
-    "Проверьте условия и разрешение согласовывать без подтверждения."
-)
 
 
 class MeetingRequest(BaseModel):
@@ -61,12 +57,15 @@ def pair_id(user_id: int, chat_id: int) -> SessionId:
     return session_id_for("shared-meeting", first, second)
 
 
-def _common_offer(left: AuthContext, right: AuthContext, authorizer: Authorizer) -> Offer | None:
+def _common_offer(
+    left: AuthContext, right: AuthContext, authorizer: Authorizer
+) -> tuple[Offer | None, bool]:
     own, peer = left.mandate, right.mandate
     own_values, peer_values = own.utility.table(), peer.utility.table()
     own_mask, peer_mask = own.constraints.mask().ravel(), peer.constraints.mask()
     best: Offer | None = None
     best_score = (-1.0, -1.0)
+    needs_confirmation = False
     for i, feasible in enumerate(own_mask):
         if not feasible:
             continue
@@ -80,9 +79,15 @@ def _common_offer(left: AuthContext, right: AuthContext, authorizer: Authorizer)
         if score[0] < 0 or score <= best_score:
             continue
         action = Action("accept_offer", offer=offer)
-        if all(isinstance(authorizer.authorize(action, side), Allow) for side in (left, right)):
+        verdicts = tuple(authorizer.authorize(action, side) for side in (left, right))
+        if all(isinstance(verdict, Allow) for verdict in verdicts):
             best, best_score = offer, score
-    return best
+        elif all(
+            isinstance(verdict, Allow) or verdict == Escalate("confirm_action")
+            for verdict in verdicts
+        ):
+            needs_confirmation = True
+    return best, needs_confirmation
 
 
 class SharedMeetingFlow:
@@ -110,8 +115,6 @@ class SharedMeetingFlow:
 
     async def defer(self, update: BusinessMessageUpdate, limit: int | None) -> bool:
         if update.chat_id <= 0 or update.chat_id == update.user_id:
-            return False
-        if not await self._connections.has_enabled(update.chat_id, require_reply=True):
             return False
         if self._access is not None and not await self._access.allows(update.chat_id):
             return False
@@ -191,14 +194,18 @@ class SharedMeetingFlow:
     async def _prepare(self, job: Job, request: MeetingRequest) -> None:
         steps = self._steps
         connection = await self._connections.get(request.connection)
-        if connection is None or not connection.can_reply:
+        if connection is None:
+            return
+        if not connection.can_reply:
+            await self._notice(connection, REPLY_PERMISSION)
             return
         if self._access is not None and not await self._access.allows(request.initiator):
             return
         peer = await self._connections.recent_chat(
-            request.counterpart, request.initiator, job.run_at - MIRROR_WAIT - MIRROR_SKEW
+            request.counterpart, request.initiator, steps.clock.now() - REPLY_WINDOW
         )
         if peer is None:
+            logger.info("shared_meeting_fallback", sid=str(job.session), reason="peer_chat_unseen")
             await self._sessions.open(
                 connection, request.counterpart, request.cause, active_limit=request.active_limit
             )
@@ -213,7 +220,7 @@ class SharedMeetingFlow:
             or left.mandate.template != "meeting"
             or right.mandate.template != "meeting"
         ):
-            await self._notice(connection, NO_AGREEMENT)
+            await self._notice(connection, "У одного из участников нет активных условий встречи.")
             return
         if await self._has_active(connection, peer):
             await self._notice(connection, "В этом чате уже есть активная встреча или переговоры.")
@@ -240,13 +247,20 @@ class SharedMeetingFlow:
             )
             return
         view = SessionView(state=SessionState.NEGOTIATING, disclosed=True)
-        offer = _common_offer(
+        offer, needs_confirmation = _common_offer(
             AuthContext(view, own, request.counterpart, now, True),
             AuthContext(view, other, request.initiator, now, True),
             steps.authorizer,
         )
         if offer is None:
-            await self._notice(connection, NO_AGREEMENT)
+            await self._notice(
+                connection,
+                (
+                    "Общий вариант требует ручного подтверждения по условиям одного из участников."
+                    if needs_confirmation
+                    else "Нет общего варианта с учётом времени, места и условий обоих участников."
+                ),
+            )
             return
         agreement = MeetingAgreement(
             **request.model_dump(),
@@ -319,7 +333,9 @@ class SharedMeetingFlow:
         if left_record is None and right_record is None:
             if not await self._still_authorized(agreement, left, right):
                 await self._release(agreement)
-                await self._notice(left, NO_AGREEMENT)
+                await self._notice(
+                    left, "Условия или доступность участников изменились. Повторите /envoy."
+                )
                 return
             interval = meeting_interval(offer)
             if (
@@ -327,7 +343,7 @@ class SharedMeetingFlow:
                 or interval[0] <= steps.clock.now()
                 or not await self._bookings.reserve_pair(first, second, interval)
             ):
-                await self._notice(left, NO_AGREEMENT)
+                await self._notice(left, "Выбранное время уже недоступно. Повторите /envoy.")
                 return
         first_ctx = await self._record(
             left_record

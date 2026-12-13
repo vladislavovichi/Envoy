@@ -371,7 +371,17 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
 
 
 @pytest.mark.parametrize(
-    "scenario", ["mirror_first", "owner_first", "unshared_chat", "confirm", "no_common"]
+    "scenario",
+    [
+        "mirror_first",
+        "owner_first",
+        "recent_peer_chat",
+        "peer_connection_late",
+        "expired_peer_chat",
+        "unshared_chat",
+        "confirm",
+        "no_common",
+    ],
 )
 async def test_shared_business_meeting(scenario: str) -> None:
     await shared_business_meeting(
@@ -396,6 +406,9 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
     try:
         pipeline = driver.app.pipeline
         stores = pipeline.stores
+        clock = pipeline.steps.clock
+        assert isinstance(clock, FixedClock)
+        peer = BusinessConnection(peer_connection, COUNTERPART, COUNTERPART)
         for user, connection, places in (
             (OWNER, CONNECTION, ["библиотека", "офис"]),
             (
@@ -415,11 +428,12 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             )
             draft = await stores.mandates.save_draft(owner_for_user(user), mandate, b"m" * 32)
             await stores.mandates.activate(draft.id, b"signature")
-            await driver.feed(
-                BusinessConnectionUpdate(
-                    driver.next_id(), BusinessConnection(connection, user, user)
+            if scenario != "peer_connection_late" or user == OWNER:
+                await driver.feed(
+                    BusinessConnectionUpdate(
+                        driver.next_id(), BusinessConnection(connection, user, user)
+                    )
                 )
-            )
         await driver.feed(
             CallbackUpdate(
                 driver.next_id(), "pay-shared", COUNTERPART, COUNTERPART, 1, "personal:pay"
@@ -432,24 +446,34 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
         mirror = BusinessMessageUpdate(
             driver.next_id(), peer_connection, OWNER, OWNER, text="/envoy"
         )
-        if scenario == "unshared_chat":
+        if scenario in ("unshared_chat", "expired_peer_chat"):
+            if scenario == "expired_peer_chat":
+                await stores.connections.touch_chat(
+                    peer_connection, OWNER, clock.now() - timedelta(hours=25)
+                )
             await driver.business(COUNTERPART, "Привет")
             await driver.feed(command)
+        elif scenario == "recent_peer_chat":
+            await driver.feed(replace(mirror, text="Привет"))
+            clock.advance(timedelta(minutes=1))
+            await driver.feed(command)
+        elif scenario == "peer_connection_late":
+            await driver.feed(command)
+            await driver.feed(BusinessConnectionUpdate(driver.next_id(), peer))
+            await driver.feed(mirror)
         else:
             for update in (mirror, command) if scenario == "mirror_first" else (command, mirror):
                 await driver.feed(update)
         await driver.feed(command)
         assert not driver.counterpart_texts()
 
-        clock = pipeline.steps.clock
-        assert isinstance(clock, FixedClock)
         clock.advance(timedelta(seconds=4))
         await driver.app.runtime.run_due_jobs()
         await driver.app.runtime.run_due_jobs()
 
         first = await stores.sessions.find_active(CONNECTION, COUNTERPART)
         second = await stores.sessions.find_active(peer_connection, OWNER)
-        if scenario == "unshared_chat":
+        if scenario in ("unshared_chat", "expired_peer_chat"):
             assert first is not None
             assert first.shared_with is None
             assert second is None
@@ -459,7 +483,10 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             assert first is None
             assert second is None
             assert not driver.counterpart_texts()
-            assert "автоматически не удалось" in driver.transport.sent[-1].message.text
+            expected = (
+                "требует ручного подтверждения" if scenario == "confirm" else "Нет общего варианта"
+            )
+            assert expected in driver.transport.sent[-1].message.text
             return
         assert first is not None
         assert second is not None
