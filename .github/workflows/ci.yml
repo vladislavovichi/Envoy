@@ -379,7 +379,11 @@ jobs:
           umask 077
           ssh_dir="$(mktemp -d)"
           trap 'rm -rf -- "$ssh_dir"' EXIT
-          printf '%s\n' "$VPS_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "${VPS_SSH_KEY//$'\r'/}" > "$ssh_dir/key"
+          if ! ssh-keygen -y -P '' -f "$ssh_dir/key" >/dev/null 2>&1; then
+            echo '::error::Set VPS_SSH_KEY in the production environment to the full multiline private SSH key without a passphrase.'
+            exit 1
+          fi
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
           {
             printf 'set -- %q %q %q\n' --update "$GITHUB_REF_NAME" "$VPS_ENVOY_DIR"
