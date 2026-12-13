@@ -26,7 +26,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
   let selected = "";
   let zone = timezone.value.trim();
   const node = element("section", undefined, { class: "availability", "aria-labelledby": "availability-title" });
-  const title = element("h1", "Доступность", { id: "availability-title" });
+  const title = element("h2", "Доступность", { id: "availability-title" });
   const nav = element("div", undefined, { class: "week-nav" });
   const range = element("p", undefined, { "aria-live": "polite", "aria-atomic": "true" });
   function weekButton(direction: number, label: string) {
@@ -42,7 +42,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
   nav.append(weekButton(-1, "Предыдущая неделя"), range, weekButton(1, "Следующая неделя"));
   const strip = element("div", undefined, { class: "week-strip" });
   const listHeader = element("div", undefined, { class: "availability-header" });
-  const listTitle = element("h2");
+  const listTitle = element("h3");
   const zoneLabel = button("", "zone-button");
   zoneLabel.onclick = () => {
     timezone.closest("details")!.open = true;

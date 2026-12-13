@@ -156,7 +156,7 @@ async function start(root: HTMLElement): Promise<void> {
   }
 
   const editor = element("div", undefined, { class: "app-screen" });
-  root.replaceChildren(editor);
+  const viewport = element("div", undefined, { class: "app-views" });
   const { secure, device } = stores(telegram);
   const drafts = new DraftStore(device, secure);
   const entry = new URLSearchParams(location.search).get("view");
@@ -171,22 +171,28 @@ async function start(root: HTMLElement): Promise<void> {
     await editorLoad;
   }
   const tabs = element("nav", undefined, { class: "app-tabs", "aria-label": "Разделы Envoy" });
-  const profile = element("section", undefined, { class: "content" });
+  const profile = element("section", undefined, { class: "content profile-panel" });
   const user = telegram.initDataUnsafe?.user;
   const name = [user?.first_name, user?.last_name].filter(Boolean).join(" ");
-  const initials = [user?.first_name, user?.last_name].map(part => part?.[0]).join("").toUpperCase();
+  const initials = [user?.first_name, user?.last_name]
+    .map(part => Array.from(part?.trim() ?? "")[0]).join("").toUpperCase();
+  const identity = element("div", undefined, { class: "profile-identity" });
+  const avatar = element("span", initials, { class: "profile-avatar", "aria-hidden": "true" });
+  if (!initials) avatar.append(icon("person", 24));
+  const account = element("div");
+  account.append(element("h2", name || "Пользователь Telegram"));
+  if (user?.username) account.append(element("p", "@" + user.username, { class: "muted" }));
+  identity.append(avatar, account);
   const connection = disclosure("Яндекс Календарь");
   connection.ontoggle = () => {
     if (!connection.open) return;
     connection.ontoggle = null;
-    const loading = element("p", "Проверяем подключение…", { role: "status" });
+    const loading = element("p", "Проверяем подключение…", { role: "status", class: "notice" });
     connection.append(loading);
     void showCalendar(connection, loading, api);
   };
-  profile.append(element("h1", "Профиль", { class: "page-header" }),
-    element("h2", name || "Пользователь Telegram"), connection);
-  if (user?.username) connection.before(element("p", "@" + user.username, { class: "muted" }));
-  const meetings = meetingsPanel(api, initials, () => select(editor), () => select(profile));
+  profile.append(element("h1", "Профиль", { class: "page-header" }), identity, connection);
+  const meetings = meetingsPanel(api, () => select(editor));
   const views: { label: string; panel: HTMLElement; tab: HTMLButtonElement }[] = [];
   let selected: HTMLElement | undefined;
 
@@ -197,7 +203,7 @@ async function start(root: HTMLElement): Promise<void> {
     tab.onclick = () => select(panel);
     tabs.append(tab);
     panel.hidden = true;
-    root.append(panel);
+    viewport.append(panel);
     views.push({ label, panel, tab });
   }
 
@@ -209,12 +215,12 @@ async function start(root: HTMLElement): Promise<void> {
       view.tab.setAttribute("aria-pressed", String(active));
       if (active) document.title = `Envoy · ${view.label}`;
     }
-    window.scrollTo(0, 0);
+    viewport.scrollTop = 0;
     if (panel === editor) void openEditor();
     if (panel === meetings.panel) void meetings.load();
   }
 
-  root.prepend(tabs);
+  root.replaceChildren(viewport, tabs);
   addView("Встречи", meetings.panel, "calendar");
   addView("Условия", editor, "tune");
   addView("Профиль", profile, "person");
@@ -307,8 +313,6 @@ async function showEditor(
   active.append(activeVersion, refresh);
   const activeDetails = disclosure("Действующие условия");
   activeDetails.classList.add("active-details");
-  root.classList.add("meeting-screen");
-  header.remove();
   const controls = element("footer", undefined, { class: "action-bar" });
   const controlContent = element("div", undefined, { class: "action-content" });
   const feedback = element("p", draftProblem, { class: "feedback", role: "status" });
@@ -652,7 +656,7 @@ async function showEditor(
     });
   }
   renderStatus(initial);
-  content.prepend(editor.node, active, activeDetails, security, agent);
+  header.after(editor.node, active, activeDetails, security, agent);
   root.append(controls, dialog);
   return syncPreferences;
 }
