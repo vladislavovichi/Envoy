@@ -1,3 +1,4 @@
+from collections import deque
 from collections.abc import Callable
 from datetime import datetime
 from uuid import UUID, uuid5
@@ -38,7 +39,13 @@ from envoy.domain.session import SessionState
 from envoy.domain.telegram import BusinessConnection, BusinessMessageUpdate, CallbackUpdate
 from envoy.engine.engine import Accept, Counter, NegotiationEngine
 from envoy.execution.checklist import meeting_time
-from envoy.llm.translator import IssueDescriptor, TranslationFailed, Translator
+from envoy.llm.translator import (
+    ConversationTurn,
+    IssueDescriptor,
+    NegotiationContext,
+    TranslationFailed,
+    Translator,
+)
 from envoy.llm.validation import validate_intent
 from envoy.mandate.compiler import CompiledMandate
 from envoy.mandate.schema import DatetimeIssue
@@ -57,6 +64,8 @@ from envoy.telegram.ports import (
 logger = structlog.get_logger()
 SESSION_NAMESPACE = UUID("2b0c8e4f-9a61-4d7e-8f35-6c1d0a9e7b52")
 UNCLEAR_LIMIT = 3
+CONTEXT_TURNS = 8
+CONTEXT_TURN_CHARS = 512
 CLOSING_REASONS = {"escalation_timeout", "session_deadline"}
 
 type EngineFactory = Callable[[CompiledMandate], NegotiationEngine]
@@ -468,7 +477,14 @@ class SessionFlow:
         except SendRejected:
             await self._park(ctx, decided.cause)
             return
-        await self._steps.append(ctx, Delivered(cause=decided.cause, message_id=message.message_id))
+        await self._steps.append(
+            ctx,
+            Delivered(
+                cause=decided.cause,
+                message_id=message.message_id,
+                text=text if decided.kind in ("send_offer", "ask_clarification") else None,
+            ),
+        )
         await self._after_delivery(ctx, decided)
 
     async def _park(self, ctx: SessionContext, cause: int) -> None:
@@ -494,6 +510,10 @@ class SessionFlow:
 
     async def flush_undelivered(self, record: SessionRecord) -> None:
         ctx = await self._steps.load(record)
+        await self._flush_undelivered(ctx)
+
+    async def _flush_undelivered(self, ctx: SessionContext) -> None:
+        record = ctx.record
         if ctx.view.state in (SessionState.INIT, SessionState.CLOSED):
             return
         await self.recover_resolution(ctx)
@@ -540,14 +560,35 @@ class SessionFlow:
             await self._on_counterpart(record, update)
             await self.present(record)
 
+    def _negotiation_context(self, ctx: SessionContext, cause: int) -> NegotiationContext:
+        history: deque[ConversationTurn] = deque(maxlen=CONTEXT_TURNS)
+        decisions: dict[int, Decided] = {}
+        active_offer = None
+        last_question = None
+        for event in ctx.events:
+            match event:
+                case IntentParsed() if event.cause == cause:
+                    break
+                case IntentParsed(text=str() as text):
+                    history.append({"speaker": "counterpart", "text": text[:CONTEXT_TURN_CHARS]})
+                case Decided(verdict="allow", kind="send_offer" | "ask_clarification"):
+                    decisions[event.cause] = event
+                case Delivered() if (decision := decisions.get(event.cause)) is not None:
+                    text = event.text if event.text is not None else self._text(ctx, decision)
+                    history.append({"speaker": "envoy", "text": text[:CONTEXT_TURN_CHARS]})
+                    active_offer = decision.offer
+                    last_question = text if decision.kind == "ask_clarification" else None
+        return NegotiationContext(tuple(history), last_question, active_offer)
+
     async def _on_counterpart(self, record: SessionRecord, update: BusinessMessageUpdate) -> None:
-        await self.flush_undelivered(record)
         ctx = await self._steps.load(record)
+        cause = update.update_id
+        conversation = self._negotiation_context(ctx, cause)
+        await self._flush_undelivered(ctx)
         if ctx.view.state is not SessionState.NEGOTIATING or not ctx.view.disclosed:
             return
         if not await self._refresh_calendar(ctx):
             return
-        cause = update.update_id
         parsed = ctx.find(IntentParsed, cause)
         if parsed is None:
             if ctx.find(Escalated, cause) is not None:
@@ -568,6 +609,7 @@ class SessionFlow:
                     self._steps.clock.now(),
                     self._timezone,
                     previous=ctx.view.partial,
+                    context=conversation,
                 )
             except TranslationFailed:
                 await self._steps.append(ctx, Escalated(cause=cause, reason="translator_failed"))
@@ -575,16 +617,24 @@ class SessionFlow:
                     record, self._messages.owner_notice("translator_failed")
                 )
                 return
-            parsed = IntentParsed(cause=cause, intent=validate_intent(intent, ctx.compiled.grid))
+            parsed = IntentParsed(
+                cause=cause,
+                intent=validate_intent(intent, ctx.compiled.grid),
+                text=(
+                    (update.text or "")[:CONTEXT_TURN_CHARS]
+                    if not isinstance(intent, OffTopic)
+                    else None
+                ),
+            )
             await self._steps.append(ctx, parsed)
         logger.info("negotiation_intent_validated", intent=type(parsed.intent).__name__)
-        action = await self._action_for(ctx, cause, parsed)
+        action = await self._action_for(ctx, cause, parsed, conversation.active_offer)
         logger.info("negotiation_action_selected", action=action.kind if action else None)
         if action is not None:
             await self._act(ctx, cause, action)
 
     async def _action_for(
-        self, ctx: SessionContext, cause: int, parsed: IntentParsed
+        self, ctx: SessionContext, cause: int, parsed: IntentParsed, active_offer: Offer | None
     ) -> Action | None:
         view = ctx.view
         match parsed.intent:
@@ -603,15 +653,15 @@ class SessionFlow:
                 return Action("ask_clarification", missing=ctx.compiled.grid.ids)
             case OffTopic():
                 return None
-            case AcceptIntent() if view.last_outgoing is None:
+            case AcceptIntent() if active_offer is None:
                 return Action("ask_clarification", missing=ctx.compiled.grid.ids)
             case AcceptIntent() | OutsideOptions():
                 if (
                     isinstance(parsed.intent, AcceptIntent)
-                    and view.last_outgoing is not None
-                    and ctx.compiled.constraints.is_feasible(view.last_outgoing)
+                    and active_offer is not None
+                    and ctx.compiled.constraints.is_feasible(active_offer)
                 ):
-                    return Action("accept_offer", view.last_outgoing)
+                    return Action("accept_offer", active_offer)
                 replacement = self._engines(ctx.compiled).decide(
                     None, view.history, view.round, own_history=view.own_history
                 )
