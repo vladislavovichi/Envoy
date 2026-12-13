@@ -332,6 +332,12 @@ class PgBusinessConnectionRepository:
         self._sessions = sessions
 
     async def upsert(self, connection: BusinessConnection) -> None:
+        await self._save(connection, overwrite=True)
+
+    async def insert_if_missing(self, connection: BusinessConnection) -> None:
+        await self._save(connection, overwrite=False)
+
+    async def _save(self, connection: BusinessConnection, *, overwrite: bool) -> None:
         values = {
             "id": connection.id,
             "owner_user_id": connection.owner_user_id,
@@ -340,13 +346,15 @@ class PgBusinessConnectionRepository:
             "enabled": connection.enabled,
         }
         statement = insert(BusinessConnectionRow).values(**values)
-        async with self._sessions.begin() as db:
-            await db.execute(
-                statement.on_conflict_do_update(
-                    index_elements=[BusinessConnectionRow.id],
-                    set_={key: value for key, value in values.items() if key != "id"},
-                )
+        if overwrite:
+            statement = statement.on_conflict_do_update(
+                index_elements=[BusinessConnectionRow.id],
+                set_={key: value for key, value in values.items() if key != "id"},
             )
+        else:
+            statement = statement.on_conflict_do_nothing(index_elements=[BusinessConnectionRow.id])
+        async with self._sessions.begin() as db:
+            await db.execute(statement)
 
     async def get(self, id: str) -> BusinessConnection | None:
         async with self._sessions() as db:

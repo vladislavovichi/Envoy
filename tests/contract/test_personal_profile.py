@@ -183,7 +183,7 @@ async def test_admin_directory_and_revocation_survive_restart(pg_session_factory
     await store.remember(2, "Анна", "anna")
     await store.remember(2, "Аня", "anna_new")
     await store.remember(3, "Борис", None)
-    assert await store.set_admin(2, True)
+    assert await store.set_access(2, True, role="admin")
     access = PersonalAccess(
         PgSubscriptions(pg_session_factory), frozenset({1}), FixedClock(NOW), store
     )
@@ -193,8 +193,8 @@ async def test_admin_directory_and_revocation_survive_restart(pg_session_factory
     assert await reopened.has_admin(2)
     admins = await reopened.users(True, "anna", frozenset({1}), 0)
     assert [(u.user_id, u.name, u.username) for u in admins] == [(2, "Аня", "anna_new")]
-    assert not await reopened.set_admin(99, True)
-    assert await reopened.set_admin(2, False)
+    assert not await reopened.set_access(99, True, role="admin")
+    assert await reopened.set_access(2, False, role="admin")
     assert not await access.is_admin(2)
     assert not await access.redeem_admin_invite(3, invitation)
     assert [u.user_id for u in await store.users(False, "", frozenset(), 2)] == [3]
@@ -207,3 +207,28 @@ async def test_reset_invites_from_all_issuers(pg_session_factory):
     await store.reset_invites()
     assert not await store.redeem(b"a" * 32, 3, NOW)
     assert not await store.redeem(b"b" * 32, 4, NOW)
+
+
+async def test_directory_can_grant_and_revoke_after_partial_restore(pg_session_factory):
+    from envoy.persistence.models import BusinessConnectionRow, PersonalAdminRow, SubscriptionRow
+
+    store = PgAdminInvites(pg_session_factory)
+    async with pg_session_factory.begin() as session:
+        session.add(PersonalAdminRow(user_id=55))
+        session.add(SubscriptionRow(user_id=56, balance=0))
+        for key, owner in (("one", 57), ("two", 57), ("three", 56)):
+            session.add(
+                BusinessConnectionRow(
+                    id=key, owner_user_id=owner, user_chat_id=owner, rights={}, enabled=True
+                )
+            )
+    assert [u.user_id for u in await store.users(True, "", frozenset(), 0)] == [55]
+    assert [u.user_id for u in await store.users(False, "", frozenset(), 0)] == [56, 57]
+    assert [u.user_id for u in await store.users(False, "57", frozenset(), 56)] == [57]
+    assert not await store.users(False, "", frozenset({56, 57}), 0)
+    assert await store.set_access(55, False, role="admin")
+    assert not await store.has_admin(55)
+    assert await store.set_access(57, True, role="admin")
+    assert await store.has_admin(57)
+    assert [u.user_id for u in await store.users(False, "", frozenset(), 0)] == [55, 56]
+    assert not await store.set_access(999, True, role="admin")

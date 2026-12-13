@@ -222,19 +222,20 @@ def _map(raw: dict[str, Any], received_at: datetime) -> Update:
         )
     connection = raw.get("business_connection")
     if isinstance(connection, dict):
-        rights = {str(key): bool(value) for key, value in (connection.get("rights") or {}).items()}
-        rights.setdefault("can_reply", bool(connection.get("can_reply")))
-        return BusinessConnectionUpdate(
-            update_id,
-            BusinessConnection(
-                id=str(connection["id"]),
-                owner_user_id=int(connection["user"]["id"]),
-                user_chat_id=int(connection["user_chat_id"]),
-                rights=rights,
-                enabled=bool(connection.get("is_enabled", False)),
-            ),
-        )
+        return BusinessConnectionUpdate(update_id, map_business_connection(connection))
     return UnsupportedUpdate(update_id)
+
+
+def map_business_connection(connection: dict[str, Any]) -> BusinessConnection:
+    rights = {str(key): bool(value) for key, value in (connection.get("rights") or {}).items()}
+    rights.setdefault("can_reply", bool(connection.get("can_reply")))
+    return BusinessConnection(
+        id=str(connection["id"]),
+        owner_user_id=int(connection["user"]["id"]),
+        user_chat_id=int(connection["user_chat_id"]),
+        rights=rights,
+        enabled=connection.get("is_enabled") is True,
+    )
 
 
 def map_update(raw: dict[str, Any], received_at: datetime | None = None) -> Update:
