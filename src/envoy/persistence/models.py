@@ -210,6 +210,7 @@ class ProtocolEvidenceRow(Base):
 
 
 class OwnerKeyRow(Base):
+    recovery_key: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     __tablename__ = "owner_keys"
     owner_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     public_key: Mapped[bytes] = mapped_column(LargeBinary)

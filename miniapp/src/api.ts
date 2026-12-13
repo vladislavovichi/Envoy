@@ -2,6 +2,8 @@ import type { SigningChallenge } from "./crypto";
 
 export interface ActiveStatus {
   enrolled: boolean;
+  owner_key?: string | null;
+  recovery_key?: string | null;
   mandate: { id: string; version: number; attestation: string; expires_at?: string; body: Record<string, unknown> } | null;
   delegation: { mandate_id: string; version: number; expires_at: string } | null;
 }

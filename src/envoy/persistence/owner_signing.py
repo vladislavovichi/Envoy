@@ -3,7 +3,7 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import Any, cast
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -13,7 +13,9 @@ from envoy.app.owner_signing import (
     EnrollKey,
     Mutation,
     NoMutation,
+    RecoverOwner,
     RevokeDelegations,
+    SetRecovery,
     SigningRejected,
     StoredChallenge,
     StoreDelegation,
@@ -54,6 +56,11 @@ class PgOwnerSigningStore:
             row = await db.get(OwnerKeyRow, owner)
             return None if row is None else row.public_key
 
+    async def recovery_key(self, owner: OwnerId) -> bytes | None:
+        async with self._sessions() as db:
+            row = await db.get(OwnerKeyRow, owner)
+            return None if row is None else row.recovery_key
+
     async def put_challenge(self, challenge: StoredChallenge) -> None:
         async with self._sessions.begin() as db:
             inserted = await db.scalar(
@@ -89,6 +96,24 @@ class PgOwnerSigningStore:
                 stored = await db.get(OwnerKeyRow, owner, with_for_update=True)
                 if stored is None or stored.public_key != key:
                     raise SigningRejected("already_enrolled")
+            case SetRecovery() | RecoverOwner():
+                stored = await db.get(OwnerKeyRow, mutation.owner, with_for_update=True)
+                if stored is None or stored.public_key != mutation.current:
+                    raise SigningRejected("stale_key")
+                if isinstance(mutation, SetRecovery):
+                    if stored.recovery_key is not None:
+                        raise SigningRejected("recovery_exists")
+                    stored.recovery_key = mutation.public_key
+                else:
+                    if stored.recovery_key != mutation.recovery_key:
+                        raise SigningRejected("bad_recovery")
+                    stored.public_key = mutation.public_key
+                    stored.recovery_key = None
+                    await db.execute(
+                        update(OwnerDelegationRow)
+                        .where(OwnerDelegationRow.owner_id == mutation.owner)
+                        .values(revoked=True)
+                    )
             case ActivateMandate():
                 try:
                     await self._mandates.activate_signed_in(
@@ -141,6 +166,14 @@ class PgOwnerSigningStore:
         now: datetime,
     ) -> StoredChallenge:
         async with self._sessions.begin() as db:
+            # Serialize by owner before locking individual challenges. Recovery
+            # invalidates all other pending signatures in this transaction.
+            owner = await db.scalar(
+                select(SigningChallengeRow.owner_id).where(SigningChallengeRow.id == id)
+            )
+            if owner is None:
+                raise SigningRejected("unknown_challenge")
+            await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(str(owner)))))
             row = await db.get(SigningChallengeRow, id, with_for_update=True)
             challenge = None if row is None else _challenge(row)
             if not check_redeemable(challenge, signature, now):
@@ -148,6 +181,14 @@ class PgOwnerSigningStore:
                 return challenge
             assert row is not None
             await self._apply(db, mutation)
+            if isinstance(mutation, RecoverOwner):
+                await db.execute(
+                    delete(SigningChallengeRow).where(
+                        SigningChallengeRow.owner_id == owner,
+                        SigningChallengeRow.id != id,
+                        SigningChallengeRow.signature.is_(None),
+                    )
+                )
             row.signature = signature
             row.result = encode(dict(result))
             await db.flush()

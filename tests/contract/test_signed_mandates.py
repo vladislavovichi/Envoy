@@ -348,3 +348,66 @@ async def test_built_mini_app_is_served_next_to_the_api(parts, aiohttp_server, t
     async with aiohttp.ClientSession() as client:
         async with client.get(bare + "/app/") as response:
             assert response.status == 404
+
+
+async def test_owner_recovery_is_single_use_and_revokes_old_authority(parts):
+    api, store, *_ = parts
+    await enroll(api)
+    await activate(api)
+    delegation, sig = await sign(api, "delegate", {})
+    await api.confirm(OWNER, delegation.id, sig)
+    backup, new = SigningKey.generate(), SigningKey.generate()
+    backup_params = {"public_key": b64(backup.public().to_bytes())}
+    setup, sig = await sign(api, "set_recovery", backup_params)
+    with pytest.raises(SigningRejected, match="bad_signature"):
+        await api.confirm(OWNER, setup.id, new.sign(setup.bytes_to_sign))
+    await api.confirm(OWNER, setup.id, sig)
+    assert (await api.active(OWNER))["recovery_key"] == backup_params["public_key"]
+    with pytest.raises(SigningRejected):
+        await sign(api, "set_recovery", backup_params)
+    pending, pending_sig = await sign(api, "mandate", {"body": meeting_data()})
+    params = {"public_key": b64(new.public().to_bytes())}
+    recovery, proof = await sign(api, "recover_owner", params, backup)
+    new_sig = new.sign(recovery.bytes_to_sign)
+    with pytest.raises(SigningRejected):
+        await api.confirm(OWNER, recovery.id, proof + proof)
+    with pytest.raises(SigningRejected):
+        await api.confirm(OWNER, recovery.id, new_sig + new_sig)
+    with pytest.raises(SigningRejected):
+        await api.confirm(owner_for_user(STRANGER), recovery.id, proof + new_sig)
+    assert await store.owner_key(OWNER) == OWNER_KEY.public().to_bytes()
+    assert await store.current(OWNER)
+    await api.confirm(OWNER, recovery.id, proof + new_sig)
+    assert await store.current(OWNER) is None
+    assert await store.owner_key(OWNER) == new.public().to_bytes()
+    assert (await api.active(OWNER))["recovery_key"] is None
+    with pytest.raises(SigningRejected):
+        await api.confirm(OWNER, pending.id, pending_sig)
+    with pytest.raises(SigningRejected):
+        await sign(api, "recover_owner", backup_params, backup)
+    setup, old_sig = await sign(
+        api, "set_recovery", {"public_key": b64(SigningKey.generate().public().to_bytes())}
+    )
+    with pytest.raises(SigningRejected):
+        await api.confirm(OWNER, setup.id, old_sig)
+    await api.confirm(OWNER, setup.id, new.sign(setup.bytes_to_sign))
+
+
+async def test_two_recovery_requests_only_one_wins(parts):
+    api, store, *_ = parts
+    await enroll(api)
+    backup = SigningKey.generate()
+    setup, sig = await sign(api, "set_recovery", {"public_key": b64(backup.public().to_bytes())})
+    await api.confirm(OWNER, setup.id, sig)
+    attempts = []
+    for _ in range(2):
+        new = SigningKey.generate()
+        challenge, proof = await sign(
+            api, "recover_owner", {"public_key": b64(new.public().to_bytes())}, backup
+        )
+        attempts.append((challenge.id, proof + new.sign(challenge.bytes_to_sign)))
+    results = await asyncio.gather(
+        *(api.confirm(OWNER, *attempt) for attempt in attempts), return_exceptions=True
+    )
+    assert sum(isinstance(result, SigningRejected) for result in results) == 1
+    assert sum(result == {"recovered": True} for result in results) == 1

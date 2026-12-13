@@ -22,7 +22,9 @@ from envoy.app.owner_signing import (
     Mutation,
     NoMutation,
     OwnerSigningStore,
+    RecoverOwner,
     RevokeDelegations,
+    SetRecovery,
     SigningRejected,
     StoredChallenge,
     StoreDelegation,
@@ -43,6 +45,7 @@ from envoy.mandate.signatures import (
     enroll_bytes,
     escalation_bytes,
     mandate_bytes,
+    recovery_bytes,
     revoke_key_bytes,
 )
 from envoy.observability.metrics import miniapp_metrics, observe
@@ -206,8 +209,11 @@ class OwnerApi:
         expiry = None if stored is None else stored.expires_at
         key = await self._store.owner_key(owner)
         delegation = await self._store.current(owner)
+        recovery = await self._store.recovery_key(owner)
         return {
             "enrolled": key is not None,
+            "owner_key": b64(key) if key else None,
+            "recovery_key": b64(recovery) if recovery else None,
             "mandate": (
                 None
                 if stored is None
@@ -296,6 +302,23 @@ class OwnerApi:
         nonce: bytes,
     ) -> tuple[bytes, dict[str, Any]]:
         match purpose:
+            case "set_recovery" | "recover_owner":
+                current_key = await self._store.owner_key(owner)
+                if current_key is None:
+                    raise SigningRejected("not_enrolled")
+                backup = await self._store.recovery_key(owner)
+                target = unb64(str(params.get("public_key", "")))
+                if len(target) != 32 or target in (current_key, backup):
+                    raise SigningRejected("bad_key")
+                if purpose == "set_recovery" and backup is not None:
+                    raise SigningRejected("recovery_exists")
+                if purpose == "recover_owner" and backup is None:
+                    raise SigningRejected("bad_recovery")
+                return recovery_bytes(owner, purpose, current_key, target, challenge, nonce), {
+                    "current": current_key,
+                    "public_key": target,
+                    "recovery_key": backup,
+                }
             case "enroll":
                 key = unb64(str(params.get("public_key", "")))
                 if len(key) != 32:
@@ -387,7 +410,20 @@ class OwnerApi:
         )
         if key is None:
             raise SigningRejected("not_enrolled")
-        if not PublicKey.from_bytes(key).verify(challenge.bytes_to_sign, signature):
+        if challenge.purpose == "recover_owner":
+            # Both the offline recovery key and the replacement device sign the same challenge.
+            backup = await self._store.recovery_key(owner)
+            if (
+                backup is None
+                or backup != challenge.context["recovery_key"]
+                or len(signature) != 128
+                or not PublicKey.from_bytes(backup).verify(challenge.bytes_to_sign, signature[:64])
+                or not PublicKey.from_bytes(challenge.context["public_key"]).verify(
+                    challenge.bytes_to_sign, signature[64:]
+                )
+            ):
+                raise SigningRejected("bad_recovery")
+        elif not PublicKey.from_bytes(key).verify(challenge.bytes_to_sign, signature):
             raise SigningRejected("bad_signature")
         mutation, result = await self._mutation(owner, challenge, signature)
         redeemed = await self._store.redeem(
@@ -406,6 +442,14 @@ class OwnerApi:
     ) -> tuple[Mutation, dict[str, Any]]:
         context = challenge.context
         match challenge.purpose:
+            case "set_recovery":
+                return SetRecovery(owner, context["current"], context["public_key"]), {
+                    "configured": True
+                }
+            case "recover_owner":
+                return RecoverOwner(
+                    owner, context["current"], context["public_key"], context["recovery_key"]
+                ), {"recovered": True}
             case "enroll":
                 return EnrollKey(owner, context["public_key"]), {"enrolled": True}
             case "mandate":

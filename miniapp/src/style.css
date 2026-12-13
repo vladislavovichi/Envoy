@@ -454,3 +454,15 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .access-row:active, .access-row:focus-visible { background: var(--tint); }
 .access-person { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .access-person small { font-weight: 400; }
+
+.recovery-code {
+  display: block;
+  padding: 14px;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+  font-size: 16px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
