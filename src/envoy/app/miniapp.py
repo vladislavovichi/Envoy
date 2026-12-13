@@ -2,7 +2,7 @@ import base64
 import hmac
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -14,6 +14,7 @@ import structlog
 from aiohttp import web
 from pydantic import TypeAdapter, ValidationError
 
+from envoy.app.admin_invites import PAGE_SIZE
 from envoy.app.owner_signing import (
     ActivateMandate,
     CancelMandate,
@@ -21,7 +22,9 @@ from envoy.app.owner_signing import (
     Mutation,
     NoMutation,
     OwnerSigningStore,
+    RecoverOwner,
     RevokeDelegations,
+    SetRecovery,
     SigningRejected,
     StoredChallenge,
     StoreDelegation,
@@ -42,6 +45,7 @@ from envoy.mandate.signatures import (
     enroll_bytes,
     escalation_bytes,
     mandate_bytes,
+    recovery_bytes,
     revoke_key_bytes,
 )
 from envoy.observability.metrics import miniapp_metrics, observe
@@ -205,8 +209,11 @@ class OwnerApi:
         expiry = None if stored is None else stored.expires_at
         key = await self._store.owner_key(owner)
         delegation = await self._store.current(owner)
+        recovery = await self._store.recovery_key(owner)
         return {
             "enrolled": key is not None,
+            "owner_key": b64(key) if key else None,
+            "recovery_key": b64(recovery) if recovery else None,
             "mandate": (
                 None
                 if stored is None
@@ -295,6 +302,23 @@ class OwnerApi:
         nonce: bytes,
     ) -> tuple[bytes, dict[str, Any]]:
         match purpose:
+            case "set_recovery" | "recover_owner":
+                current_key = await self._store.owner_key(owner)
+                if current_key is None:
+                    raise SigningRejected("not_enrolled")
+                backup = await self._store.recovery_key(owner)
+                target = unb64(str(params.get("public_key", "")))
+                if len(target) != 32 or target in (current_key, backup):
+                    raise SigningRejected("bad_key")
+                if purpose == "set_recovery" and backup is not None:
+                    raise SigningRejected("recovery_exists")
+                if purpose == "recover_owner" and backup is None:
+                    raise SigningRejected("bad_recovery")
+                return recovery_bytes(owner, purpose, current_key, target, challenge, nonce), {
+                    "current": current_key,
+                    "public_key": target,
+                    "recovery_key": backup,
+                }
             case "enroll":
                 key = unb64(str(params.get("public_key", "")))
                 if len(key) != 32:
@@ -386,7 +410,20 @@ class OwnerApi:
         )
         if key is None:
             raise SigningRejected("not_enrolled")
-        if not PublicKey.from_bytes(key).verify(challenge.bytes_to_sign, signature):
+        if challenge.purpose == "recover_owner":
+            # Both the offline recovery key and the replacement device sign the same challenge.
+            backup = await self._store.recovery_key(owner)
+            if (
+                backup is None
+                or backup != challenge.context["recovery_key"]
+                or len(signature) != 128
+                or not PublicKey.from_bytes(backup).verify(challenge.bytes_to_sign, signature[:64])
+                or not PublicKey.from_bytes(challenge.context["public_key"]).verify(
+                    challenge.bytes_to_sign, signature[64:]
+                )
+            ):
+                raise SigningRejected("bad_recovery")
+        elif not PublicKey.from_bytes(key).verify(challenge.bytes_to_sign, signature):
             raise SigningRejected("bad_signature")
         mutation, result = await self._mutation(owner, challenge, signature)
         redeemed = await self._store.redeem(
@@ -405,6 +442,14 @@ class OwnerApi:
     ) -> tuple[Mutation, dict[str, Any]]:
         context = challenge.context
         match challenge.purpose:
+            case "set_recovery":
+                return SetRecovery(owner, context["current"], context["public_key"]), {
+                    "configured": True
+                }
+            case "recover_owner":
+                return RecoverOwner(
+                    owner, context["current"], context["public_key"], context["recovery_key"]
+                ), {"recovered": True}
             case "enroll":
                 return EnrollKey(owner, context["public_key"]), {"enrolled": True}
             case "mandate":
@@ -446,6 +491,11 @@ class OwnerApi:
         if self._access is not None and self._summary_settings is not None:
             app.router.add_get("/miniapp/admin/settings", self._http_admin_settings)
             app.router.add_patch("/miniapp/admin/settings", self._http_admin_settings)
+            app.router.add_delete("/miniapp/admin/invites", self._http_reset_invites)
+            app.router.add_get("/miniapp/admin/users", self._http_admin_users)
+            path = r"/miniapp/admin/users/{user_id:[1-9][0-9]{0,15}}"
+            app.router.add_put(path, self._http_admin_users)
+            app.router.add_delete(path, self._http_admin_users)
         app.router.add_get("/miniapp/mandates/schema", self._http_schema)
         app.router.add_get("/miniapp/mandates/active", self._http_active)
         app.router.add_post("/miniapp/challenges", self._http_challenge)
@@ -473,6 +523,44 @@ class OwnerApi:
         elif owner not in self._owners:
             raise web.HTTPUnauthorized()
         return owner
+
+    async def _http_reset_invites(self, request: web.Request) -> web.Response:
+        actor = self._user(request).id
+        access = self._access
+        assert access is not None
+        if not await access.is_admin(actor):
+            raise web.HTTPForbidden()
+        await access.admin_invites.reset_invites()
+        logger.info("admin_invites_reset", actor=actor)
+        return web.json_response({"reset": True}, headers={"Cache-Control": "no-store"})
+
+    async def _http_admin_users(self, request: web.Request) -> web.Response:
+        actor = self._user(request).id
+        access = self._access
+        assert access is not None
+        if not await access.is_admin(actor):
+            raise web.HTTPForbidden()
+        protected = access.admins | {actor}
+        store = access.admin_invites
+        headers = {"Cache-Control": "no-store"}
+        if "user_id" in request.match_info:
+            target = int(request.match_info["user_id"])
+            if target in protected:
+                raise web.HTTPForbidden()
+            enabled = request.method == "PUT"
+            if not await store.set_admin(target, enabled):
+                raise web.HTTPNotFound()
+            logger.info("admin_access_updated", actor=actor, target=target, granted=enabled)
+            return web.json_response({"admin": enabled}, headers=headers)
+        query = request.query.get("q", "").strip().removeprefix("@")
+        after = request.query.get("after", "0")
+        if len(query) > 160 or len(after) > 16 or not after.isascii() or not after.isdecimal():
+            raise web.HTTPBadRequest()
+        users = await store.users(request.query.get("admins") == "1", query, protected, int(after))
+        return web.json_response(
+            {"users": [asdict(user) for user in users[:PAGE_SIZE]], "more": len(users) > PAGE_SIZE},
+            headers=headers,
+        )
 
     async def _http_admin_settings(self, request: web.Request) -> web.Response:
         user = self._user(request)

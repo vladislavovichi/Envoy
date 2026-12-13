@@ -146,6 +146,16 @@ class UpdateProcessor:
         with observe("telegram_update", update.kind) as result:
             result.outcome = await self._process(update)
 
+    @staticmethod
+    def _log_drop(update: Update, result: Dropped) -> None:
+        UPDATE_DROPS.labels(update.kind, result.reason).inc()
+        logger.info(
+            "update_dropped",
+            update_id=update.update_id,
+            update_kind=update.kind,
+            reason=result.reason,
+        )
+
     async def _process(self, update: Update) -> str:
         if await self._payment(update) or await self._dispute(update):
             return "handled"
@@ -155,15 +165,9 @@ class UpdateProcessor:
             return "handled"
         if await self._ledger.begin(update.update_id) == "done":
             return "duplicate"
-        result = await self._inbound.check(update)
+        result = await self._inbound.check(update, defer_business_text=True)
         if isinstance(result, Dropped):
-            UPDATE_DROPS.labels(update.kind, result.reason).inc()
-            logger.info(
-                "update_dropped",
-                update_id=update.update_id,
-                update_kind=update.kind,
-                reason=result.reason,
-            )
+            self._log_drop(update, result)
             if isinstance(update, WidgetQueryUpdate) and self._widgets is not None:
                 await self._widgets.reject(update)
             await self._ledger.complete(update.update_id)
@@ -220,6 +224,16 @@ class UpdateProcessor:
         return False
 
     async def _dispatch(self, update: Update, sender: SenderClass) -> None:
+        if (
+            self._access is not None
+            and isinstance(update, MessageUpdate)
+            and update.chat_id == update.user_id
+            and not update.is_bot
+            and (update.text or "").split(maxsplit=1)[:1] in (["/start"], ["/menu"])
+        ):
+            await self._access.admin_invites.remember(
+                update.user_id, update.sender_name, update.username
+            )
         match update:
             case MessageUpdate() if (
                 self._access is not None
@@ -398,8 +412,15 @@ class UpdateProcessor:
             if update.done_task_ids:
                 await self._execution.on_tasks_done(record, update)
                 await self._sessions_flow.present(record)
+            elif record.agreed_at is not None:
+                await self._sessions_flow.flush_undelivered(record)
             else:
-                await self._sessions_flow.on_counterpart(record, update)
+                checked = await self._inbound.filter_text(update, sender)
+                if isinstance(checked, Dropped):
+                    self._log_drop(update, checked)
+                    return
+                assert isinstance(checked.update, BusinessMessageUpdate)
+                await self._sessions_flow.on_counterpart(record, checked.update)
 
     @staticmethod
     def _chat_key(record: SessionRecord) -> Hashable:

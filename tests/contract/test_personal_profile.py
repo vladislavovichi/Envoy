@@ -176,3 +176,34 @@ async def test_admin_invite_persists_and_grants_exactly_one_admin(pg_session_fac
     assert await access.is_admin(winner)
     assert await access.allows(winner)
     assert not await access.redeem_admin_invite(4, code)
+
+
+async def test_admin_directory_and_revocation_survive_restart(pg_session_factory) -> None:
+    store = PgAdminInvites(pg_session_factory)
+    await store.remember(2, "Анна", "anna")
+    await store.remember(2, "Аня", "anna_new")
+    await store.remember(3, "Борис", None)
+    assert await store.set_admin(2, True)
+    access = PersonalAccess(
+        PgSubscriptions(pg_session_factory), frozenset({1}), FixedClock(NOW), store
+    )
+    invitation = await access.issue_admin_invite(2)
+    assert invitation
+    reopened = PgAdminInvites(pg_session_factory)
+    assert await reopened.has_admin(2)
+    admins = await reopened.users(True, "anna", frozenset({1}), 0)
+    assert [(u.user_id, u.name, u.username) for u in admins] == [(2, "Аня", "anna_new")]
+    assert not await reopened.set_admin(99, True)
+    assert await reopened.set_admin(2, False)
+    assert not await access.is_admin(2)
+    assert not await access.redeem_admin_invite(3, invitation)
+    assert [u.user_id for u in await store.users(False, "", frozenset(), 2)] == [3]
+
+
+async def test_reset_invites_from_all_issuers(pg_session_factory):
+    store = PgAdminInvites(pg_session_factory)
+    await store.issue(b"a" * 32, NOW + timedelta(days=1), 1)
+    await store.issue(b"b" * 32, NOW + timedelta(days=1), 2)
+    await store.reset_invites()
+    assert not await store.redeem(b"a" * 32, 3, NOW)
+    assert not await store.redeem(b"b" * 32, 4, NOW)

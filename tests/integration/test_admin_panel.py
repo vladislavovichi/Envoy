@@ -127,3 +127,95 @@ async def test_postgres_summary_overrides_survive_restart_and_concurrent_updates
     )
     reopened = PgSummarySettings(pg_session_factory)
     assert await reopened.get() == {"summary_enabled": False, "summary_hour": 7}
+
+
+async def test_admin_picker_grants_and_revokes_without_a_mandate(unused_tcp_port) -> None:
+    from envoy.telegram.mapping import map_update
+
+    app = build_application(settings(owner_ids={42}, bot_token=TOKEN, miniapp_port=unused_tcp_port))
+    processor = app.pipeline.processor
+    task = asyncio.create_task(app.runtime.run())
+    base = f"http://127.0.0.1:{unused_tcp_port}/miniapp/admin"
+    try:
+        for i, user in enumerate((55, 56), start=1):
+            await processor.process(
+                map_update(
+                    {
+                        "update_id": i,
+                        "message": {
+                            "chat": {"id": user, "type": "private"},
+                            "from": {"id": user, "first_name": "Аня", "username": f"anna{user}"},
+                            "text": "/start",
+                        },
+                    }
+                )
+            )
+        async with aiohttp.ClientSession() as client:
+            owner = authorization(42)
+            candidate = authorization(55)
+            url = base + "/users"
+            async with client.get(url) as res:
+                assert res.status == 401
+            async with client.get(url, headers=candidate) as res:
+                assert res.status == 403
+            async with client.get(url, headers=owner, params={"q": "@Anna55"}) as res:
+                assert res.status == 200
+                users = (await res.json())["users"]
+                assert users == [{"user_id": 55, "name": "Аня", "username": "anna55"}]
+            async with client.put(url + "/55", headers=candidate) as res:
+                assert res.status == 403
+            async with client.put(url + "/999", headers=owner) as res:
+                assert res.status == 404
+            async with client.put(url + "/55", headers=owner) as res:
+                assert res.status == 200
+            async with client.get(base + "/settings", headers=candidate) as res:
+                assert res.status == 200
+            async with client.get(url + "?admins=1", headers=owner) as res:
+                assert (await res.json())["users"] == users
+            async with client.get(url, headers=owner) as res:
+                assert [u["user_id"] for u in (await res.json())["users"]] == [56]
+            for protected in (42, 55):
+                async with client.delete(url + f"/{protected}", headers=candidate) as res:
+                    assert res.status == 403
+            async with client.delete(url + "/55", headers=owner) as res:
+                assert res.status == 200
+            async with client.get(base + "/settings", headers=candidate) as res:
+                assert res.status == 403
+            async with client.put(url + "/56", headers=candidate) as res:
+                assert res.status == 403
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await app.close()
+
+
+async def test_reset_admin_invites_keeps_current_admins(unused_tcp_port) -> None:
+    app = build_application(settings(owner_ids={42}, bot_token=TOKEN, miniapp_port=unused_tcp_port))
+    processor = app.pipeline.processor
+    task = asyncio.create_task(app.runtime.run())
+    base = f"http://127.0.0.1:{unused_tcp_port}/miniapp/admin"
+
+    async def invite(i):
+        await processor.process(CallbackUpdate(i, str(i), 42, 42, None, "personal:admin_invite"))
+        return app.updates.sent[-1].message.text.splitlines()[-1]
+
+    try:
+        await processor.process(MessageUpdate(2, 43, 43, text=await invite(1)))
+        old = await invite(3)
+        async with aiohttp.ClientSession() as client:
+            async with client.delete(base + "/invites", headers=authorization(44)) as res:
+                assert res.status == 403
+            async with client.delete(base + "/invites", headers=authorization(43)) as res:
+                assert res.status == 200
+            await processor.process(MessageUpdate(4, 44, 44, text=old))
+            async with client.get(base + "/settings", headers=authorization(44)) as res:
+                assert res.status == 403
+            async with client.get(base + "/settings", headers=authorization(43)) as res:
+                assert res.status == 200
+            await processor.process(MessageUpdate(6, 44, 44, text=await invite(5)))
+            async with client.get(base + "/settings", headers=authorization(44)) as res:
+                assert res.status == 200
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await app.close()

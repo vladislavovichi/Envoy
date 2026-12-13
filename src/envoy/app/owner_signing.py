@@ -37,6 +37,21 @@ class EnrollKey:
 
 
 @dataclass(frozen=True)
+class SetRecovery:
+    owner: OwnerId
+    current: bytes
+    public_key: bytes
+
+
+@dataclass(frozen=True)
+class RecoverOwner:
+    owner: OwnerId
+    current: bytes
+    public_key: bytes
+    recovery_key: bytes
+
+
+@dataclass(frozen=True)
 class ActivateMandate:
     owner: OwnerId
     mandate_id: MandateId
@@ -67,12 +82,20 @@ class NoMutation:
 
 
 type Mutation = (
-    EnrollKey | ActivateMandate | CancelMandate | StoreDelegation | RevokeDelegations | NoMutation
+    EnrollKey
+    | SetRecovery
+    | RecoverOwner
+    | ActivateMandate
+    | CancelMandate
+    | StoreDelegation
+    | RevokeDelegations
+    | NoMutation
 )
 
 
 class OwnerSigningStore(Protocol):
     async def owner_key(self, owner: OwnerId) -> bytes | None: ...
+    async def recovery_key(self, owner: OwnerId) -> bytes | None: ...
     async def put_challenge(self, challenge: StoredChallenge) -> None: ...
     async def get_challenge(self, id: str) -> StoredChallenge | None: ...
     async def redeem(
@@ -101,6 +124,7 @@ def check_redeemable(challenge: StoredChallenge | None, signature: bytes, now: d
 class InMemoryOwnerSigningStore:
     def __init__(self, mandates: MandateStore) -> None:
         self._mandates = mandates
+        self._recovery: dict[OwnerId, bytes] = {}
         self._keys: dict[OwnerId, bytes] = {}
         self._challenges: dict[str, StoredChallenge] = {}
         self._delegations: dict[OwnerId, list[tuple[Delegation, bool]]] = {}
@@ -108,6 +132,9 @@ class InMemoryOwnerSigningStore:
 
     async def owner_key(self, owner: OwnerId) -> bytes | None:
         return self._keys.get(owner)
+
+    async def recovery_key(self, owner: OwnerId) -> bytes | None:
+        return self._recovery.get(owner)
 
     async def put_challenge(self, challenge: StoredChallenge) -> None:
         if challenge.id in self._challenges:
@@ -124,6 +151,27 @@ class InMemoryOwnerSigningStore:
                 if existing is not None and existing != key:
                     raise SigningRejected("already_enrolled")
                 self._keys[owner] = key
+            case SetRecovery() | RecoverOwner():
+                owner = mutation.owner
+                if self._keys.get(owner) != mutation.current:
+                    raise SigningRejected("stale_key")
+                if isinstance(mutation, SetRecovery):
+                    if owner in self._recovery:
+                        raise SigningRejected("recovery_exists")
+                    self._recovery[owner] = mutation.public_key
+                else:
+                    if self._recovery.get(owner) != mutation.recovery_key:
+                        raise SigningRejected("bad_recovery")
+                    del self._recovery[owner]
+                    self._keys[owner] = mutation.public_key
+                    self._delegations[owner] = [
+                        (d, True) for d, _ in self._delegations.get(owner, [])
+                    ]
+                    self._challenges = {
+                        k: c
+                        for k, c in self._challenges.items()
+                        if c.owner != owner or c.signature is not None
+                    }
             case ActivateMandate():
                 try:
                     await self._mandates.activate_signed(

@@ -22,6 +22,8 @@ export interface ConfirmationOutcome {
 
 const TITLES: Record<SigningChallenge["purpose"], string> = {
   enroll: "Ключ владельца",
+  set_recovery: "Резервный код",
+  recover_owner: "Отзыв ключа владельца",
   mandate: "Публикация условий",
   cancel_mandate: "Отменить условия?",
   delegate: "Доступ агента",
@@ -43,6 +45,7 @@ export class MiniApp {
   async init(): Promise<ActiveStatus> {
     this.status = await this.api.active();
     this.mode = await this.key.checkSupport() ? "sign" : "view";
+    if (this.mode === "sign" && this.status.owner_key) await this.key.select(this.status.owner_key);
     return this.status;
   }
 

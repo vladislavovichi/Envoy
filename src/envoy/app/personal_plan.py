@@ -83,7 +83,7 @@ class PersonalAccess:
             return None
         code = f"admin_{secrets.token_urlsafe(24)}"
         await self.admin_invites.issue(
-            sha256(code.encode()).digest(), self.clock.now() + timedelta(days=1)
+            sha256(code.encode()).digest(), self.clock.now() + timedelta(days=1), user_id
         )
         return code
 

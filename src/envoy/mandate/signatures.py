@@ -6,12 +6,21 @@ from envoy.domain.ids import MandateId, OfferHash, OwnerId, SessionId
 from envoy.mandate.schema import Mandate
 
 type Purpose = Literal[
-    "enroll", "mandate", "cancel_mandate", "delegate", "escalation", "revoke_key"
+    "enroll",
+    "set_recovery",
+    "recover_owner",
+    "mandate",
+    "cancel_mandate",
+    "delegate",
+    "escalation",
+    "revoke_key",
 ]
 type Choice = Literal["approve", "decline"]
 
 PURPOSES: tuple[Purpose, ...] = (
     "enroll",
+    "set_recovery",
+    "recover_owner",
     "mandate",
     "cancel_mandate",
     "delegate",
@@ -107,6 +116,26 @@ def revoke_key_bytes(
             "owner_id": owner,
             "agent_key": agent_key,
             "revision": revision,
+            "challenge": challenge,
+            "nonce": nonce,
+        }
+    )
+
+
+def recovery_bytes(
+    owner: OwnerId,
+    purpose: Purpose,
+    current: bytes,
+    public_key: bytes,
+    challenge: str,
+    nonce: bytes,
+) -> bytes:
+    return encode(
+        {
+            "ctx": f"envoy/{purpose}/v1",
+            "owner_id": owner,
+            "current": current,
+            "public_key": public_key,
             "challenge": challenge,
             "nonce": nonce,
         }
