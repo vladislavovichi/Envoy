@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import structlog
 
 from envoy.app.journal import SessionJournal
+from envoy.app.meeting_bookings import MeetingBookings
 from envoy.app.ports import Scheduler, SessionRecord, SessionRepository
 from envoy.app.window import ReplyWindow
 from envoy.domain.events import Closed, Outcome, SessionEvent
@@ -51,6 +52,7 @@ class SessionSteps:
         clock: Clock,
         authorizer: Authorizer,
         window: ReplyWindow,
+        meeting_bookings: MeetingBookings | None = None,
     ) -> None:
         self.journal = journal
         self.sessions = sessions
@@ -60,6 +62,7 @@ class SessionSteps:
         self.clock = clock
         self.authorizer = authorizer
         self.window = window
+        self._meeting_bookings = meeting_bookings
         self._compiled: dict[MandateId, CompiledMandate] = {}
 
     def compile(self, stored: StoredMandate) -> CompiledMandate:
@@ -116,6 +119,10 @@ class SessionSteps:
     async def close(self, ctx: SessionContext, outcome: Outcome, reason: str) -> None:
         if ctx.view.state is not SessionState.CLOSED:
             await self.append(ctx, Closed(outcome=outcome, reason=reason))
+        if self._meeting_bookings is not None and any(
+            decision.kind == "accept_offer" for decision in ctx.view.undelivered
+        ):
+            await self._meeting_bookings.release(ctx.record.owner_id, ctx.record.id)
         await self.sessions.mark_closed(ctx.record.id, self.clock.now())
         for job in await self.scheduler.pending(ctx.record.id):
             await self.scheduler.cancel(job.key)

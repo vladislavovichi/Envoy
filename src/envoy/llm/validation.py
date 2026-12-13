@@ -20,4 +20,8 @@ def validate_intent(intent: Intent, grid: CandidateGrid) -> Intent:
             missing=missing,
             partial={key: str(wire_values[key]) for key in grid.ids if key not in missing},
         )
-    return Propose(offer=Offer(values={issue_id: values[issue_id] for issue_id in grid.ids}))
+    clean = {issue_id: values[issue_id] for issue_id in grid.ids}
+    if "time" in grid.ids and "end" in values:
+        clean["end"] = values["end"]
+    offer = Offer(values=clean)
+    return Propose(offer=offer) if grid.index_of(offer) is not None else OutsideOptions()

@@ -22,6 +22,7 @@ INTENT_SYSTEM = (
     "accept: agrees to the last offer. reject: refuses to meet at all.\n"
     "propose: offers concrete values. Use only listed issue IDs and string values. "
     "Extract even partial proposals. Return only values supplied or corrected in message. "
+    "For an explicit meeting interval, use time for the start and end for the finish. "
     "Resolve dates using now and timezone. For a day without a time return YYYY-MM-DD. "
     "For a time without a day return HH:MM. Never invent either component. "
     "Use ISO 8601 with offset for complete datetimes, "
@@ -32,6 +33,7 @@ INTENT_SYSTEM = (
 MANDATE_SYSTEM = (
     "Extract a mandate draft from the JSON field text. Use template=meeting for meetings.\n"
     "Resolve time_slots using now and timezone. Use ISO 8601 with offset. "
+    "Record explicit intervals as START/END, with two full datetimes in one string. "
     "Order acceptable times and places by preference. Online venues count as places. "
     "Put rejected venues in excluded_places. Dates and times belong only in time_slots.\n"
     "Keep previous_draft details and settings unless text explicitly changes them. "
@@ -214,13 +216,23 @@ def _value_points(count: int) -> list[float]:
 def build_meeting_mandate(draft: MandateDraftWire, timezone: str) -> Mandate:
     if draft.template != "meeting":
         raise UnsupportedTemplate(draft.template)
-    slots = list(dict.fromkeys(parse_datetime(slot, timezone) for slot in draft.time_slots))
+    intervals: dict[datetime, datetime | None] = {}
+    for raw in draft.time_slots:
+        start, separator, end = raw.partition("/")
+        begins = parse_datetime(start, timezone)
+        finishes = parse_datetime(end, timezone) if separator else None
+        if begins in intervals and intervals[begins] != finishes:
+            raise ValueError("A meeting start must have a single end")
+        intervals[begins] = finishes
+    slots, ends = list(intervals), list(intervals.values())
     places = list(dict.fromkeys(place.strip() for place in draft.places if place.strip()))
     if not slots or not places:
+        normalized = [
+            start.isoformat() if end is None else f"{start.isoformat()}/{end.isoformat()}"
+            for start, end in intervals.items()
+        ]
         raise MissingMeetingDetails(
-            draft.model_copy(
-                update={"time_slots": [slot.isoformat() for slot in slots], "places": places}
-            )
+            draft.model_copy(update={"time_slots": normalized, "places": places})
         )
     values = _value_points(len(slots))
     ranked = sorted(zip((slot.timestamp() for slot in slots), values, strict=True))
@@ -250,7 +262,12 @@ def build_meeting_mandate(draft: MandateDraftWire, timezone: str) -> Mandate:
         {
             "template": "meeting",
             "issues": [
-                {"id": "time", "kind": "datetime", "choices": [slot.isoformat() for slot in slots]},
+                {
+                    "id": "time",
+                    "kind": "datetime",
+                    "choices": slots,
+                    **({"ends": ends} if any(ends) else {}),
+                },
                 {"id": "place", "kind": "place", "choices": places},
             ],
             "utility": {
@@ -286,7 +303,9 @@ class LlmTranslator:
         *,
         previous: Mapping[str, str] | None = None,
     ) -> Intent:
-        time_issues = [issue.id for issue in issues if issue.kind == "datetime"]
+        time_issues = [
+            issue.id for issue in issues if issue.kind == "datetime" and issue.id != "end"
+        ]
         part = _standalone_datetime_part(text, now, timezone) if len(time_issues) == 1 else None
         if part is not None:
             source = "local"
@@ -342,7 +361,10 @@ class LlmTranslator:
                 continue
             try:
                 if kind == "datetime":
-                    raw, instant = _merge_datetime(raw, previous.get(issue, ""), timezone)
+                    reference = previous.get(issue, "")
+                    if issue == "end" and not reference:
+                        reference = partial.get("time", "")
+                    raw, instant = _merge_datetime(raw, reference, timezone)
                     if instant is not None:
                         values[issue] = instant
                 else:
@@ -350,7 +372,7 @@ class LlmTranslator:
                 partial[issue] = raw
             except ValidationError, ValueError, ArithmeticError, KeyError:
                 continue
-        missing = tuple(issue for issue in known if issue not in values)
+        missing = tuple(issue for issue in known if issue not in values and issue != "end")
         if wire.kind == "unclear" and not missing:
             ambiguous = tuple(issue for issue in wire.missing if issue in known) or tuple(known)
             return Unclear(

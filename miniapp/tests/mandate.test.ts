@@ -282,3 +282,18 @@ describe("owner signing", () => {
     expect(outcome.active).not.toBeNull();
   });
 });
+
+
+it("publishes interval ends in chronological order across midnight", () => {
+  const built = buildMandate({
+    ...STATE,
+    timezone: "Europe/Moscow",
+    slots: ["2027-01-02T09:00/10:15", "2027-01-01T23:30/2027-01-02T00:15"],
+  });
+  expect(built.issues).toContainEqual({
+    id: "time",
+    kind: "datetime",
+    choices: ["2027-01-01T23:30:00+03:00", "2027-01-02T09:00:00+03:00"],
+    ends: ["2027-01-02T00:15:00+03:00", "2027-01-02T10:15:00+03:00"],
+  });
+});

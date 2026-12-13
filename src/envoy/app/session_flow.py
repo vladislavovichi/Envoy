@@ -6,6 +6,7 @@ import structlog
 
 from envoy.app.escalation import Choice, EscalationResolver, parse_cause
 from envoy.app.execution_flow import ExecutionFlow
+from envoy.app.meeting_bookings import MeetingBookings, meeting_interval
 from envoy.app.owner_view import OwnerPresenter
 from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
 from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
@@ -95,6 +96,7 @@ class SessionFlow:
         agent_name: str,
         *,
         calendar_links: CalendarLinks | None = None,
+        meeting_bookings: MeetingBookings | None = None,
     ) -> None:
         self._steps = steps
         self._connections = connections
@@ -110,6 +112,7 @@ class SessionFlow:
         self._timezone = timezone
         self._agent_name = agent_name
         self._calendar_links = calendar_links
+        self._meeting_bookings = meeting_bookings
 
     async def open(
         self,
@@ -169,7 +172,13 @@ class SessionFlow:
                 return None
             try:
                 calendar_mandate = await with_calendar(
-                    self._calendar_links, owner, stored.mandate, compiled, now=now
+                    self._calendar_links,
+                    owner,
+                    stored.mandate,
+                    compiled,
+                    now=now,
+                    bookings=self._meeting_bookings,
+                    session=identity,
                 )
             except CalendarUnavailable:
                 await steps.sender.send_message(
@@ -246,7 +255,13 @@ class SessionFlow:
             return False
         try:
             ctx.compiled = await with_calendar(
-                self._calendar_links, ctx.record.owner_id, ctx.stored.mandate, compiled, now=now
+                self._calendar_links,
+                ctx.record.owner_id,
+                ctx.stored.mandate,
+                compiled,
+                now=now,
+                bookings=self._meeting_bookings,
+                session=ctx.record.id,
             )
         except CalendarUnavailable:
             await self._steps.notify_owner(
@@ -352,6 +367,18 @@ class SessionFlow:
                 await self._expire_meeting(ctx)
                 return
             verdict = await steps.authorize(ctx, action, approved)
+            if (
+                action.kind == "accept_offer"
+                and action.offer is not None
+                and self._meeting_bookings is not None
+                and isinstance(verdict, (Allow, Escalate))
+                and (isinstance(verdict, Allow) or verdict.reason == "reply_window_closed")
+                and (interval := meeting_interval(action.offer)) is not None
+                and not await self._meeting_bookings.reserve(
+                    ctx.record.owner_id, ctx.record.id, interval
+                )
+            ):
+                verdict = Deny("calendar_conflict")
             match verdict:
                 case Allow() | Escalate(reason="reply_window_closed"):
                     kind = "allow"
@@ -493,7 +520,7 @@ class SessionFlow:
             ):
                 await self._steps.close(ctx, Outcome.rejected, "calendar_conflict")
                 await self._steps.notify_owner(
-                    record, "Предложенное время занято в Яндекс Календаре. Начните встречу заново."
+                    record, self._messages.owner_notice("calendar_conflict")
                 )
                 return
         for decided in pending:
@@ -528,6 +555,11 @@ class SessionFlow:
             descriptors = [
                 IssueDescriptor(issue.id, issue.kind) for issue in ctx.compiled.grid.issues
             ]
+            if any(
+                isinstance(issue, DatetimeIssue) and issue.ends
+                for issue in ctx.compiled.grid.issues
+            ):
+                descriptors.append(IssueDescriptor("end", "datetime"))
             try:
                 logger.info("user_message_received", message=update.text)
                 intent = await self._translator.parse_intent(
@@ -631,7 +663,7 @@ class SessionFlow:
         pending = ctx.view.pending
         if pending is None:
             return None
-        if resolution == "approved" and self._calendar_links is not None:
+        if resolution == "approved":
             if not await self._refresh_calendar(ctx):
                 return None
             decided = ctx.find(Decided, pending.cause)
@@ -641,7 +673,9 @@ class SessionFlow:
                 and decided.offer is not None
                 and not ctx.compiled.constraints.is_feasible(decided.offer)
             ):
-                await self._steps.notify_owner(ctx.record, "Это время занято в Яндекс Календаре.")
+                await self._steps.notify_owner(
+                    ctx.record, self._messages.owner_notice("calendar_conflict")
+                )
                 return None
         await self._steps.append(ctx, OwnerResolved(cause=pending.cause, resolution=resolution))
         return pending.cause

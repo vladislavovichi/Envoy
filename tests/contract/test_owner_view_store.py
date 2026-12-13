@@ -121,6 +121,7 @@ async def test_mandate_card_binding_round_trips(backend, factory) -> None:
     assert await store.find(1, 70) is None
     await store.put(card)
     assert await store.find(1, 70) == card
-    await store.put(replace(card, revision=4))
-    assert (await store.find(1, 70)).revision == 4
+    updated = replace(card, revision=4, ends=(T0 + timedelta(minutes=45), None))
+    await store.put(updated)
+    assert await store.find(1, 70) == updated
     assert await store.find(2, 70) is None

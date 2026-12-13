@@ -10,14 +10,15 @@ from pydantic import JsonValue
 from envoy.domain.ids import MandateId
 from envoy.domain.offer import IssueValue, Offer
 from envoy.domain.telegram import InlineButton, ReplyMarkup
-from envoy.mandate.schema import Mandate
+from envoy.mandate.schema import DatetimeIssue, Mandate
 from envoy.security.widget_projection import Dashboard, EscalationCard, SummaryRow
 
-ISSUE_LABELS = {"time": "время", "place": "место"}
+ISSUE_LABELS = {"time": "время", "end": "окончание", "place": "место"}
 REPLY_PERMISSION = (
     "Откройте Envoy в настройках Telegram для бизнеса и включите разрешение отвечать."
 )
 REASON_TEXT = {
+    "calendar_conflict": "выбранное время уже занято",
     "meeting_time_passed": "время встречи уже прошло. Укажите новое время и снова отправьте /envoy",
     "calendar_unavailable": (
         "не удалось проверить Яндекс Календарь. Проверьте подключение в настройках"
@@ -154,7 +155,17 @@ class TemplateRenderer:
     def mandate_draft(self, mandate: Mandate, draft_id: MandateId) -> RenderedCard:
         lines = ["Условия встречи", ""]
         for issue in mandate.issues:
-            values = ", ".join(self._value(value) for value in issue.values())
+            if isinstance(issue, DatetimeIssue) and issue.ends:
+                values = ", ".join(
+                    (
+                        self._value(start)
+                        if end is None
+                        else f"{self._value(start)} — {self._value(end)}"
+                    )
+                    for start, end in issue.end_times().items()
+                )
+            else:
+                values = ", ".join(self._value(value) for value in issue.values())
             lines.append(self._term(ISSUE_LABELS.get(issue.id, issue.id), values))
         excluded: list[str] = []
         for predicate in mandate.hard_constraints:

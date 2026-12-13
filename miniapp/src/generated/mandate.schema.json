@@ -118,6 +118,22 @@
           "title": "Choices",
           "type": "array"
         },
+        "ends": {
+          "default": [],
+          "items": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Ends",
+          "type": "array"
+        },
         "id": {
           "maxLength": 64,
           "minLength": 1,
