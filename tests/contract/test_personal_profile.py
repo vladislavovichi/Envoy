@@ -5,6 +5,7 @@ from uuid import UUID
 
 import aiohttp
 
+from envoy.app.meeting_preferences import InMemoryMeetingPreferences
 from envoy.app.miniapp import OwnerApi, b64, sign_init_data, unb64
 from envoy.app.owner_signing import InMemoryOwnerSigningStore
 from envoy.app.personal_calendar import InMemoryCalendarLinks, YandexCalendar
@@ -15,12 +16,13 @@ from envoy.domain.ids import AgentId, owner_for_user
 from envoy.mandate.ports import InMemoryMandateStore
 from envoy.persistence.admin_invites import PgAdminInvites
 from envoy.persistence.calendar_links import PgCalendarLinks
+from envoy.persistence.meeting_preferences import PgMeetingPreferences
 from envoy.persistence.models import AdminInviteRow, CalendarLinkRow
 from envoy.persistence.subscriptions import PgSubscriptions
 from envoy.ports.clock import FixedClock
 from envoy.ports.ids import SequentialIdGenerator
 from envoy.ports.rng import SeededRng
-from tests.support.mandates import meeting_data
+from tests.support.mandates import meeting_data, meeting_mandate
 
 NOW = datetime(2026, 12, 31, 12, tzinfo=UTC)
 TOKEN = "test:token"
@@ -232,3 +234,98 @@ async def test_directory_can_grant_and_revoke_after_partial_restore(pg_session_f
     assert await store.has_admin(57)
     assert [u.user_id for u in await store.users(False, "", frozenset(), 0)] == [55, 56]
     assert not await store.set_access(999, True, role="admin")
+
+
+async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
+    aiohttp_server,
+) -> None:
+    subscriptions = InMemorySubscriptions()
+    clock = FixedClock(NOW)
+    access = PersonalAccess(subscriptions, frozenset({1}), clock)
+    mandates = InMemoryMandateStore(SequentialIdGenerator(), clock)
+    api = OwnerApi(
+        InMemoryOwnerSigningStore(mandates),
+        mandates,
+        clock,
+        SeededRng(4),
+        TOKEN,
+        access.admins,
+        agent_key=b"agent",
+        agent_id=AgentId(UUID(int=9)),
+        bot_id=501,
+        access=access,
+        meeting_preferences=InMemoryMeetingPreferences(),
+    )
+    owner = owner_for_user(2)
+    stored = await mandates.save_draft(
+        owner, meeting_mandate(escalation={"always": []}, keep_across_weeks=True), b"salt"
+    )
+    await mandates.activate_signed(owner, stored.id, None, b"signature")
+    path = (await aiohttp_server(api.app())) + "/miniapp/meeting-preferences"
+
+    async with aiohttp.ClientSession() as client:
+        async with client.get(path) as response:
+            assert response.status == 401
+        async with client.patch(
+            path, headers=headers(2), json={"private_calendar": True}
+        ) as response:
+            assert response.status == 403
+        await subscriptions.pay(2, NOW)
+        async with client.get(path, headers=headers(2)) as response:
+            assert response.status == 200
+            assert response.headers["Cache-Control"] == "no-store"
+            assert await response.json() == {
+                "confirm_before_agreeing": False,
+                "private_calendar": False,
+                "keep_across_weeks": True,
+            }
+        for invalid in [{"private_calendar": "false"}, {"private_calendar": 1}, {"owner_id": 1}]:
+            async with client.patch(path, headers=headers(2), json=invalid) as response:
+                assert response.status == 400
+        async with client.patch(
+            path, headers=headers(2), json={"keep_across_weeks": False}
+        ) as response:
+            assert response.status == 200
+            assert (await response.json())["keep_across_weeks"] is False
+        async with client.patch(
+            path, headers=headers(2), json={"private_calendar": True}
+        ) as response:
+            assert response.status == 200
+        async with client.get(path, headers=headers(1)) as response:
+            assert await response.json() == {
+                "confirm_before_agreeing": True,
+                "private_calendar": False,
+                "keep_across_weeks": False,
+            }
+
+    async with (
+        aiohttp.ClientSession() as reopened,
+        reopened.get(path, headers=headers(2)) as response,
+    ):
+        assert await response.json() == {
+            "confirm_before_agreeing": False,
+            "private_calendar": True,
+            "keep_across_weeks": False,
+        }
+    active = await mandates.active(owner)
+    assert active is not None
+    assert active.id == stored.id
+    assert active.mandate.keep_across_weeks is True
+    assert active.mandate.privacy is None
+
+
+async def test_postgres_meeting_preferences_persist_and_merge_concurrent_changes(
+    pg_session_factory,
+) -> None:
+    owner = owner_for_user(2)
+    store = PgMeetingPreferences(pg_session_factory)
+    await asyncio.gather(
+        store.update(owner, {"private_calendar": True}),
+        store.update(owner, {"confirm_before_agreeing": False}),
+    )
+    reopened = PgMeetingPreferences(pg_session_factory)
+    assert await reopened.get(owner) == {
+        "private_calendar": True,
+        "confirm_before_agreeing": False,
+    }
+    assert await reopened.get(owner_for_user(1)) == {}

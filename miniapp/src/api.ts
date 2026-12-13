@@ -16,6 +16,12 @@ export interface ActiveStatus {
   delegation: { mandate_id: string; version: number; expires_at: string } | null;
 }
 
+export interface MeetingPreferences {
+  confirm_before_agreeing: boolean;
+  private_calendar: boolean;
+  keep_across_weeks: boolean;
+}
+
 export interface SummarySettings {
   summary_enabled: boolean;
   summary_hour: number;
@@ -68,6 +74,16 @@ export class ApiClient {
 
   meetings(): Promise<{ meetings: Meeting[]; timezone: string }> {
     return this.request("/miniapp/meetings", { cache: "no-store" });
+  }
+
+  meetingPreferences(): Promise<MeetingPreferences> {
+    return this.request("/miniapp/meeting-preferences", { cache: "no-store" });
+  }
+
+  updateMeetingPreferences(changes: Partial<MeetingPreferences>): Promise<MeetingPreferences> {
+    return this.request("/miniapp/meeting-preferences", {
+      method: "PATCH", body: JSON.stringify(changes), keepalive: true,
+    });
   }
 
   adminSettings(): Promise<AdminSettings> {

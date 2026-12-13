@@ -17,7 +17,10 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from envoy.app.meeting_preferences import MeetingPreferenceOverrides
 
 
 class Base(DeclarativeBase):
@@ -426,6 +429,12 @@ class CalendarLinkRow(Base):
     __tablename__ = "personal_calendars"
     owner_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     credentials: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class MeetingPreferencesRow(Base):
+    __tablename__ = "meeting_preferences"
+    owner_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    preferences: Mapped[MeetingPreferenceOverrides] = mapped_column(JSONB)
 
 
 class MeetingBookingRow(Base):
