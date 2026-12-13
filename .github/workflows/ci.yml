@@ -71,6 +71,80 @@ jobs:
       - name: Check working tree is clean
         run: test -z "$(git status --porcelain --untracked-files=no)"
 
+  pytest:
+    name: Pytest (${{ matrix.suite }})
+    needs: [lint, diff]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: unit-property-redteam
+            args: --ignore=tests/contract --ignore=tests/integration
+          - suite: contract
+            args: tests/contract
+          - suite: integration
+            args: tests/integration --ignore=tests/integration/test_federation_meeting.py
+          - suite: federation
+            args: tests/integration/test_federation_meeting.py
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python and Poetry
+        uses: ./.github/actions/poetry
+
+      - name: Run pytest
+        env:
+          COVERAGE_FILE: test-results/coverage-data
+        run: poetry run pytest ${{ matrix.args }} --cov-report= --junitxml=test-results/junit.xml -o junit_family=xunit1
+
+      - name: Publish test report
+        if: ${{ !cancelled() && hashFiles('test-results/junit.xml') != '' }}
+        uses: mikepenz/action-junit-report@v6
+        with:
+          report_paths: test-results/junit.xml
+          annotate_only: true
+          require_tests: true
+          include_time_in_summary: true
+
+      - name: Upload coverage data
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.suite }}
+          path: test-results/coverage-data
+          overwrite: true
+          if-no-files-found: error
+
+  coverage:
+    name: Build (python)
+    needs: pytest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python and Poetry
+        uses: ./.github/actions/poetry
+
+      - name: Download coverage data
+        uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          path: test-results/coverage
+
+      - name: Check core coverage
+        run: |
+          poetry run coverage combine test-results/coverage/*/coverage-data
+          poetry run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+          make coverage
+
   build:
     name: Build (${{ matrix.part }})
     needs: [lint, diff]
@@ -79,7 +153,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [python, compose, miniapp, tlc, image]
+        part: [compose, miniapp, tlc]
     steps:
       - name: Check out
         uses: actions/checkout@v7
@@ -87,46 +161,8 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python and Poetry
-        if: matrix.part == 'python' || matrix.part == 'miniapp'
+        if: matrix.part == 'miniapp'
         uses: ./.github/actions/poetry
-
-      - name: Run pytest
-        if: matrix.part == 'python'
-        run: poetry run pytest --junitxml=test-results/junit.xml -o junit_family=xunit1
-
-      - name: Publish test report
-        if: ${{ matrix.part == 'python' && !cancelled() && hashFiles('test-results/junit.xml') != '' }}
-        uses: mikepenz/action-junit-report@v6
-        with:
-          report_paths: test-results/junit.xml
-          annotate_only: true
-          require_tests: true
-          include_time_in_summary: true
-
-      - name: Check core coverage
-        if: matrix.part == 'python'
-        run: |
-          poetry run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
-          make coverage
-
-      - name: Generate Compose environment
-        id: compose-env
-        if: matrix.part == 'compose'
-        run: |
-          python3 scripts/create_test_env.py
-          printf '%s\n' 'ENVOY_CAILA_API_KEY=compose-smoke-test' >> .env
-
-      - name: Validate Compose configurations
-        if: matrix.part == 'compose'
-        run: make compose-check
-
-      - name: Start the application with Compose
-        if: matrix.part == 'compose'
-        run: make up
-
-      - name: Stop Compose services
-        if: ${{ always() && matrix.part == 'compose' && steps.compose-env.outcome == 'success' }}
-        run: make down
 
       - name: Set up Node
         if: matrix.part == 'miniapp'
@@ -196,11 +232,11 @@ jobs:
           java -XX:+UseParallelGC -jar "$jar" -workers auto -config formal/NegotiationLive.cfg formal/Negotiation.tla
 
       - name: Set up Buildx
-        if: matrix.part == 'image'
+        if: matrix.part == 'compose'
         uses: docker/setup-buildx-action@v3
 
       - name: Build runtime image
-        if: matrix.part == 'image'
+        if: matrix.part == 'compose'
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -214,7 +250,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Check runtime image
-        if: matrix.part == 'image'
+        if: matrix.part == 'compose'
         run: |
           docker run --rm envoy-runtime:ci envoy --version
           docker run --rm -i envoy-runtime:ci python - <<'PY'
@@ -231,12 +267,37 @@ jobs:
           assert files("envoy").joinpath("_miniapp", "index.html").is_file()
           PY
 
+      - name: Generate Compose environment
+        if: matrix.part == 'compose'
+        run: |
+          python3 scripts/create_test_env.py
+          printf '%s\n' 'ENVOY_CAILA_API_KEY=compose-smoke-test' >> .env
+
+      - name: Validate Compose configurations
+        if: matrix.part == 'compose'
+        run: make compose-check
+
+      - name: Start the application with Compose
+        id: compose-start
+        if: matrix.part == 'compose'
+        run: |
+          docker compose --project-directory . -f docker/compose.yaml -f docker/compose.dev.yaml \
+            -f docker/compose.ci.yaml up -d --no-build --wait --wait-timeout 60 app prometheus alloy
+
+      - name: Show Compose logs
+        if: ${{ failure() && steps.compose-start.outcome == 'failure' }}
+        run: docker compose --project-directory . -f docker/compose.yaml logs --no-color
+
+      - name: Stop Compose services
+        if: ${{ always() && steps.compose-start.outcome != 'skipped' && steps.compose-start.outcome != '' }}
+        run: make down
+
       - name: Save tested release image
-        if: github.ref_type == 'tag' && matrix.part == 'image'
+        if: github.ref_type == 'tag' && matrix.part == 'compose'
         run: docker image save envoy-runtime:ci | gzip -1 > "$RUNNER_TEMP/envoy-runtime.tar.gz"
 
       - name: Upload tested release image
-        if: github.ref_type == 'tag' && matrix.part == 'image'
+        if: github.ref_type == 'tag' && matrix.part == 'compose'
         uses: actions/upload-artifact@v7
         with:
           name: runtime-release
@@ -246,7 +307,7 @@ jobs:
 
   release:
     name: Publish release
-    needs: build
+    needs: [build, coverage]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
