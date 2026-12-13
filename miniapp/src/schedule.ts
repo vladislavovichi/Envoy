@@ -49,11 +49,11 @@ export function slotError(value: string, timezone: string, now = Date.now()): st
   }
 }
 
-export function slotIssue(slots: string[], timezone: string): { index: number; message: string } | undefined {
+export function slotIssue(slots: string[], timezone: string, retained: string[] = []): { index: number; message: string } | undefined {
   const seen = new Set<string>();
   for (const [index, slot] of slots.entries()) {
     const start = slot.split("/")[0]!;
-    const message = seen.has(start) ? "Это время начала уже добавлено." : slotError(slot, timezone);
+    const message = seen.has(start) ? "Это время начала уже добавлено." : retained.includes(slot) ? "" : slotError(slot, timezone);
     if (message) return { index, message };
     seen.add(start);
   }

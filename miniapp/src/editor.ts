@@ -110,7 +110,8 @@ function toggle(label: string, description: string, checked: boolean): { node: H
 export function meetingEditor(
   state: MeetingState,
   onChange: () => void,
-  onPreferenceChange: (changes: Partial<MeetingPreferences>) => void,
+  onPreferenceChange: (key: keyof MeetingPreferences, value: boolean) => void,
+  saved: MeetingState | null = null,
 ) {
   const node = element("div", undefined, { class: "meeting-editor" });
   const timezone = element("input", undefined, {
@@ -120,7 +121,7 @@ export function meetingEditor(
   for (const zone of new Set([state.timezone, "UTC", ...(Intl.supportedValuesOf?.("timeZone") ?? [])])) {
     zones.append(element("option", undefined, { value: zone }));
   }
-  const slots = availability(state.slots, timezone, onChange);
+  const slots = availability(state.slots, timezone, onChange, saved);
   const places = placeFields(state.places, onChange);
   const rules = element("div", undefined, { class: "rules" });
   const confirm = toggle("Согласовать со мной", "", state.confirm_before_agreeing);
@@ -154,12 +155,12 @@ export function meetingEditor(
     input.addEventListener("change", () => {
       describeConfirmation();
       describeKeep();
-      onPreferenceChange({ [key]: input.checked });
+      onPreferenceChange(key, input.checked);
     });
   }
   rules.append(confirm.node, keep.node, advanced);
 
-  const bounds = formBounds();
+  const bounds = formBounds(saved?.max_rounds);
   const preferences = disclosure("Приоритеты и ограничения");
   const extra = element("div", undefined, { class: "disclosure-content" });
   const excluded = element("textarea", state.excluded.join("\n"), { id: "excluded", rows: "2" });
@@ -202,8 +203,11 @@ export function meetingEditor(
 
   return {
     node,
-    setPreferences: (preferences: MeetingPreferences) => {
-      for (const key of preferenceKeys) switches[key].checked = preferences[key];
+    setPreferences: (preferences: Partial<MeetingPreferences>) => {
+      for (const key of preferenceKeys) {
+        const value = preferences[key];
+        if (value !== undefined) switches[key].checked = value;
+      }
       describeConfirmation();
       describeKeep();
     },

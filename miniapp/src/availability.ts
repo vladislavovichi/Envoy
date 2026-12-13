@@ -1,4 +1,5 @@
 import { button, disclosure, element, field } from "./dom";
+import type { MeetingState } from "./mandate";
 import { calendarDay, dayChoices, replaceDaySlots, slotIssue, slotLabel, splitSlot, weekStart } from "./schedule";
 
 const dateFormat = (options: Intl.DateTimeFormatOptions) =>
@@ -16,7 +17,7 @@ const dateKey = (value: string) => {
   return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(date(day).getTime()) ? day : "";
 };
 
-export function availability(initial: string[], timezone: HTMLInputElement, onChange: () => void) {
+export function availability(initial: string[], timezone: HTMLInputElement, onChange: () => void, saved: MeetingState | null) {
   let slots = initial.filter(Boolean).map(value => {
     const [day, start, end] = splitSlot(value);
     const finish = value.split("/")[1];
@@ -25,8 +26,11 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
   let offset = 0;
   let selected = "";
   let zone = timezone.value.trim();
+  const retained = () => saved?.timezone === timezone.value.trim() ? saved.slots : [];
+  const weekOffset = (day: string, today: string) =>
+    (date(weekStart(day)).getTime() - date(weekStart(today)).getTime()) / (7 * 86400000);
   const node = element("section", undefined, { class: "availability", "aria-labelledby": "availability-title" });
-  const title = element("h1", "Доступность", { id: "availability-title" });
+  const title = element("h2", "Доступность", { id: "availability-title" });
   const nav = element("div", undefined, { class: "week-nav" });
   const range = element("p", undefined, { "aria-live": "polite", "aria-atomic": "true" });
   function weekButton(direction: number, label: string) {
@@ -42,7 +46,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
   nav.append(weekButton(-1, "Предыдущая неделя"), range, weekButton(1, "Следующая неделя"));
   const strip = element("div", undefined, { class: "week-strip" });
   const listHeader = element("div", undefined, { class: "availability-header" });
-  const listTitle = element("h2");
+  const listTitle = element("h3");
   const zoneLabel = button("", "zone-button");
   zoneLabel.onclick = () => {
     timezone.closest("details")!.open = true;
@@ -226,11 +230,15 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     form.onsubmit = event => {
       event.preventDefault();
       clearError();
-      const values = entries.map(({ input, end, overnight }) => {
-        const finish = overnight.checked ? `${calendarDay(day, 1)}T${end.value}` : end.value;
-        return `${day}T${input.value}/${finish}`;
+      const values = entries.map(({ index, input, end, overnight }) => {
+        const previous = index === undefined ? undefined : slots[index];
+        const previousFinish = previous?.split("/")[1];
+        const finishDay = previousFinish?.includes("T") ? previousFinish.slice(0, 10) : calendarDay(day, 1);
+        const finish = overnight.checked && end.value ? `${finishDay}T${end.value}` : end.value;
+        const start = `${day}T${input.value}`;
+        return !finish && !overnight.checked && previous && !previousFinish ? start : `${start}/${finish}`;
       });
-      const issue = slotIssue(values, zone);
+      const issue = slotIssue(values, zone, retained());
       if (issue || (!original.length && !values.length)) {
         error.textContent = issue?.message ?? "Добавьте хотя бы один вариант времени.";
         const entry = issue && entries[issue.index];
@@ -284,6 +292,11 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     selected = "";
     render();
   });
+  if (saved && slots.length && zone === saved.timezone) {
+    const [today] = dayChoices(zone);
+    const firstFuture = slots.map(dateKey).filter(day => day >= today).sort()[0];
+    if (firstFuture) offset = weekOffset(firstFuture, today);
+  }
   render();
   renderPriorities();
   return {
@@ -294,12 +307,12 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
         add.focus();
         throw new Error("Добавьте хотя бы один вариант времени.");
       }
-      const issue = slotIssue(slots, zone);
+      const issue = slotIssue(slots, zone, retained());
       if (!issue) return;
       const day = dateKey(slots[issue.index]!);
       if (day) {
         const [today] = dayChoices(zone);
-        offset = (date(weekStart(day)).getTime() - date(weekStart(today)).getTime()) / (7 * 86400000);
+        offset = weekOffset(day, today);
         selected = day;
         render();
         strip.querySelector<HTMLButtonElement>(`[data-day="${day}"]`)?.focus();

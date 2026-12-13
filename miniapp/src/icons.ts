@@ -6,6 +6,7 @@ const shapes = {
   plus: 'M4 12h16M12 4v16',
   shield: 'M12 2l9 4v6q0 6-9 10Q3 18 3 12V6zM8 12l3 3 5-6',
   refresh: 'M20 11a8 8 0 1 0-2 7M20 4v7h-7',
+  chevron: 'm6 9 6 6 6-6',
 };
 
 export function icon(name: keyof typeof shapes, size = 21): SVGSVGElement {
