@@ -16,9 +16,11 @@ from envoy.llm.translator import (
     TranslationFailed,
     UnsupportedTemplate,
     WireValue,
+    build_meeting_mandate,
 )
 from envoy.llm.validation import validate_intent
 from envoy.mandate.compiler import compile_mandate
+from envoy.mandate.schema import Mandate
 from tests.support.mandates import RESERVATION, SLOTS, WEIGHT_PLACE, WEIGHT_TIME, meeting_mandate
 from tests.support.scripted_llm import ScriptedLanguageModel
 
@@ -185,6 +187,46 @@ def test_complete_out_of_domain_proposal_is_distinct_from_missing_details() -> N
     assert validate_intent(exact, grid) == Propose(
         offer=Offer(values={"time": SLOTS[0], "place": "cafe"})
     )
+
+
+@pytest.mark.parametrize(
+    ("choices", "incoming", "expected"),
+    [
+        (("ГУАП, корпус 1",), "гуап,\u00a0 корпус 1", "ГУАП, корпус 1"),
+        (("ГУАП, корпус 1",), "гуап, корпус 2", None),
+        (("ГУАП", "Гуап"), "гуап", None),
+        (("ГУАП", "Гуап"), "Гуап", "Гуап"),
+        (("https://example.com/RoomA",), "https://example.com/rooma", None),
+        (("example.com/RoomA",), "example.com/rooma", None),
+    ],
+)
+def test_place_matching_preserves_the_configured_label(choices, incoming, expected) -> None:
+    data = meeting_mandate().model_dump(mode="json")
+    data["issues"][1]["choices"] = choices
+    grid = compile_mandate(Mandate.model_validate(data)).grid
+    offer = Offer(values={"time": SLOTS[0], "place": incoming})
+    expected_intent = (
+        OutsideOptions(offer=offer)
+        if expected is None
+        else Propose(offer=Offer(values={"time": SLOTS[0], "place": expected}))
+    )
+    assert validate_intent(Propose(offer=offer), grid) == expected_intent
+
+
+def test_meeting_draft_deduplicates_places_and_respects_exclusions() -> None:
+    mandate = build_meeting_mandate(
+        MandateDraftWire(
+            template="meeting",
+            time_slots=[SLOTS[0].isoformat()],
+            places=["ГУАП", "гуап", "Кафе"],
+            excluded_places=["гуап"],
+        ),
+        "UTC",
+    )
+    compiled = compile_mandate(mandate)
+    assert compiled.grid.shape == (1, 2)
+    assert not compiled.constraints.is_feasible(Offer(values={"time": SLOTS[0], "place": "ГУАП"}))
+    assert compiled.constraints.is_feasible(Offer(values={"time": SLOTS[0], "place": "Кафе"}))
 
 
 def test_coerce_handles_money_integer_duration() -> None:

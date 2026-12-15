@@ -19,7 +19,7 @@ from envoy.domain.intent import (
     RejectIntent,
     Unclear,
 )
-from envoy.domain.meeting import MeetingMinutes, meeting_minutes, meeting_title
+from envoy.domain.meeting import MeetingMinutes, meeting_minutes, meeting_title, place_key
 from envoy.domain.offer import IssueValue, Offer
 from envoy.llm.ports import LanguageModel, LanguageModelError, StructuredRequest
 from envoy.mandate.schema import Mandate
@@ -320,7 +320,11 @@ def build_meeting_mandate(draft: MandateDraftWire, timezone: str) -> Mandate:
             raise ValueError("A meeting start must have a single end")
         intervals[begins] = finishes
     slots, ends = list(intervals), list(intervals.values())
-    places = list(dict.fromkeys(place.strip() for place in draft.places if place.strip()))
+    place_labels: dict[str, str] = {}
+    for place in draft.places:
+        if place.strip():
+            place_labels.setdefault(place_key(place), place.strip())
+    places = list(place_labels.values())
     if not slots or not places:
         normalized = [
             start.isoformat() if end is None else f"{start.isoformat()}/{end.isoformat()}"
@@ -350,9 +354,8 @@ def build_meeting_mandate(draft: MandateDraftWire, timezone: str) -> Mandate:
     )
     constraints = []
     if draft.excluded_places:
-        constraints.append(
-            {"kind": "cmp", "issue": "place", "op": "not_in", "value": draft.excluded_places}
-        )
+        excluded = [place_labels.get(place_key(place), place) for place in draft.excluded_places]
+        constraints.append({"kind": "cmp", "issue": "place", "op": "not_in", "value": excluded})
     return Mandate.model_validate(
         {
             "template": "meeting",
