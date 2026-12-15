@@ -297,12 +297,22 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
                 "confirm_before_agreeing": False,
                 "private_calendar": False,
                 "keep_across_weeks": True,
+                "default_duration_minutes": 30,
             }
-        for invalid in [{"private_calendar": "false"}, {"private_calendar": 1}, {"owner_id": 1}]:
+        for invalid in [
+            {"private_calendar": "false"},
+            {"private_calendar": 1},
+            {"owner_id": 1},
+            {"default_duration_minutes": 0},
+            {"default_duration_minutes": 721},
+            {"default_duration_minutes": "45"},
+        ]:
             async with client.patch(path, headers=headers(2), json=invalid) as response:
                 assert response.status == 400
         async with client.patch(
-            path, headers=headers(2), json={"keep_across_weeks": False}
+            path,
+            headers=headers(2),
+            json={"keep_across_weeks": False, "default_duration_minutes": 45},
         ) as response:
             assert response.status == 200
             assert (await response.json())["keep_across_weeks"] is False
@@ -315,6 +325,7 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
                 "confirm_before_agreeing": True,
                 "private_calendar": False,
                 "keep_across_weeks": False,
+                "default_duration_minutes": 30,
             }
 
     async with (
@@ -325,6 +336,7 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
             "confirm_before_agreeing": False,
             "private_calendar": True,
             "keep_across_weeks": False,
+            "default_duration_minutes": 45,
         }
     active = await mandates.active(owner)
     assert active is not None

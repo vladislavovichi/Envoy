@@ -47,7 +47,9 @@ PERSONAL_ACTIONS = frozenset(
         ADMIN_INVITE_ACTION,
     }
 )
-PERSONAL_SESSION_ACTIONS = frozenset({"mandate_confirm", "mandate_cancel", "approve", "decline"})
+PERSONAL_SESSION_ACTIONS = frozenset(
+    {"mandate_confirm", "mandate_cancel", "approve", "decline", "meeting"}
+)
 
 
 class OwnerDirectory(Protocol):
@@ -179,7 +181,7 @@ class InboundFilter:
         if len(parts) == 2 and command in ("/start", "/authorize"):
             return await self.filter_text(update, "counterpart")
         if (
-            not command.startswith("/") or command == "/cancel"
+            not command.startswith("/") or command in ("/cancel", "/meeting")
         ) and await self._owners.is_connected(update.user_id):
             return await self.filter_text(update, "personal")
         return Dropped("unknown_sender")

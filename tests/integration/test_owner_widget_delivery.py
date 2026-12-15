@@ -51,7 +51,7 @@ async def test_dashboard_is_one_message_updated_with_growing_revisions() -> None
     latest = state_of(harness, dashboard.message.message_id)
     assert latest["round"] == (await harness.view()).round
     assert latest["status"] == "counterpart"
-    assert {row["name"] for row in latest["issues"]} == {"время", "место"}
+    assert {row["name"] for row in latest["issues"]} == {"время", "окончание", "место"}
     record = await harness.session()
     assert record.dashboard_widget.message_id == dashboard.message.message_id
     assert record.dashboard_widget.revision == latest["r"]

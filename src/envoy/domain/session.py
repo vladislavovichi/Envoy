@@ -126,6 +126,8 @@ class SessionView:
     clarifications: int = 0
     partial: dict[str, str] = field(default_factory=dict)
     opened: SessionOpened | None = None
+    title: str | None = None
+    duration_minutes: int | None = None
     agreed: Offer | None = None
     checklist: tuple[str, ...] = ()
     last_decision: Decided | None = None
@@ -142,7 +144,7 @@ def apply(view: SessionView, event: SessionEvent) -> SessionView:
         raise _illegal(view, event)
     match event:
         case SessionOpened():
-            return replace(view, state=SessionState.NEGOTIATING, opened=event)
+            return replace(view, state=SessionState.NEGOTIATING, opened=event, title=event.title)
         case (
             MandateAttested()
             | PeerMessage()
@@ -157,6 +159,11 @@ def apply(view: SessionView, event: SessionEvent) -> SessionView:
             intent = event.intent
             if isinstance(intent, OffTopic):
                 return view
+            view = replace(
+                view,
+                title=(view.opened.title if view.opened else None) or event.title or view.title,
+                duration_minutes=event.duration_minutes or view.duration_minutes,
+            )
             if isinstance(intent, Unclear):
                 progress = any(view.partial.get(k) != v for k, v in intent.partial.items())
                 return replace(

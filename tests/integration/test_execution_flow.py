@@ -25,7 +25,7 @@ async def agreed(*, legacy: bool = False, minutes_before: int = 120):
 async def test_owner_can_agree_another_meeting_on_the_same_day() -> None:
     harness = await agreed()
     first = await harness.session()
-    harness.clock.advance(timedelta(hours=2))
+    harness.clock.advance(timedelta(hours=2, minutes=30))
     await harness.run_due_jobs()
     assert (await harness.view()).outcome is Outcome.agreed
     await harness.owner_in_chat("/envoy")
@@ -119,6 +119,9 @@ async def test_delayed_reminder_is_skipped_and_meeting_frees_active_slot() -> No
     assert not any(
         t.startswith("Напоминание") for t in harness.to_counterpart() + harness.to_owner()
     )
+    assert (await harness.view()).state is SessionState.AGREED
+    harness.clock.advance(timedelta(minutes=30))
+    await harness.run_due_jobs()
     assert not await harness.pipeline.stores.sessions.list_active()
     assert (await harness.view()).outcome is Outcome.agreed
     assert not await harness.pipeline.stores.scheduler.pending((await harness.session()).id)
@@ -195,7 +198,7 @@ async def test_meeting_list_is_private_and_removes_cancelled_meetings(aiohttp_se
             assert (await res.json())["meetings"] == [
                 {
                     "start": SLOTS[0].isoformat(),
-                    "end": None,
+                    "end": (SLOTS[0] + timedelta(minutes=30)).isoformat(),
                     "place": "office",
                     "chat_id": COUNTERPART,
                     "reminder": (SLOTS[0] - timedelta(hours=1)).isoformat(),

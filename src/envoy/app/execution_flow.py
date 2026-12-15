@@ -36,7 +36,11 @@ class ExecutionFlow:
             else None
         )
 
-    async def notify_meeting(self, record: SessionRecord, text: str) -> None:
+    async def notify_meeting(
+        self, record: SessionRecord, text: str, *, title: str | None = None
+    ) -> None:
+        if title:
+            text = f"{text}\nНазвание — {title}"
         details = f"{text}\nЧасовой пояс — {self._zone.key}\nЧат — {record.counterpart_chat_id}"
         await self._steps.notify_owner(record, details, self._meetings_markup, main_chat=True)
 
@@ -73,6 +77,7 @@ class ExecutionFlow:
                         "start": start.isoformat(),
                         "end": finish.isoformat() if finish else None,
                         "place": offer.values.get("place"),
+                        **({"title": view.title} if view.title else {}),
                         "chat_id": record.counterpart_chat_id,
                         "reminder": reminder.isoformat() if reminder else None,
                     },
@@ -158,7 +163,7 @@ class ExecutionFlow:
         if when is None or when <= self._steps.clock.now():
             return
         text = self._renderer.reminder(ctx.view.agreed)
-        await self.notify_meeting(ctx.record, text)
+        await self.notify_meeting(ctx.record, text, title=ctx.view.title)
         if (
             not owner_only
             and ctx.record.shared_with is None
@@ -167,7 +172,7 @@ class ExecutionFlow:
             try:
                 await self._steps.sender.send_message(
                     ctx.record.counterpart_chat_id,
-                    text,
+                    f"{text}\nНазвание — {ctx.view.title}" if ctx.view.title else text,
                     business_connection_id=ctx.record.connection_id,
                 )
             except SendRejected:

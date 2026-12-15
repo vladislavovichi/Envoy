@@ -50,10 +50,11 @@ def message_is(text: str):
     return lambda data: json.loads(data).get("message") == text
 
 
-def propose(time: str, place: str) -> IntentWire:
+def propose(time: str, place: str, *, duration_minutes: int = 30) -> IntentWire:
     return IntentWire(
         kind="propose",
         values=[WireValue(issue="time", value=time), WireValue(issue="place", value=place)],
+        duration_minutes=duration_minutes,
     )
 
 

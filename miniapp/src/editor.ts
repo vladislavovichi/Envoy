@@ -110,7 +110,7 @@ function toggle(label: string, description: string, checked: boolean): { node: H
 export function meetingEditor(
   state: MeetingState,
   onChange: () => void,
-  onPreferenceChange: (key: keyof MeetingPreferences, value: boolean) => void,
+  onPreferenceChange: (changes: Partial<MeetingPreferences>) => void,
   saved: MeetingState | null = null,
 ) {
   const node = element("div", undefined, { class: "meeting-editor" });
@@ -149,16 +149,26 @@ export function meetingEditor(
     private_calendar: privacy.input,
     keep_across_weeks: keep.input,
   };
-  const preferenceKeys = Object.keys(switches) as (keyof MeetingPreferences)[];
+  const preferenceKeys = Object.keys(switches) as (keyof typeof switches)[];
   for (const key of preferenceKeys) {
     const input = switches[key];
     input.addEventListener("change", () => {
       describeConfirmation();
       describeKeep();
-      onPreferenceChange(key, input.checked);
+      onPreferenceChange({ [key]: input.checked });
     });
   }
-  rules.append(confirm.node, keep.node, advanced);
+  const duration = numberInput("default-duration", 30, 1, 720);
+  duration.addEventListener("change", () => {
+    if (duration.reportValidity() && Number.isInteger(duration.valueAsNumber)) {
+      onPreferenceChange({ default_duration_minutes: duration.valueAsNumber });
+    }
+  });
+  rules.append(confirm.node, keep.node, field(
+    "Стандартная длительность, мин",
+    duration,
+    "Предпочтение для встреч, которые согласовывают два агента.",
+  ), advanced);
 
   const bounds = formBounds(saved?.max_rounds);
   const preferences = disclosure("Приоритеты и ограничения");
@@ -208,11 +218,15 @@ export function meetingEditor(
         const value = preferences[key];
         if (value !== undefined) switches[key].checked = value;
       }
+      if (preferences.default_duration_minutes !== undefined) {
+        duration.valueAsNumber = preferences.default_duration_minutes;
+      }
       describeConfirmation();
       describeKeep();
     },
     setPreferencesDisabled: (disabled: boolean) => {
       for (const input of Object.values(switches)) input.disabled = disabled;
+      duration.disabled = disabled;
     },
     check: () => {
       try {
