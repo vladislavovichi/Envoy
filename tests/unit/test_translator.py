@@ -117,6 +117,64 @@ async def test_corrected_hour_before_day_is_combined_in_meeting_timezone() -> No
     assert partial == {"time": "2026-12-12T19:00:00+03:00"}
 
 
+async def test_acceptance_with_changed_terms_requires_clarification() -> None:
+    intent, _ = await parse(
+        IntentWire(kind="accept", values=[WireValue(issue="time", value="10:00")]),
+        "Да, но в 10:00",
+    )
+    assert intent == Unclear(missing=("time",))
+
+
+async def test_single_digit_hour_combines_with_known_day_without_model() -> None:
+    model = ScriptedLanguageModel()
+    intent = await LlmTranslator(model).parse_intent(
+        "в 9:05",
+        ISSUES,
+        NOW,
+        "Europe/Moscow",
+        previous={"time": "2026-12-01", "place": "cafe"},
+    )
+    assert isinstance(intent, Propose)
+    assert intent.offer.values["time"] == datetime(
+        2026, 12, 1, 9, 5, tzinfo=ZoneInfo("Europe/Moscow")
+    )
+    assert not model.requests
+
+
+async def test_ambiguous_time_stays_unclear_when_duration_is_known() -> None:
+    model = ScriptedLanguageModel(
+        [(lambda data: True, IntentWire(kind="unclear", missing=["time"], duration_minutes=45))]
+    )
+    reply = await LlmTranslator(model).translate_reply(
+        "На 45 минут, а со временем пока не знаю",
+        (*ISSUES, IssueDescriptor("end", "datetime")),
+        NOW,
+        "Europe/Moscow",
+        previous={
+            "time": "2026-12-01T10:00:00+03:00",
+            "end": "2026-12-01T11:00:00+03:00",
+            "place": "cafe",
+        },
+    )
+    assert reply.intent == Unclear(missing=("time",), partial={"place": "cafe"})
+    assert reply.duration_minutes == 45
+
+
+async def test_corrected_start_does_not_inherit_end_from_partial_offer() -> None:
+    model = ScriptedLanguageModel(
+        [(lambda data: True, propose(("time", "2026-12-02T10:00:00+03:00"), ("place", "cafe")))]
+    )
+    intent = await LlmTranslator(model).parse_intent(
+        "Лучше в среду в 10 в кафе",
+        (*ISSUES, IssueDescriptor("end", "datetime")),
+        NOW,
+        "Europe/Moscow",
+        previous={"time": "2026-12-01T10:00:00+03:00", "end": "2026-12-01T11:00:00+03:00"},
+    )
+    assert isinstance(intent, Propose)
+    assert "end" not in intent.offer.values
+
+
 def test_complete_out_of_domain_proposal_is_distinct_from_missing_details() -> None:
     grid = compile_mandate(meeting_mandate()).grid
     off_grid = Propose(
