@@ -31,6 +31,11 @@ REASON_TEXT = {
     "translator_failed": "не удалось разобрать сообщение собеседника",
     "counterpart_unclear": "собеседник трижды ответил без уточнения условий",
 }
+COUNTEROFFER_TEXT = {
+    "counter_time": "Предложенное время не подходит.",
+    "counter_place": "Предложенное место не подходит.",
+    "counter_time_and_place": "Предложенные время и место не подходят.",
+}
 
 STATUS_TEXT = {
     "counterpart": "ждёт ответа собеседника",
@@ -62,7 +67,7 @@ class RenderedCard:
 
 
 class MessageRenderer(Protocol):
-    def offer(self, offer: Offer) -> str: ...
+    def offer(self, offer: Offer, *, reason: str | None = None) -> str: ...
     def accept(self, offer: Offer) -> str: ...
     def clarification(self, missing: Sequence[str], *, partial_time: str | None = None) -> str: ...
     def rejection(self, reason: str | None) -> str: ...
@@ -111,14 +116,21 @@ class TemplateRenderer:
     def _term(label: str, value: str) -> str:
         return f"{label[:1].upper()}{label[1:]} — {' '.join(value.split())}"
 
-    def offer(self, offer: Offer) -> str:
-        return f"Предлагаю встретиться\n\n{self._terms(offer.values)}\n\nВам подходит?"
+    def offer(self, offer: Offer, *, reason: str | None = None) -> str:
+        explanation = COUNTEROFFER_TEXT.get(reason, "") if reason is not None else ""
+        heading = "Предлагаю другой вариант" if explanation else "Предлагаю встретиться"
+        parts = [heading, explanation, self._terms(offer.values), "Вам подходит?"]
+        return "\n\n".join(part for part in parts if part)
 
     def accept(self, offer: Offer) -> str:
         return f"Договорились о встрече\n\n{self._terms(offer.values)}"
 
     def clarification(self, missing: Sequence[str], *, partial_time: str | None = None) -> str:
         fields = set(missing)
+        if partial_time is not None and fields == {"place"}:
+            return (
+                f"{self._term('время', self._value(partial_time))}\n\nГде вам удобно встретиться?"
+            )
         if partial_time is not None and "time" in fields and fields <= {"time", "place"}:
             where = " и где" if "place" in fields else ""
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", partial_time):
