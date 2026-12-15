@@ -1,3 +1,5 @@
+import asyncio
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -6,6 +8,8 @@ from pydantic import BaseModel
 
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.meeting_bookings import Booking, MeetingBookings, meeting_interval
+from envoy.app.meeting_details import offer_minutes, with_meeting_duration
+from envoy.app.meeting_preferences import MeetingPreferenceStore
 from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
 from envoy.app.personal_plan import PersonalAccess, PersonalPlans
 from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
@@ -23,13 +27,21 @@ from envoy.domain.events import (
     SessionOpened,
 )
 from envoy.domain.ids import MandateId, SessionId, owner_for_user
+from envoy.domain.meeting import DEFAULT_MEETING_MINUTES, meeting_minutes, meeting_title
 from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState, SessionView
-from envoy.domain.telegram import BusinessConnection, BusinessMessageUpdate
-from envoy.mandate.compiler import CompiledMandate
+from envoy.domain.telegram import (
+    BusinessConnection,
+    BusinessMessageUpdate,
+    InlineButton,
+    ReplyMarkup,
+)
+from envoy.llm.translator import LlmTranslator
+from envoy.mandate.compiler import CompiledMandate, compile_mandate
 from envoy.mandate.ports import StoredMandate
+from envoy.mandate.schema import DatetimeIssue
 from envoy.security.authorizer import Action, Allow, AuthContext, Authorizer, Escalate
-from envoy.telegram.ports import SendRejected
+from envoy.telegram.ports import CallbackAnswerer, SendRejected
 
 logger = structlog.get_logger()
 MIRROR_WAIT = timedelta(seconds=3)
@@ -41,6 +53,7 @@ class MeetingRequest(BaseModel):
     counterpart: int
     cause: int
     active_limit: int | None
+    title: str | None = None
 
 
 class MeetingAgreement(MeetingRequest):
@@ -50,6 +63,21 @@ class MeetingAgreement(MeetingRequest):
     peer_limit: int | None
     offer: str
     deadline: datetime
+    duration_minutes: int | None = None
+    required: tuple[int, ...] = ()
+    approved: tuple[int, ...] = ()
+    revision: int | None = None
+
+    @property
+    def ready(self) -> bool:
+        return self.title is not None and set(self.required) <= set(self.approved)
+
+
+@dataclass(frozen=True)
+class SharedOption:
+    offer: Offer
+    scores: tuple[float, float]
+    required: tuple[int, ...]
 
 
 def pair_id(user_id: int, chat_id: int) -> SessionId:
@@ -59,13 +87,12 @@ def pair_id(user_id: int, chat_id: int) -> SessionId:
 
 def _common_offer(
     left: AuthContext, right: AuthContext, authorizer: Authorizer
-) -> tuple[Offer | None, bool]:
+) -> SharedOption | None:
     own, peer = left.mandate, right.mandate
     own_values, peer_values = own.utility.table(), peer.utility.table()
     own_mask, peer_mask = own.constraints.mask().ravel(), peer.constraints.mask()
-    best: Offer | None = None
+    best: SharedOption | None = None
     best_score = (-1.0, -1.0)
-    needs_confirmation = False
     for i, feasible in enumerate(own_mask):
         if not feasible:
             continue
@@ -80,14 +107,19 @@ def _common_offer(
             continue
         action = Action("accept_offer", offer=offer)
         verdicts = tuple(authorizer.authorize(action, side) for side in (left, right))
-        if all(isinstance(verdict, Allow) for verdict in verdicts):
-            best, best_score = offer, score
-        elif all(
+        if all(
             isinstance(verdict, Allow) or verdict == Escalate("confirm_action")
             for verdict in verdicts
         ):
-            needs_confirmation = True
-    return best, needs_confirmation
+            required = tuple(
+                owner
+                for owner, verdict in zip(
+                    (right.counterpart_id, left.counterpart_id), verdicts, strict=True
+                )
+                if isinstance(verdict, Escalate)
+            )
+            best, best_score = SharedOption(offer, (own_gain, peer_gain), required), score
+    return best
 
 
 class SharedMeetingFlow:
@@ -102,6 +134,9 @@ class SharedMeetingFlow:
         plans: PersonalPlans,
         access: PersonalAccess | None,
         calendar_links: CalendarLinks | None,
+        preferences: MeetingPreferenceStore,
+        translator: LlmTranslator,
+        answerer: CallbackAnswerer,
     ) -> None:
         self._steps = steps
         self._connections = connections
@@ -112,6 +147,9 @@ class SharedMeetingFlow:
         self._plans = plans
         self._access = access
         self._calendar_links = calendar_links
+        self._preferences = preferences
+        self._translator = translator
+        self._answerer = answerer
 
     async def defer(self, update: BusinessMessageUpdate, limit: int | None) -> bool:
         if update.chat_id <= 0 or update.chat_id == update.user_id:
@@ -121,12 +159,14 @@ class SharedMeetingFlow:
         peer = await self._steps.mandates.active(owner_for_user(update.chat_id))
         if peer is None or peer.mandate.template != "meeting":
             return False
+        parts = (update.text or "").split(maxsplit=1)
         request = MeetingRequest(
             connection=update.connection_id,
             initiator=update.user_id,
             counterpart=update.chat_id,
             cause=update.update_id,
             active_limit=limit,
+            title=meeting_title(parts[1]) if len(parts) == 2 else None,
         )
         await self._steps.scheduler.schedule(
             Job(
@@ -145,7 +185,12 @@ class SharedMeetingFlow:
     async def run(self, job: Job) -> None:
         if not await self._is_pending(job):
             return
-        if "offer" in job.payload:
+        if ":review:" in job.key:
+            agreement = MeetingAgreement.model_validate(dict(job.payload))
+            connection = await self._connections.get(agreement.connection)
+            if connection is not None:
+                await self._notice(connection, "Время подтверждения встречи истекло.")
+        elif "offer" in job.payload:
             await self._commit(MeetingAgreement.model_validate(dict(job.payload)))
         else:
             await self._prepare(job, MeetingRequest.model_validate(dict(job.payload)))
@@ -166,7 +211,7 @@ class SharedMeetingFlow:
     async def _cancel_pending(self, group: SessionId) -> bool:
         jobs = await self._steps.scheduler.pending(group)
         for job in jobs:
-            if "offer" in job.payload:
+            if "offer" in job.payload and ":review:" not in job.key:
                 await self._release(MeetingAgreement.model_validate(dict(job.payload)))
             await self._steps.scheduler.complete(job.key)
         return bool(jobs)
@@ -207,7 +252,11 @@ class SharedMeetingFlow:
         if peer is None:
             logger.info("shared_meeting_fallback", sid=str(job.session), reason="peer_chat_unseen")
             await self._sessions.open(
-                connection, request.counterpart, request.cause, active_limit=request.active_limit
+                connection,
+                request.counterpart,
+                request.cause,
+                active_limit=request.active_limit,
+                title=request.title,
             )
             return
         if self._access is not None and not await self._access.allows(request.counterpart):
@@ -222,7 +271,10 @@ class SharedMeetingFlow:
         ):
             await self._notice(connection, "У одного из участников нет активных условий встречи.")
             return
-        if await self._has_active(connection, peer):
+        if await self._has_active(connection, peer) or any(
+            item.key != job.key and "offer" in item.payload
+            for item in await steps.scheduler.pending(job.session)
+        ):
             await self._notice(connection, "В этом чате уже есть активная встреча или переговоры.")
             return
         peer_limit = (
@@ -239,27 +291,16 @@ class SharedMeetingFlow:
             return
         now = steps.clock.now()
         try:
-            own = await self._compile(left, now)
-            other = await self._compile(right, now)
+            option = await self._select(request, left, right, now)
         except CalendarUnavailable:
             await self._notice(
                 connection, "Не удалось проверить доступность участников. Попробуйте позже."
             )
             return
-        view = SessionView(state=SessionState.NEGOTIATING, disclosed=True)
-        offer, needs_confirmation = _common_offer(
-            AuthContext(view, own, request.counterpart, now, True),
-            AuthContext(view, other, request.initiator, now, True),
-            steps.authorizer,
-        )
-        if offer is None:
+        if option is None:
             await self._notice(
                 connection,
-                (
-                    "Общий вариант требует ручного подтверждения по условиям одного из участников."
-                    if needs_confirmation
-                    else "Нет общего варианта с учётом времени, места и условий обоих участников."
-                ),
+                "Нет общего варианта с учётом времени, места и условий обоих участников.",
             )
             return
         agreement = MeetingAgreement(
@@ -268,23 +309,257 @@ class SharedMeetingFlow:
             left_mandate=left.id,
             right_mandate=right.id,
             peer_limit=peer_limit,
-            offer=offer.canonical_bytes().hex(),
+            offer=option.offer.canonical_bytes().hex(),
+            duration_minutes=offer_minutes(option.offer),
+            required=option.required,
+            revision=request.cause,
             deadline=now
             + min(left.mandate.limits.session_deadline, right.mandate.limits.session_deadline),
         )
-        await steps.scheduler.schedule(
-            Job(f"{job.key}:commit", job.kind, job.session, now, agreement.model_dump(mode="json"))
-        )
+        await self._advance(agreement)
 
-    async def _compile(self, stored: StoredMandate, now: datetime) -> CompiledMandate:
+    async def _compile(
+        self,
+        stored: StoredMandate,
+        now: datetime,
+        minutes: int | None,
+        session: SessionId | None = None,
+    ) -> CompiledMandate:
+        mandate = (
+            stored.mandate if minutes is None else with_meeting_duration(stored.mandate, minutes)
+        )
         return await with_calendar(
             self._calendar_links,
             stored.owner,
-            stored.mandate,
-            self._steps.compile(stored),
+            mandate,
+            self._steps.compile(stored) if minutes is None else compile_mandate(mandate),
             now=now,
             bookings=self._bookings,
+            session=session,
         )
+
+    async def _select(
+        self,
+        request: MeetingRequest,
+        left: StoredMandate,
+        right: StoredMandate,
+        now: datetime,
+        minutes: int | None = None,
+    ) -> SharedOption | None:
+        preferences = [await self._preferences.get(side.owner) for side in (left, right)]
+        preferred = [
+            item.get("default_duration_minutes", DEFAULT_MEETING_MINUTES) for item in preferences
+        ]
+        limits = [
+            max(
+                (
+                    (end - start) // timedelta(minutes=1)
+                    for issue in side.mandate.issues
+                    if isinstance(issue, DatetimeIssue) and issue.id == "time"
+                    for start, end in issue.end_times().items()
+                    if end is not None
+                ),
+                default=max(preferred),
+            )
+            for side in (left, right)
+        ]
+        fallback = max(1, min(15, *limits))
+        lengths = (
+            (minutes,)
+            if minutes is not None
+            else tuple(dict.fromkeys((*preferred, min(*preferred, *limits), fallback)))
+        )
+        owners = (request.initiator, request.counterpart)
+        required = {
+            owner
+            for owner, pref in zip(owners, preferences, strict=True)
+            if pref.get("confirm_before_agreeing")
+        }
+        view = SessionView(state=SessionState.NEGOTIATING, disclosed=True)
+        options: list[tuple[int, SharedOption]] = []
+        for length in lengths:
+            if length < 1:
+                continue
+            own, peer = await asyncio.gather(
+                self._compile(left, now, length),
+                self._compile(right, now, length),
+            )
+            option = _common_offer(
+                AuthContext(view, own, request.counterpart, now, True),
+                AuthContext(view, peer, request.initiator, now, True),
+                self._steps.authorizer,
+            )
+            if option is not None:
+                options.append(
+                    (
+                        length,
+                        SharedOption(
+                            option.offer,
+                            option.scores,
+                            tuple(sorted(required.union(option.required))),
+                        ),
+                    )
+                )
+        if not options:
+            return None
+        options.sort(
+            key=lambda item: (
+                sum(abs(item[0] - value) for value in preferred),
+                -min(item[1].scores),
+                -sum(item[1].scores),
+            )
+        )
+        index = 0
+        if len(options) > 1:
+            try:
+                async with asyncio.timeout(2):
+                    choice = await self._translator.choose_shared_meeting(
+                        {
+                            "meeting_title": request.title,
+                            "preferred_minutes": preferred,
+                            "options": [
+                                {
+                                    "id": index,
+                                    "duration_minutes": length,
+                                    "scores": option.scores,
+                                    "terms": option.offer.model_dump(mode="json")["values"],
+                                }
+                                for index, (length, option) in enumerate(options)
+                            ],
+                        }
+                    )
+            except TimeoutError:
+                choice = None
+            if choice is not None and choice < len(options):
+                index = choice
+        return options[index][1]
+
+    async def _advance(self, agreement: MeetingAgreement, *, transition: int | None = None) -> None:
+        steps = self._steps
+        group = pair_id(agreement.initiator, agreement.counterpart)
+        key = f"shared-meeting:{agreement.cause}"
+        if agreement.ready:
+            key += ":commit"
+            run_at = steps.clock.now()
+        else:
+            interval = meeting_interval(Offer(values=decode(bytes.fromhex(agreement.offer))))
+            assert interval is not None
+            key += f":review:{transition if transition is not None else agreement.cause}"
+            run_at = min(agreement.deadline, interval[0])
+        await steps.scheduler.schedule(
+            Job(key, "shared_meeting", group, run_at, agreement.model_dump(mode="json"))
+        )
+        for pending in await steps.scheduler.pending(group):
+            if (
+                pending.key.startswith(f"shared-meeting:{agreement.cause}:review:")
+                and pending.key != key
+            ):
+                await steps.scheduler.complete(pending.key)
+        if not agreement.ready:
+            await self._prompt(agreement)
+
+    async def _prompt(self, agreement: MeetingAgreement) -> None:
+        offer = Offer(values=decode(bytes.fromhex(agreement.offer)))
+        for owner, other, connection_id in (
+            (agreement.initiator, agreement.counterpart, agreement.connection),
+            (agreement.counterpart, agreement.initiator, agreement.peer_connection),
+        ):
+            connection = await self._connections.get(connection_id)
+            if connection is None:
+                continue
+            prefix = f"/meeting {other} {agreement.revision}"
+            lines = []
+            markup = None
+            if agreement.title is None and owner == agreement.initiator:
+                lines.append(f"Назовите встречу. Отправьте {prefix} title Название встречи")
+            if owner in agreement.required and owner not in agreement.approved:
+                if agreement.title:
+                    lines.append(agreement.title)
+                lines.extend(
+                    (
+                        f"Можно встретиться на {agreement.duration_minutes} мин.",
+                        self._renderer.offer(offer),
+                    )
+                )
+                callback = f"meeting:{other}:{agreement.revision}"
+                markup = ReplyMarkup(
+                    (
+                        (
+                            InlineButton("Оставить", f"{callback}:keep"),
+                            InlineButton("Изменить", f"{callback}:edit"),
+                        ),
+                    )
+                )
+            if lines:
+                await self._notice(connection, "\n\n".join(lines), markup)
+
+    async def answer_review_callback(self, callback_id: str) -> None:
+        await self._answerer.answer_callback(callback_id)
+
+    async def review(
+        self, owner: int, peer: int, revision: int, command: str, argument: str, trigger: int
+    ) -> None:
+        steps = self._steps
+        jobs = await steps.scheduler.pending(pair_id(owner, peer))
+        reviews = [job for job in jobs if ":review:" in job.key]
+        if not reviews:
+            await steps.sender.send_message(owner, "Это предложение встречи уже закрыто.")
+            return
+        job = max(reviews, key=lambda item: int(item.key.rsplit(":", 1)[1]))
+        agreement = MeetingAgreement.model_validate(dict(job.payload))
+        if revision != agreement.revision or steps.clock.now() >= job.run_at:
+            await steps.sender.send_message(owner, "Это предложение устарело.")
+            return
+        if command == "title" and owner == agreement.initiator and agreement.title is None:
+            title = meeting_title(argument)
+            if title is None:
+                await steps.sender.send_message(owner, "Укажите название встречи.")
+                return
+            agreement.title = title
+        elif command == "edit" and owner in agreement.required and not argument:
+            await steps.sender.send_message(
+                owner, f"Укажите длительность. Например, /meeting {peer} {revision} duration 45"
+            )
+            return
+        elif command == "keep" and owner in agreement.required and not argument:
+            agreement.approved = tuple(sorted(set(agreement.approved) | {owner}))
+        elif command == "duration" and owner in agreement.required:
+            minutes = meeting_minutes(argument)
+            if minutes is None:
+                await steps.sender.send_message(owner, "Укажите длительность от 1 до 720 минут.")
+                return
+            left = await steps.mandates.active(owner_for_user(agreement.initiator))
+            right = await steps.mandates.active(owner_for_user(agreement.counterpart))
+            if (
+                left is None
+                or right is None
+                or left.id != agreement.left_mandate
+                or right.id != agreement.right_mandate
+            ):
+                await steps.sender.send_message(
+                    owner, "Условия встречи изменились. Повторите /envoy."
+                )
+                return
+            try:
+                option = await self._select(agreement, left, right, steps.clock.now(), minutes)
+            except CalendarUnavailable:
+                await steps.sender.send_message(
+                    owner, "Не удалось проверить доступность участников."
+                )
+                return
+            if option is None:
+                await steps.sender.send_message(owner, "Общего окна на такую длительность нет.")
+                return
+            agreement.offer = option.offer.canonical_bytes().hex()
+            agreement.duration_minutes = minutes
+            agreement.required = option.required
+            agreement.approved = ()
+            agreement.revision = trigger
+        else:
+            await steps.sender.send_message(owner, "Это действие недоступно для данной встречи.")
+            return
+        await self._advance(agreement, transition=trigger)
+        await steps.sender.send_message(owner, "Ответ принят.")
 
     async def _at_limit(self, user_id: int, limit: int | None) -> bool:
         return (
@@ -331,7 +606,11 @@ class SharedMeetingFlow:
         ):
             return
         if left_record is None and right_record is None:
-            if not await self._still_authorized(agreement, left, right):
+            try:
+                authorized = await self._still_authorized(agreement, left, right, offer)
+            except CalendarUnavailable:
+                authorized = False
+            if not authorized:
                 await self._release(agreement)
                 await self._notice(
                     left, "Условия или доступность участников изменились. Повторите /envoy."
@@ -360,6 +639,7 @@ class SharedMeetingFlow:
             ),
             offer,
             agreement.cause,
+            agreement.title,
         )
         second_ctx = await self._record(
             right_record
@@ -376,6 +656,7 @@ class SharedMeetingFlow:
             ),
             offer,
             agreement.cause,
+            agreement.title,
         )
         delivered = first_ctx.find(Delivered, agreement.cause) or second_ctx.find(
             Delivered, agreement.cause
@@ -383,10 +664,11 @@ class SharedMeetingFlow:
         if delivered is None:
             message_id = 0
             try:
+                title = f"\nНазвание — {agreement.title}" if agreement.title else ""
                 sent = await steps.sender.send_message(
                     left.owner_user_id,
                     "Envoy согласовал встречу по условиям обоих участников.\n\n"
-                    f"{self._renderer.accept(offer)}",
+                    f"{self._renderer.accept(offer)}{title}",
                     business_connection_id=right.id,
                 )
                 message_id = sent.message_id
@@ -396,17 +678,25 @@ class SharedMeetingFlow:
         for ctx in (first_ctx, second_ctx):
             if ctx.find(Delivered, agreement.cause) is None:
                 await steps.append(ctx, delivered)
-                await self._execution.notify_meeting(ctx.record, self._renderer.deal_summary(offer))
+                await self._execution.notify_meeting(
+                    ctx.record, self._renderer.deal_summary(offer), title=agreement.title
+                )
             await self._execution.schedule(ctx)
 
     async def _still_authorized(
-        self, agreement: MeetingAgreement, left: BusinessConnection, right: BusinessConnection
+        self,
+        agreement: MeetingAgreement,
+        left: BusinessConnection,
+        right: BusinessConnection,
+        offer: Offer,
     ) -> bool:
-        if await self._has_active(left, right):
+        now = self._steps.clock.now()
+        if now >= agreement.deadline or await self._has_active(left, right):
             return False
-        for connection, expected, limit in (
-            (left, agreement.left_mandate, agreement.active_limit),
-            (right, agreement.right_mandate, agreement.peer_limit),
+        view = SessionView(state=SessionState.NEGOTIATING, disclosed=True)
+        for connection, counterpart, expected, limit in (
+            (left, right, agreement.left_mandate, agreement.active_limit),
+            (right, left, agreement.right_mandate, agreement.peer_limit),
         ):
             user_id = connection.owner_user_id
             if (
@@ -416,9 +706,29 @@ class SharedMeetingFlow:
             current = await self._steps.mandates.active(owner_for_user(user_id))
             if current is None or current.id != expected:
                 return False
+            preferences = await self._preferences.get(current.owner)
+            approved = user_id in agreement.approved
+            if preferences.get("confirm_before_agreeing") and not approved:
+                return False
+            session = session_id_for(connection.id, counterpart.owner_user_id, agreement.cause)
+            compiled = await self._compile(current, now, agreement.duration_minutes, session)
+            context = AuthContext(
+                view,
+                compiled,
+                counterpart.owner_user_id,
+                now,
+                True,
+                approved=frozenset({offer.hash()}) if approved else frozenset(),
+            )
+            if not isinstance(
+                self._steps.authorizer.authorize(Action("accept_offer", offer), context), Allow
+            ):
+                return False
         return True
 
-    async def _record(self, record: SessionRecord, offer: Offer, cause: int) -> SessionContext:
+    async def _record(
+        self, record: SessionRecord, offer: Offer, cause: int, title: str | None
+    ) -> SessionContext:
         steps = self._steps
         if await steps.sessions.get(record.id) is None:
             await steps.sessions.create(record)
@@ -434,6 +744,7 @@ class SharedMeetingFlow:
                     owner_chat_id=record.owner_chat_id,
                     topic_id=None,
                     deadline=record.deadline,
+                    title=title,
                 ),
             )
         if not ctx.has(MandateAttested):
@@ -454,8 +765,12 @@ class SharedMeetingFlow:
         await steps.sessions.mark_agreed(record.id, steps.clock.now())
         return ctx
 
-    async def _notice(self, connection: BusinessConnection, text: str) -> None:
+    async def _notice(
+        self, connection: BusinessConnection, text: str, markup: ReplyMarkup | None = None
+    ) -> None:
         try:
-            await self._steps.sender.send_message(connection.user_chat_id, text)
+            await self._steps.sender.send_message(
+                connection.user_chat_id, text, reply_markup=markup
+            )
         except SendRejected:
             logger.warning("shared_meeting_owner_notice_failed")

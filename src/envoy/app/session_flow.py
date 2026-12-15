@@ -8,6 +8,7 @@ import structlog
 from envoy.app.escalation import Choice, EscalationResolver, parse_cause
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.meeting_bookings import MeetingBookings, meeting_interval
+from envoy.app.meeting_details import offer_minutes, with_meeting_duration, with_offer_duration
 from envoy.app.owner_view import OwnerPresenter
 from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
 from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
@@ -36,6 +37,7 @@ from envoy.domain.intent import (
     RejectIntent,
     Unclear,
 )
+from envoy.domain.meeting import meeting_title
 from envoy.domain.offer import IssueValue, Offer
 from envoy.domain.session import SessionState
 from envoy.domain.telegram import BusinessConnection, BusinessMessageUpdate, CallbackUpdate
@@ -49,7 +51,7 @@ from envoy.llm.translator import (
     Translator,
 )
 from envoy.llm.validation import validate_intent
-from envoy.mandate.compiler import CompiledMandate
+from envoy.mandate.compiler import CompiledMandate, compile_mandate
 from envoy.mandate.schema import DatetimeIssue
 from envoy.security.authorizer import Action, Allow, Deny, Escalate
 from envoy.security.projection import ClarificationProjection, OfferProjection
@@ -135,6 +137,7 @@ class SessionFlow:
         cause: int,
         *,
         active_limit: int | None = None,
+        title: str | None = None,
     ) -> SessionId | None:
         steps = self._steps
         if active_limit is not None and not connection.can_reply:
@@ -253,6 +256,7 @@ class SessionFlow:
                     owner_chat_id=record.owner_chat_id,
                     topic_id=record.topic_id,
                     deadline=record.deadline,
+                    title=title,
                 ),
             )
             await steps.append(
@@ -264,7 +268,10 @@ class SessionFlow:
         if not await self._disclose(ctx, cause):
             return record.id
         if ctx.view.round == 0 and ctx.view.last_decision is None:
-            await self._act(ctx, cause, Action("ask_clarification", missing=ctx.compiled.grid.ids))
+            missing = ctx.compiled.grid.ids
+            if ctx.compiled.template == "meeting":
+                missing += ("duration",)
+            await self._act(ctx, cause, Action("ask_clarification", missing=missing))
         for pending in list(ctx.view.undelivered):
             await self._deliver(ctx, pending)
         await self._presenter.refresh(ctx)
@@ -276,9 +283,19 @@ class SessionFlow:
             ctx.record, self._messages.owner_notice("meeting_time_passed")
         )
 
-    async def _refresh_calendar(self, ctx: SessionContext) -> bool:
+    async def _refresh_calendar(
+        self, ctx: SessionContext, duration_minutes: int | None = None
+    ) -> bool:
         now = self._steps.clock.now()
-        compiled = self._steps.compile(ctx.stored)
+        mandate = ctx.stored.mandate
+        minutes = duration_minutes or ctx.view.duration_minutes
+        if mandate.template == "meeting" and minutes is not None:
+            mandate = with_meeting_duration(mandate, minutes)
+        compiled = (
+            self._steps.compile(ctx.stored)
+            if mandate is ctx.stored.mandate
+            else compile_mandate(mandate)
+        )
         if _all_times_passed(compiled, now):
             await self._expire_meeting(ctx)
             return False
@@ -286,7 +303,7 @@ class SessionFlow:
             ctx.compiled = await with_calendar(
                 self._calendar_links,
                 ctx.record.owner_id,
-                ctx.stored.mandate,
+                mandate,
                 compiled,
                 now=now,
                 bookings=self._meeting_bookings,
@@ -463,7 +480,8 @@ class SessionFlow:
                 )
                 if decided.kind == "send_offer":
                     return self._messages.offer(offer, reason=decided.reason)
-                return self._messages.accept(offer)
+                text = self._messages.accept(offer)
+                return f"{text}\nНазвание — {ctx.view.title}" if ctx.view.title else text
             case "ask_clarification":
                 missing = ClarificationProjection().project(decided.missing)["missing"]
                 parsed = ctx.find(IntentParsed, decided.cause)
@@ -525,7 +543,7 @@ class SessionFlow:
             await self._execution.schedule(ctx)
             if ctx.view.agreed is not None:
                 await self._execution.notify_meeting(
-                    ctx.record, self._messages.deal_summary(ctx.view.agreed)
+                    ctx.record, self._messages.deal_summary(ctx.view.agreed), title=ctx.view.title
                 )
         elif decided.kind == "reject_session" and ctx.view.state is not SessionState.CLOSED:
             outcome = Outcome.expired if decided.reason in CLOSING_REASONS else Outcome.rejected
@@ -613,7 +631,8 @@ class SessionFlow:
         await self._flush_undelivered(ctx)
         if ctx.view.state is not SessionState.NEGOTIATING or not ctx.view.disclosed:
             return
-        if not await self._refresh_calendar(ctx):
+        if _all_times_passed(ctx.compiled, self._steps.clock.now()):
+            await self._expire_meeting(ctx)
             return
         parsed = ctx.find(IntentParsed, cause)
         if parsed is None:
@@ -626,7 +645,7 @@ class SessionFlow:
                 descriptors.append(IssueDescriptor("end", "datetime"))
             try:
                 logger.info("user_message_received", message=update.text)
-                intent = await self._translator.parse_intent(
+                reply = await self._translator.translate_reply(
                     update.text or "",
                     descriptors,
                     self._steps.clock.now(),
@@ -640,9 +659,33 @@ class SessionFlow:
                     record, self._messages.owner_notice("translator_failed")
                 )
                 return
+            intent = reply.intent
+            minutes = reply.duration_minutes
+            if ctx.compiled.template == "meeting" and isinstance(intent, Propose):
+                minutes = offer_minutes(intent.offer) or minutes
+                duration = minutes or ctx.view.duration_minutes
+                if duration is None:
+                    time = intent.offer.values.get("time")
+                    has_end = any(
+                        isinstance(issue, DatetimeIssue)
+                        and isinstance(time, datetime)
+                        and issue.end_times().get(time) is not None
+                        for issue in ctx.compiled.grid.issues
+                    )
+                    if not has_end and "end" not in intent.offer.values:
+                        intent = Unclear(
+                            missing=("duration",),
+                            partial=intent.offer.model_dump(mode="json")["values"],
+                        )
+                else:
+                    intent = Propose(offer=with_offer_duration(intent.offer, duration))
+            if not await self._refresh_calendar(ctx, minutes):
+                return
             parsed = IntentParsed(
                 cause=cause,
                 intent=validate_intent(intent, ctx.compiled.grid),
+                title=reply.title if ctx.compiled.template == "meeting" else None,
+                duration_minutes=minutes if ctx.compiled.template == "meeting" else None,
                 conversation_text=(
                     (update.text or "")[:CONTEXT_TURN_CHARS]
                     if not isinstance(intent, OffTopic)
@@ -650,6 +693,8 @@ class SessionFlow:
                 ),
             )
             await self._steps.append(ctx, parsed)
+        elif not await self._refresh_calendar(ctx):
+            return
         logger.info("negotiation_intent_validated", intent=type(parsed.intent).__name__)
         decided = ctx.find(Decided, cause)
         action = (
@@ -749,6 +794,12 @@ class SessionFlow:
         compiled = ctx.compiled
         if (
             requested is not None
+            and ctx.view.duration_minutes is not None
+            and "end" not in requested.values
+        ):
+            requested = with_offer_duration(requested, ctx.view.duration_minutes)
+        if (
+            requested is not None
             and compiled.constraints.is_feasible(requested)
             and compiled.utility.value(requested) >= compiled.reservation
         ):
@@ -802,7 +853,13 @@ class SessionFlow:
                 connection = BusinessConnection(
                     update.connection_id, update.user_id, update.user_id
                 )
-            await self.open(connection, update.chat_id, update.update_id, active_limit=active_limit)
+            await self.open(
+                connection,
+                update.chat_id,
+                update.update_id,
+                active_limit=active_limit,
+                title=meeting_title(command[1]) if len(command) == 2 else None,
+            )
         elif name == "/stop":
             record = await self._steps.sessions.find_active(update.connection_id, update.chat_id)
             if record is not None:

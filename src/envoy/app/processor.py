@@ -286,6 +286,26 @@ class UpdateProcessor:
             )
         match update:
             case MessageUpdate() if (
+                self._shared_meetings is not None
+                and update.chat_id == update.user_id
+                and (update.text or "").split(maxsplit=1)[:1] == ["/meeting"]
+            ):
+                await self._review_meeting(
+                    self._shared_meetings,
+                    update.user_id,
+                    update.update_id,
+                    (update.text or "").split(maxsplit=4),
+                )
+            case CallbackUpdate() if (
+                self._shared_meetings is not None
+                and update.chat_id == update.user_id
+                and update.data.startswith("meeting:")
+            ):
+                await self._shared_meetings.answer_review_callback(update.callback_id)
+                await self._review_meeting(
+                    self._shared_meetings, update.user_id, update.update_id, update.data.split(":")
+                )
+            case MessageUpdate() if (
                 self._access is not None
                 and update.chat_id == update.user_id
                 and (code := admin_invite_code(update.text or "")) is not None
@@ -312,7 +332,7 @@ class UpdateProcessor:
                                     group = pair_id(
                                         update.connection.owner_user_id, session.counterpart_chat_id
                                     )
-                                    async with self._locks.for_key(group):
+                                    async with self._dialogs.work(("shared-meeting", group.int)):
                                         await self._shared_meetings.disconnect(
                                             session, update.connection.owner_user_id
                                         )
@@ -399,6 +419,27 @@ class UpdateProcessor:
                 if self._widgets is not None:
                     await self._widgets.handle(update)
 
+    async def _review_meeting(
+        self, meetings: SharedMeetingFlow, owner: int, trigger: int, parts: list[str]
+    ) -> None:
+        if len(parts) < 4:
+            return
+        try:
+            peer, revision = int(parts[1]), int(parts[2])
+        except ValueError:
+            return
+        if peer <= 0 or peer == owner:
+            return
+        async with self._dialogs.work(("shared-meeting", pair_id(owner, peer).int)):
+            await meetings.review(
+                owner,
+                peer,
+                revision,
+                parts[3],
+                parts[4] if len(parts) == 5 else "",
+                trigger,
+            )
+
     async def _draft(self, update: MessageUpdate, text: str) -> None:
         async with self._locks.for_key(("owner-draft", update.chat_id)):
             await self._owner_flow.on_text(owner_for_user(update.user_id), update.chat_id, text)
@@ -483,7 +524,7 @@ class UpdateProcessor:
         ):
             async with self._dialogs.stop(key):
                 group = pair_id(update.user_id, update.chat_id)
-                async with self._locks.for_key(group):
+                async with self._dialogs.stop(("shared-meeting", group.int)):
                     if self._shared_meetings is None or not await self._shared_meetings.stop(
                         update
                     ):
@@ -539,7 +580,9 @@ class UpdateProcessor:
                 else None
             )
             if self._shared_meetings is not None:
-                async with self._locks.for_key(pair_id(update.user_id, update.chat_id)):
+                async with self._dialogs.work(
+                    ("shared-meeting", pair_id(update.user_id, update.chat_id).int)
+                ):
                     if await self._shared_meetings.defer(update, limit):
                         return
             await self._sessions_flow.on_owner_command(update, active_limit=limit)
@@ -572,7 +615,7 @@ class UpdateProcessor:
                     async with (
                         self._locks.for_key(("personal-meetings", first)),
                         self._locks.for_key(("personal-meetings", second)),
-                        self._locks.for_key(job.session),
+                        self._dialogs.work(("shared-meeting", job.session.int)),
                     ):
                         await self._shared_meetings.run(job)
             except DialogStopped:

@@ -18,7 +18,13 @@ from envoy.domain.telegram import (
     MessageUpdate,
     WidgetQueryUpdate,
 )
-from envoy.llm.translator import IntentWire, MandateDraftWire, WireValue, build_meeting_mandate
+from envoy.llm.translator import (
+    CounterofferChoice,
+    IntentWire,
+    MandateDraftWire,
+    WireValue,
+    build_meeting_mandate,
+)
 from envoy.ports.clock import FixedClock
 from envoy.ports.registry import Registry
 from envoy.telegram.memory import FakeTransport
@@ -32,6 +38,9 @@ PHASE1_EVENTS = [
     "SessionOpened",
     "MandateAttested",
     "Disclosed",
+    "Decided",
+    "Delivered",
+    "IntentParsed",
     "Decided",
     "Delivered",
     "IntentParsed",
@@ -152,6 +161,7 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         message_is("Давайте в кафе в 12"),
         IntentWire(
             kind="propose",
+            meeting_title="Обсуждение проекта",
             values=[
                 WireValue(issue="time", value="2026-12-03T12:00:00+00:00"),
                 WireValue(issue="place", value="кафе"),
@@ -172,13 +182,18 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         await driver.business(COUNTERPART, "Здравствуйте")
         await driver.business(OWNER, "/envoy")
         assert "ИИ-агент" in driver.counterpart_texts()[0]
+        assert "Сколько времени" in driver.counterpart_texts()[-1]
         await driver.business(COUNTERPART, "Давайте в кафе в 12")
+        assert "Сколько времени" in driver.counterpart_texts()[-1]
+        await driver.business(COUNTERPART, "45 минут")
         assert "Предложенное место не подходит" in driver.counterpart_texts()[-1]
         assert "Время — 03.12.2026 12:00" in driver.counterpart_texts()[-1]
+        assert "Окончание — 03.12.2026 12:45" in driver.counterpart_texts()[-1]
         assert "Место — офис" in driver.counterpart_texts()[-1]
         await driver.business(COUNTERPART, "Ладно, согласен на ваш вариант")
         await driver.approve(owner_view)
         assert driver.counterpart_texts()[-1].startswith("Договорились")
+        assert "Обсуждение проекта" in driver.counterpart_texts()[-1]
         assert not driver.transport.checklists
         notice = next(
             r for r in driver.transport.sent if r.message.text.startswith("Сделка согласована")
@@ -196,6 +211,7 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         assert view.state is SessionState.AGREED
         assert view.agreed.values == {
             "time": datetime(2026, 12, 3, 12, tzinfo=UTC),
+            "end": datetime(2026, 12, 3, 12, 45, tzinfo=UTC),
             "place": "офис",
         }
         assert not view.commitments_done
@@ -386,12 +402,17 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
         "unshared_chat",
         "confirm",
         "no_common",
+        "auto_duration",
     ],
 )
 async def test_shared_business_meeting(scenario: str) -> None:
-    await shared_business_meeting(
-        build(start=MEETING_START, model=ScriptedLanguageModel()), scenario
-    )
+    model = ScriptedLanguageModel()
+    if scenario == "auto_duration":
+        model.add(
+            lambda data: json.loads(data).get("meeting_title") == "Обсуждение проекта",
+            CounterofferChoice(option_id=1),
+        )
+    await shared_business_meeting(build(start=MEETING_START, model=model), scenario)
 
 
 async def test_shared_business_meeting_uses_postgres(pg_url, pg_session_factory) -> None:
@@ -401,13 +422,13 @@ async def test_shared_business_meeting_uses_postgres(pg_url, pg_session_factory)
         journal_store="postgres",
         database_url=pg_url,
     )
-    await shared_business_meeting(driver, "owner_first")
+    await shared_business_meeting(driver, "confirm")
 
 
 async def shared_business_meeting(driver: Driver, scenario: str) -> None:
     peer_connection = "peer-connection"
     start = "2026-12-03T10:00:00+00:00"
-    end = "2026-12-03T11:00:00+00:00"
+    end = "2026-12-03T13:00:00+00:00"
     try:
         pipeline = driver.app.pipeline
         stores = pipeline.stores
@@ -427,12 +448,16 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
                     template="meeting",
                     time_slots=[f"{start}/{end}"],
                     places=places,
-                    confirm_before_agreeing=scenario == "confirm" and user == COUNTERPART,
+                    confirm_before_agreeing=scenario == "confirm",
                 ),
                 "UTC",
             )
             draft = await stores.mandates.save_draft(owner_for_user(user), mandate, b"m" * 32)
             await stores.mandates.activate(draft.id, b"signature")
+            if scenario in ("confirm", "auto_duration"):
+                await stores.meeting_preferences.update(
+                    owner_for_user(user), {"default_duration_minutes": 180}
+                )
             if scenario != "peer_connection_late" or user == OWNER:
                 await driver.feed(
                     BusinessConnectionUpdate(
@@ -446,7 +471,13 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
         )
 
         command = BusinessMessageUpdate(
-            driver.next_id(), CONNECTION, COUNTERPART, OWNER, text="/envoy"
+            driver.next_id(),
+            CONNECTION,
+            COUNTERPART,
+            OWNER,
+            text=(
+                "/envoy" if scenario in ("confirm", "owner_first") else "/envoy Обсуждение проекта"
+            ),
         )
         mirror = BusinessMessageUpdate(
             driver.next_id(), peer_connection, OWNER, OWNER, text="/envoy"
@@ -484,15 +515,98 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             assert second is None
             assert any("Когда и где" in text for text in driver.counterpart_texts())
             return
-        if scenario in ("confirm", "no_common"):
+        if scenario == "no_common":
             assert first is None
             assert second is None
             assert not driver.counterpart_texts()
-            expected = (
-                "требует ручного подтверждения" if scenario == "confirm" else "Нет общего варианта"
-            )
-            assert expected in driver.transport.sent[-1].message.text
+            assert "Нет общего варианта" in driver.transport.sent[-1].message.text
             return
+        expected_end = "2026-12-03T10:30:00+00:00"
+        if scenario == "owner_first":
+            assert first is second is None
+            assert "Назовите встречу" in driver.transport.sent[-1].message.text
+            await driver.feed(
+                MessageUpdate(
+                    driver.next_id(),
+                    OWNER,
+                    OWNER,
+                    text=f"/meeting {COUNTERPART} {command.update_id} title Обсуждение проекта",
+                )
+            )
+            await driver.app.runtime.run_due_jobs()
+            first = await stores.sessions.find_active(CONNECTION, COUNTERPART)
+            second = await stores.sessions.find_active(peer_connection, OWNER)
+        if scenario == "auto_duration":
+            expected_end = "2026-12-03T10:15:00+00:00"
+        if scenario == "confirm":
+            assert first is second is None
+            assert "Можно встретиться на 180 мин." in driver.transport.sent[-1].message.text
+            revision = command.update_id
+            await driver.feed(
+                MessageUpdate(
+                    driver.next_id(),
+                    OWNER,
+                    OWNER,
+                    text=f"/meeting {COUNTERPART} {revision} title Обсуждение проекта",
+                )
+            )
+            assert any(
+                "Обсуждение проекта" in notice.message.text
+                and "180 мин." in notice.message.text
+                and notice.message.chat_id == COUNTERPART
+                for notice in driver.transport.sent
+            )
+            await driver.callback(f"meeting:{COUNTERPART}:{revision}:keep")
+            await driver.feed(
+                CallbackUpdate(
+                    driver.next_id(),
+                    "edit-peer",
+                    COUNTERPART,
+                    COUNTERPART,
+                    1,
+                    f"meeting:{OWNER}:{revision}:edit",
+                )
+            )
+            assert (
+                f"/meeting {OWNER} {revision} duration 45" in driver.transport.sent[-1].message.text
+            )
+            await driver.feed(
+                MessageUpdate(
+                    driver.next_id(),
+                    COUNTERPART,
+                    COUNTERPART,
+                    text=f"/meeting {OWNER} {revision} duration 6 часов",
+                )
+            )
+            assert "Общего окна" in driver.transport.sent[-1].message.text
+            change = driver.next_id()
+            await driver.feed(
+                MessageUpdate(
+                    change,
+                    COUNTERPART,
+                    COUNTERPART,
+                    text=f"/meeting {OWNER} {revision} duration 45",
+                )
+            )
+            await driver.callback(f"meeting:{COUNTERPART}:{revision}:keep")
+            assert "устарело" in driver.transport.sent[-1].message.text
+            await driver.feed(
+                CallbackUpdate(
+                    driver.next_id(),
+                    "keep-peer",
+                    COUNTERPART,
+                    COUNTERPART,
+                    1,
+                    f"meeting:{OWNER}:{change}:keep",
+                )
+            )
+            await driver.app.runtime.run_due_jobs()
+            assert await stores.sessions.find_active(CONNECTION, COUNTERPART) is None
+            await driver.callback(f"meeting:{COUNTERPART}:{change}:keep")
+            await driver.app.runtime.run_due_jobs()
+            first = await stores.sessions.find_active(CONNECTION, COUNTERPART)
+            second = await stores.sessions.find_active(peer_connection, OWNER)
+            expected_end = "2026-12-03T10:45:00+00:00"
         assert first is not None
         assert second is not None
         assert first.shared_with == second.id
@@ -502,7 +616,8 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
         assert len(left) == len(right) == 1
         assert left[0]["place"] == right[0]["place"] == "офис"
         assert left[0]["start"] == right[0]["start"] == start
-        assert left[0]["end"] == right[0]["end"] == end
+        assert left[0]["end"] == right[0]["end"] == expected_end
+        assert left[0]["title"] == right[0]["title"] == "Обсуждение проекта"
         assert len(driver.counterpart_texts()) == 1
         assert "Договорились" in driver.counterpart_texts()[0]
         assert "библиотека" not in driver.counterpart_texts()[0]

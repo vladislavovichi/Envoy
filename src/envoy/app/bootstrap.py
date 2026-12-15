@@ -522,6 +522,7 @@ def build_application(
         mandate_cards=storage.mandate_cards,
         admin_invites=storage.admin_invites,
         meeting_bookings=storage.meeting_bookings,
+        meeting_preferences=storage.meeting_preferences,
     )
 
     def owner_view(text: TextOwnerView) -> OwnerView:

@@ -1,6 +1,7 @@
 import type { SigningChallenge } from "./crypto";
 
 export interface Meeting {
+  title?: string;
   start: string;
   end: string | null;
   place: string | null;
@@ -20,6 +21,7 @@ export interface MeetingPreferences {
   confirm_before_agreeing: boolean;
   private_calendar: boolean;
   keep_across_weeks: boolean;
+  default_duration_minutes: number;
 }
 
 export interface SummarySettings {
