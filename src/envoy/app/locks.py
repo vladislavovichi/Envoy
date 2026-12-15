@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Hashable
+from weakref import WeakValueDictionary
 
 from envoy.app.dialogs import ChatKey
 from envoy.app.ports import SessionRecord
@@ -7,7 +8,7 @@ from envoy.app.ports import SessionRecord
 
 class SessionLocks:
     def __init__(self) -> None:
-        self._locks: dict[Hashable, asyncio.Lock] = {}
+        self._locks: WeakValueDictionary[Hashable, asyncio.Lock] = WeakValueDictionary()
 
     def for_key(self, key: Hashable) -> asyncio.Lock:
         lock = self._locks.get(key)
