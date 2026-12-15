@@ -1,10 +1,13 @@
 import asyncio
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
+from contextlib import aclosing
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
+from functools import partial
 from hmac import compare_digest
 from typing import Any, ClassVar
 
+import structlog
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
@@ -21,6 +24,7 @@ from tenacity import AsyncRetrying, retry_if_exception_type
 from envoy.domain.telegram import (
     BotMessageUpdate,
     BusinessConnection,
+    BusinessMessageUpdate,
     InlineButton,
     ReplyMarkup,
     SentMessage,
@@ -36,9 +40,18 @@ from envoy.payments.stars_api import (
     StarTransaction,
 )
 from envoy.telegram.formatting import rich_card_html
+from envoy.telegram.inbox import (
+    IncomingUpdate,
+    MemoryUpdateInbox,
+    UpdateDelivery,
+    UpdateInbox,
+    retry_delivery,
+)
 from envoy.telegram.mapping import ALLOWED_UPDATES, map_business_connection, map_update
 from envoy.telegram.outbound import RetryAfter, TransientSendError, bounded_retry_wait
 from envoy.telegram.ports import QueryExpired, SendRejected, TopicUnavailable, WidgetRejected
+
+logger = structlog.get_logger()
 
 NOT_MODIFIED = "message is not modified"
 EXPIRED_QUERY_MARKERS = ("query is too old", "query id is invalid", "query_id_invalid")
@@ -74,12 +87,14 @@ def _star_transaction(raw: Mapping[str, Any]) -> StarTransaction:
 class AiogramAdapter:
     capabilities = SurfaceCapabilities(private_context=True, ephemeral=False, checklist_native=True)
 
-    def __init__(self, token: str, api_base: str) -> None:
+    def __init__(self, token: str, api_base: str, inbox: UpdateInbox | None = None) -> None:
         session = AiohttpSession(api=TelegramAPIServer.from_base(api_base))
         self._bot = Bot(token, session=session)
         self._closed = False
         self._close_event = asyncio.Event()
-        self._webhook_updates: asyncio.Queue[Update | None] | None = None
+        self._inbox = inbox if inbox is not None else MemoryUpdateInbox()
+        self._inbox_ready = asyncio.Event()
+        self._uses_webhook = False
         self._username: str | None = None
         self._bot_id: int | None = int(token.split(":", 1)[0]) if token[:1].isdigit() else None
 
@@ -449,55 +464,92 @@ class AiogramAdapter:
     def _map_update(raw: dict[str, Any]) -> Update:
         return map_update(raw)
 
+    def _incoming(self, raw: dict[str, Any]) -> IncomingUpdate:
+        update = self._map_update(raw)
+        dialog = (
+            (update.connection_id, update.chat_id)
+            if isinstance(update, BusinessMessageUpdate)
+            else None
+        )
+        return IncomingUpdate(update.update_id, raw, dialog)
+
     async def updates(self) -> AsyncIterator[Update]:
-        if self._webhook_updates is not None:
-            while not self._closed:
-                update = await self._webhook_updates.get()
-                if update is None:
-                    return
-                yield await self._own(update)
-            return
-        offset = 0
+        async with aclosing(self.deliveries()) as stream:
+            async for delivery in stream:
+                yield delivery.update
+                if delivery.acknowledge is not None:
+                    await delivery.acknowledge()
+
+    async def deliveries(self) -> AsyncGenerator[UpdateDelivery]:
+        bot_id = await self.bot_id()
+        position = offset = 0
         while not self._closed:
-            async for attempt in AsyncRetrying(
-                retry=retry_if_exception_type((RetryAfter, TransientSendError)),
-                wait=lambda state: bounded_retry_wait(state, 60),
-                sleep=self._poll_sleep,
-                reraise=True,
-            ):
-                with attempt:
-                    if self._closed:
-                        return
-                    responses = await self.call_raw(
-                        "getUpdates",
-                        offset=offset,
-                        timeout=20,
-                        allowed_updates=list(ALLOWED_UPDATES),
+            self._inbox_ready.clear()
+            entries = await retry_delivery(partial(self._inbox.pending, bot_id, position))
+            if entries:
+                for entry in entries:
+                    position = entry.position
+                    yield UpdateDelivery(
+                        await self._own(self._map_update(entry.update.payload)),
+                        partial(self._inbox.complete, bot_id, entry),
+                        partial(self._inbox.complete, bot_id, entry, supersede=True),
                     )
-            for raw in responses:
-                offset = int(raw["update_id"]) + 1
-                yield await self._own(self._map_update(raw))
+                continue
+            if self._uses_webhook:
+                await self._inbox_ready.wait()
+                continue
+            responses = await self._poll(offset)
+            batch = sorted(map(self._incoming, responses), key=lambda update: update.update_id)
+            if batch:
+                await retry_delivery(partial(self._inbox.put, bot_id, batch))
+                offset = batch[-1].update_id + 1
+
+    async def _poll(self, offset: int) -> list[dict[str, Any]]:
+        async for attempt in AsyncRetrying(
+            retry=retry_if_exception_type((RetryAfter, TransientSendError)),
+            wait=lambda state: bounded_retry_wait(state, 60),
+            sleep=self._poll_sleep,
+            reraise=True,
+        ):
+            with attempt:
+                if self._closed:
+                    return []
+                result: list[dict[str, Any]] = await self.call_raw(
+                    "getUpdates",
+                    offset=offset,
+                    timeout=20,
+                    allowed_updates=list(ALLOWED_UPDATES),
+                )
+                return result
+        raise AssertionError("Polling retry loop exhausted")
 
     async def set_webhook(self, url: str, secret_token: str) -> None:
         await self.call_raw(
             "setWebhook",
             url=url,
             secret_token=secret_token,
+            max_connections=1,
             allowed_updates=list(ALLOWED_UPDATES),
         )
 
     def webhook_app(self, secret_token: str) -> web.Application:
         if not secret_token:
             raise ValueError("Webhook secret cannot be empty")
-        self._webhook_updates = asyncio.Queue()
+        self._uses_webhook = True
 
         async def receive(request: web.Request) -> web.Response:
             supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
             if not compare_digest(supplied, secret_token):
                 raise web.HTTPUnauthorized()
-            update = self._map_update(await request.json())
-            if self._webhook_updates is not None:
-                self._webhook_updates.put_nowait(update)
+            if self._closed:
+                raise web.HTTPServiceUnavailable()
+            update = self._incoming(await request.json())
+            try:
+                await self._inbox.put(await self.bot_id(), [update])
+            except Exception:
+                logger.warning("webhook_inbox_write_failed", update_id=update.update_id)
+                raise web.HTTPServiceUnavailable() from None
+            self._inbox_ready.set()
             return web.json_response({"ok": True})
 
         app = web.Application()
@@ -507,6 +559,5 @@ class AiogramAdapter:
     async def close(self) -> None:
         self._closed = True
         self._close_event.set()
-        if self._webhook_updates is not None:
-            self._webhook_updates.put_nowait(None)
+        self._inbox_ready.set()
         await self._bot.session.close()
