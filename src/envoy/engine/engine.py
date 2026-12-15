@@ -165,11 +165,15 @@ class NegotiationEngine:
         exclude: Sequence[Offer],
         limit: int,
         declined: Mapping[str, IssueValue],
+        *,
+        fixed: Mapping[str, IssueValue] | None = None,
     ) -> list[Offer]:
         compiled = self._compiled
         grid = compiled.grid
         own = compiled.utility.table()
         available = compiled.constraints.mask() & (own >= compiled.reservation)
+        if fixed:
+            available &= self._pinned(fixed)
         for offer in exclude:
             index = grid.index_of(offer)
             if index is not None:

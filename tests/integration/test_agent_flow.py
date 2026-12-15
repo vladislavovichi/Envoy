@@ -1,8 +1,10 @@
+import asyncio
 from datetime import timedelta
 from uuid import uuid7
 
 import pytest
 
+from envoy.app import agent_flow
 from envoy.domain.events import ChecklistOpened, PeerMessage
 from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState
@@ -179,6 +181,59 @@ async def test_rounds_without_progress_are_rejected_as_stalled() -> None:
     assert reasons(peer) == ["stalled"]
 
 
+@pytest.mark.parametrize("choice", [1, 999, None], ids=["valid", "out_of_range", "timeout"])
+async def test_meeting_model_chooses_a_signed_counter_and_sees_both_sides_history(
+    choice, monkeypatch
+) -> None:
+    contexts = []
+
+    async def choose(context):
+        contexts.append(context)
+        if len(contexts) > 1:
+            return 0
+        if choice is None:
+            await asyncio.Event().wait()
+        return choice
+
+    if choice is None:
+        monkeypatch.setattr(agent_flow, "MEETING_CHOICE_TIMEOUT", 0.01)
+    router, operator, _ = await two_operators(choose_meeting_offer=choose)
+    peer = ManualPeer(router)
+    await handshake_with(router, operator, peer)
+    router.clock.advance(timedelta(hours=2))
+    requested = Offer(values={"time": SLOTS[0], "place": "cafe"})
+    peer.send(operator.bot_id, peer.propose(requested, 1))
+    await router.pump()
+
+    context = contexts[0]
+    assert context["incoming"]["place"] == "cafe"
+    assert context["round"] == 1
+    alternatives = context["options"]
+    assert all(option["terms"]["place"] == "cafe" for option in alternatives)
+    assert all(option["terms"]["time"] > context["now"] for option in alternatives)
+    outbound = decode_message(peer.inbox()[-1])
+    assert outbound.verify(operator.agent.public())
+    assert outbound.envelope.type == "counter"
+    counter = Offer(values=dict(outbound.envelope.body["offer"]))
+    expected = alternatives[choice if choice is not None and choice < len(alternatives) else 0]
+    assert counter.values["time"].isoformat() == expected["terms"]["time"]
+
+    offered = Offer(values={"time": SLOTS[4], "place": "cafe"})
+    peer.send(operator.bot_id, peer.propose(offered, 3, previous=counter.hash(), ack=3))
+    await router.pump()
+    context = contexts[1]
+    assert [turn["side"] for turn in context["history"]] == ["peer", "envoy", "peer"]
+    assert context["history"][-1]["terms"] == context["incoming"]
+    assert context["options"][0]["action"] == "accept"
+    assert context["options"][0]["terms"] == context["incoming"]
+    accepted = [
+        decode_message(text).envelope.body
+        for text in peer.inbox()
+        if message_type(text) == "accept"
+    ]
+    assert accepted == [{"offer_hash": offered.hash()}]
+
+
 async def test_fourth_concurrent_session_with_same_pair_is_rejected() -> None:
     router, a, _ = await two_operators()
     peer = ManualPeer(router)
@@ -258,7 +313,7 @@ async def test_flood_of_new_sessions_is_rate_limited() -> None:
     assert len(peer.inbox()) <= 60
 
 
-def test_agent_flow_has_no_language_model_dependency() -> None:
+def test_agent_flow_has_no_direct_language_model_dependency() -> None:
     from pathlib import Path
 
     import envoy.app.agent_flow as module

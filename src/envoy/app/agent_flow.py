@@ -58,7 +58,7 @@ from envoy.domain.events import (
 )
 from envoy.domain.ids import MandateId, OfferHash, OwnerId, SessionId, owner_for_user
 from envoy.domain.intent import Propose
-from envoy.domain.offer import Offer
+from envoy.domain.offer import IssueValue, Offer
 from envoy.domain.session import IllegalTransition, SessionState, SessionView, apply, fold
 from envoy.domain.telegram import (
     BotMessageUpdate,
@@ -67,8 +67,8 @@ from envoy.domain.telegram import (
     MessageUpdate,
     ReplyMarkup,
 )
-from envoy.engine.engine import Accept, Counter, NegotiationEngine
-from envoy.execution.checklist import plan_commitments
+from envoy.engine.engine import Accept, Counter, Decision, NegotiationEngine, Reject
+from envoy.execution.checklist import meeting_time, plan_commitments
 from envoy.execution.deposit import DepositState
 from envoy.execution.deposit_terms import (
     DepositTerms,
@@ -163,6 +163,7 @@ from envoy.protocol.machine import (
     wins_tie,
 )
 from envoy.security.authorizer import Action, Allow, AuthContext, Authorizer, Deny, Verdict
+from envoy.security.projection import OfferProjection
 from envoy.telegram.ports import CallbackAnswerer, MessageSender, SendRejected
 
 logger = structlog.get_logger()
@@ -172,6 +173,8 @@ RECOVERY_TYPES = frozenset({"decision_request", "decision"})
 CALLBACK_PREFIX = "ag:"
 DEPOSIT_TITLE = "Залог за бронирование"
 UNJOURNALED_TYPES = frozenset({"dispute_part"})
+MEETING_COUNTER_LIMIT = 5
+MEETING_CHOICE_TIMEOUT = 5.0
 REPUTATION_OF: dict[str, ReputationKind] = {
     "favor_owner": "breached",
     "refund_both": "disputed",
@@ -199,6 +202,7 @@ TERMINAL_OUTCOMES = {
 }
 
 type EngineFactory = Callable[[CompiledMandate], NegotiationEngine]
+type MeetingOfferChoice = Callable[[Mapping[str, object]], Awaitable[int | None]]
 
 
 @dataclass
@@ -249,6 +253,7 @@ class AgentFlow:
         reputation: ReputationBook | None = None,
         calendar_links: CalendarLinks | None = None,
         meeting_bookings: MeetingBookings | None = None,
+        choose_meeting_offer: MeetingOfferChoice | None = None,
     ) -> None:
         self._repo = repo
         self._registry = registry
@@ -278,6 +283,7 @@ class AgentFlow:
         self._reputation = reputation
         self._calendar_links = calendar_links
         self._meeting_bookings = meeting_bookings
+        self._choose_meeting_offer = choose_meeting_offer
         self._locks: dict[SessionId, asyncio.Lock] = {}
         self._compiled: dict[MandateId, CompiledMandate] = {}
         self._key_alerts: set[tuple[int, bytes]] = set()
@@ -1068,6 +1074,7 @@ class AgentFlow:
             step.session.owner_id,
             step.stored.mandate,
             self._compile(step.stored),
+            now=step.now,
             bookings=self._meeting_bookings,
             session=step.session.id,
         )
@@ -1311,19 +1318,32 @@ class AgentFlow:
         if await self._delegation_lost(step):
             return
         rounds = self._limits.rounds(step.compiled.limits.max_rounds)
-        decision = self._engine(step).decide(
-            incoming,
-            self._peer_offers(step),
-            step.session.state.round,
-            exclude=self._own_offers(step),
-            own_history=self._own_offers(step),
-            concedes_ties=not wins_tie(step.session.state),
-            fixed=(
-                None
-                if step.session.pinned_slot is None
-                else {slot_issue(step.compiled): step.session.pinned_slot}
-            ),
+        fixed = (
+            None
+            if step.session.pinned_slot is None
+            else {slot_issue(step.compiled): step.session.pinned_slot}
         )
+        choose = self._choose_meeting_offer
+        if (
+            choose is not None
+            and incoming is not None
+            and step.compiled.template == "meeting"
+            and set(step.compiled.grid.ids) == {"time", "place"}
+        ):
+            decision = await self._meeting_response(step, incoming, rounds, fixed, choose)
+            if await self._delegation_lost(step):
+                return
+        else:
+            own_history = self._own_offers(step)
+            decision = self._engine(step).decide(
+                incoming,
+                self._peer_offers(step),
+                step.session.state.round,
+                exclude=own_history,
+                own_history=own_history,
+                concedes_ties=not wins_tie(step.session.state),
+                fixed=fixed,
+            )
         match decision:
             case Accept(offer=offer):
                 await self._accept(step, offer, cause)
@@ -1344,6 +1364,111 @@ class AgentFlow:
                     )
             case _:
                 self._apply(step, LocalReject(decision.reason))
+
+    async def _meeting_response(
+        self,
+        step: Step,
+        incoming: Offer,
+        round_limit: int,
+        fixed: Mapping[str, IssueValue] | None,
+        choose: MeetingOfferChoice,
+    ) -> Decision:
+        options: list[Accept | Counter] = []
+        can_accept = all(incoming.values.get(key) == value for key, value in (fixed or {}).items())
+        if can_accept and not isinstance(
+            self._authorize(step, Action("accept_offer", incoming)), Deny
+        ):
+            options.append(Accept(incoming))
+        if step.session.state.round < round_limit:
+            alternatives = self._engine(step).meeting_alternatives(
+                incoming,
+                [*step.session.offers.values(), *step.view.own_history],
+                MEETING_COUNTER_LIMIT,
+                {},
+                fixed=fixed,
+            )
+            options.extend(
+                Counter(offer)
+                for offer in alternatives
+                if isinstance(self._authorize(step, Action("send_offer", offer)), Allow)
+            )
+        if not options:
+            reason = (
+                "round_limit" if step.session.state.round >= round_limit else "no_feasible_offer"
+            )
+            return Reject(reason)
+        if len(options) == 1:
+            return options[0]
+
+        payload = self._meeting_choice_context(step, incoming, options, round_limit)
+        timeout = min(
+            MEETING_CHOICE_TIMEOUT,
+            self._limits.reply_wait.total_seconds() / 4,
+            (step.session.deadline - step.now).total_seconds() / 2,
+        )
+        selected = None
+        if timeout > 0:
+            try:
+                async with asyncio.timeout(timeout):
+                    selected = await choose(payload)
+            except TimeoutError:
+                logger.info("agent_meeting_choice_timeout")
+        step.now = self._clock.now()
+        if step.now >= step.session.deadline:
+            return Reject("session_deadline")
+        if selected is not None and 0 <= selected < len(options):
+            options.insert(0, options.pop(selected))
+        for option in options:
+            when = meeting_time(option.offer)
+            if when is not None and when > step.now:
+                return option
+        return Reject("no_feasible_offer")
+
+    def _meeting_choice_context(
+        self,
+        step: Step,
+        incoming: Offer,
+        options: list[Accept | Counter],
+        round_limit: int,
+    ) -> dict[str, object]:
+        projection = OfferProjection()
+
+        def terms(offer: Offer) -> dict[str, object]:
+            return {
+                issue: value
+                for issue, value in projection.project(offer).items()
+                if issue in {"time", "end", "place"}
+            }
+
+        history = []
+        for event in step.events:
+            match event:
+                case IntentParsed(intent=Propose(offer=offer)):
+                    history.append({"side": "peer", "terms": terms(offer)})
+                case Decided(kind="send_offer", offer=Offer() as offer, verdict="allow"):
+                    history.append({"side": "envoy", "terms": terms(offer)})
+        scores = [step.compiled.utility.value(option.offer) for option in options]
+        ranks = {score: rank for rank, score in enumerate(sorted(set(scores), reverse=True), 1)}
+        pinned = step.session.pinned_slot
+        return {
+            "now": step.now.isoformat(),
+            "deadline": step.session.deadline.isoformat(),
+            "round": step.session.state.round,
+            "round_limit": round_limit,
+            "pinned_time": None if pinned is None else pinned.isoformat(),
+            "confirmation_required": "accept_deal" in step.compiled.escalation.always,
+            "incoming": terms(incoming),
+            "history": history,
+            "options": [
+                {
+                    "id": index,
+                    "action": "accept" if isinstance(option, Accept) else "counter",
+                    "terms": terms(option.offer),
+                    "owner_preference_rank": ranks[score],
+                }
+                for index, (option, score) in enumerate(zip(options, scores, strict=True))
+            ],
+        }
 
     @staticmethod
     def _reason(verdict: Verdict) -> str:

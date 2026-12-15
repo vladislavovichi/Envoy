@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from uuid import UUID
 
 import pytest
@@ -13,12 +14,15 @@ from envoy.app.settings import Settings
 from envoy.crypto.keys import SigningKey
 from envoy.domain.events import ChecklistOpened, PeerMessage
 from envoy.domain.ids import AgentId, owner_for_user
+from envoy.llm.translator import CounterofferChoice
 from envoy.persistence.migrations import migration_config
 from envoy.ports.clock import SystemClock
 from envoy.ports.rng import SystemRng
 from envoy.protocol.envelope import decode_message
 from envoy.protocol.machine import Phase
 from tests.support.federation import mirrored_mandate, primary_mandate
+from tests.support.mandates import SLOTS
+from tests.support.scripted_llm import ScriptedLanguageModel
 
 A_BOT, B_BOT = 501, 502
 A_OWNER, B_OWNER = 1, 2
@@ -73,7 +77,9 @@ class Operator:
         self.settings = settings
         self.owner = owner
         self.mandate = mandate
-        self.app = build_application(settings)
+        self.model = ScriptedLanguageModel()
+        self.model.add(lambda data: "incoming" in json.loads(data), CounterofferChoice(option_id=0))
+        self.app = build_application(settings, model=self.model)
         self.task: asyncio.Task | None = None
 
     @property
@@ -127,6 +133,7 @@ async def eventually(check: Callable[[], Awaitable[bool]], seconds: float = 30) 
     raise AssertionError("condition not reached in time")
 
 
+@pytest.mark.time_machine(SLOTS[0] - timedelta(hours=1), tick=True)
 async def test_two_operators_agree_commit_and_survive_restart(
     federation_urls, fake_bot_api
 ) -> None:
@@ -168,6 +175,7 @@ async def test_two_operators_agree_commit_and_survive_restart(
             return bool(sessions) and sessions[0].phase is Phase.COMMITTING
 
         await eventually(committing)
+        assert a.model.requests or b.model.requests
         await b.stop()
         b = Operator(b.settings, B_OWNER, b.mandate)
         b.start()
