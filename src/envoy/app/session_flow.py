@@ -1,3 +1,4 @@
+import asyncio
 from collections import deque
 from collections.abc import Callable
 from datetime import datetime
@@ -71,6 +72,7 @@ UNCLEAR_LIMIT = 3
 CONTEXT_TURNS = 8
 CONTEXT_TURN_CHARS = 512
 COUNTEROFFER_LIMIT = 5
+COUNTEROFFER_TIMEOUT = 2
 CLOSING_REASONS = {"escalation_timeout", "session_deadline"}
 
 type EngineFactory = Callable[[CompiledMandate], NegotiationEngine]
@@ -674,13 +676,19 @@ class SessionFlow:
                     minutes = None
                 elif duration is None:
                     time = intent.offer.values.get("time")
-                    has_end = any(
-                        isinstance(issue, DatetimeIssue)
-                        and isinstance(time, datetime)
-                        and issue.end_times().get(time) is not None
-                        for issue in ctx.compiled.grid.issues
+                    end = next(
+                        (
+                            issue.end_times().get(time)
+                            for issue in ctx.compiled.grid.issues
+                            if issue.id == "time"
+                            and isinstance(issue, DatetimeIssue)
+                            and isinstance(time, datetime)
+                        ),
+                        None,
                     )
-                    if not has_end and "end" not in intent.offer.values:
+                    if end is not None:
+                        intent = Propose(offer=Offer(values={**intent.offer.values, "end": end}))
+                    else:
                         intent = Unclear(
                             missing=("duration",),
                             partial=intent.offer.model_dump(mode="json")["values"],
@@ -839,9 +847,17 @@ class SessionFlow:
         if len(options) > 1:
             scores = [compiled.utility.value(offer) for offer in options]
             ranks = {score: rank for rank, score in enumerate(sorted(set(scores), reverse=True), 1)}
-            alternative = await self._translator.choose_counteroffer(
-                options, [ranks[score] for score in scores], context, latest_reply, self._timezone
-            )
+            try:
+                async with asyncio.timeout(COUNTEROFFER_TIMEOUT):
+                    alternative = await self._translator.choose_counteroffer(
+                        options,
+                        [ranks[score] for score in scores],
+                        context,
+                        latest_reply,
+                        self._timezone,
+                    )
+            except TimeoutError:
+                logger.info("counteroffer_selection_timed_out")
         reason = None
         if requested is not None:
             time_changed = any(

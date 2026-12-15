@@ -1,11 +1,19 @@
 import re
 from typing import Annotated
+from unicodedata import normalize
 
 from pydantic import Field
 
 DEFAULT_MEETING_MINUTES = 30
 MAX_MEETING_MINUTES = 720
 type MeetingMinutes = Annotated[int, Field(strict=True, ge=1, le=MAX_MEETING_MINUTES)]
+
+
+def place_key(text: str) -> str:
+    text = " ".join(text.split())
+    if "://" in text or re.search(r"\b(?:www\.|[\w.-]+\.[a-z]{2,}/)", text, re.IGNORECASE):
+        return text
+    return normalize("NFC", text.casefold())
 
 
 def meeting_title(text: str) -> str | None:

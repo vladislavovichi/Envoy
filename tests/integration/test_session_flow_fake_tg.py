@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -16,7 +17,14 @@ from envoy.domain.events import (
 from envoy.domain.ids import SessionId, owner_for_user
 from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState
-from envoy.llm.translator import CounterofferChoice, IntentWire, WireValue
+from envoy.llm.translator import (
+    CounterofferChoice,
+    IntentWire,
+    LlmTranslator,
+    MandateDraftWire,
+    WireValue,
+    build_meeting_mandate,
+)
 from envoy.mandate.compiler import compile_mandate
 from envoy.telegram.ports import SendRejected
 from tests.support.harness import COUNTERPART, OWNER_USER, build_harness, message_is, propose
@@ -78,9 +86,42 @@ async def test_feasible_proposal_keeps_counterparts_time_and_place_with_owner_ap
     assert (await harness.view()).agreed == view.pending.offer
 
 
-@pytest.mark.parametrize("choice", [2, 999])
+@pytest.mark.parametrize("place", ["ГУАП", "гуап"])
+async def test_meeting_keeps_the_configured_place_and_end_when_reply_gives_only_start(
+    place,
+) -> None:
+    start = SLOTS[1]
+    end = start + timedelta(minutes=45)
+    mandate = build_meeting_mandate(
+        MandateDraftWire(
+            template="meeting",
+            time_slots=[f"{start.isoformat()}/{end.isoformat()}"],
+            places=["ГУАП"],
+            confirm_before_agreeing=False,
+        ),
+        "UTC",
+    )
+    harness = await started(mandate)
+    await harness.counterpart(
+        "в 10 в гуап",
+        IntentWire(
+            kind="propose",
+            values=[
+                WireValue(issue="time", value=start.isoformat()),
+                WireValue(issue="place", value=place),
+            ],
+        ),
+    )
+
+    assert (await harness.view()).agreed == Offer(
+        values={"time": start, "end": end, "place": "ГУАП"}
+    )
+
+
+@pytest.mark.parametrize("choice", [2, 999, None])
 async def test_model_chooses_only_available_alternatives_that_keep_the_requested_place(
-    choice: int,
+    choice: int | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     harness = await started()
     busy = (SLOTS[1], SLOTS[1] + timedelta(minutes=30))
@@ -88,10 +129,21 @@ async def test_model_chooses_only_available_alternatives_that_keep_the_requested
         owner_for_user(OWNER_USER), SessionId(UUID(int=20)), busy
     )
     text = "В кафе в десять, если занято — после обеда"
-    harness.llm.add(
-        lambda data: json.loads(data).get("latest_reply") == text,
-        CounterofferChoice(option_id=choice),
-    )
+    if choice is None:
+        choose = LlmTranslator.choose_counteroffer
+
+        async def stalled_choice(self, *args):
+            await choose(self, *args)
+            await asyncio.sleep(0)
+            raise AssertionError("Counteroffer selection was not cancelled")
+
+        monkeypatch.setattr("envoy.app.session_flow.COUNTEROFFER_TIMEOUT", 0)
+        monkeypatch.setattr(LlmTranslator, "choose_counteroffer", stalled_choice)
+    else:
+        harness.llm.add(
+            lambda data: json.loads(data).get("latest_reply") == text,
+            CounterofferChoice(option_id=choice),
+        )
     await harness.counterpart(text, propose(SLOTS[1].isoformat(), "cafe"))
 
     payload = json.loads(harness.llm.requests[-1].data)
