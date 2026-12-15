@@ -122,7 +122,7 @@ def test_complete_out_of_domain_proposal_is_distinct_from_missing_details() -> N
     off_grid = Propose(
         offer=Offer(values={"time": SLOTS[0] + timedelta(minutes=5), "place": "moon"})
     )
-    assert validate_intent(off_grid, grid) == OutsideOptions()
+    assert validate_intent(off_grid, grid) == OutsideOptions(offer=off_grid.offer)
     exact = Propose(offer=Offer(values={"time": SLOTS[0], "place": "cafe", "extra": 1}))
     assert validate_intent(exact, grid) == Propose(
         offer=Offer(values={"time": SLOTS[0], "place": "cafe"})

@@ -173,6 +173,8 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         await driver.business(OWNER, "/envoy")
         assert "ИИ-агент" in driver.counterpart_texts()[0]
         await driver.business(COUNTERPART, "Давайте в кафе в 12")
+        assert "Предложенное время не подходит" in driver.counterpart_texts()[-1]
+        assert "Место — кафе" in driver.counterpart_texts()[-1]
         await driver.business(COUNTERPART, "Ладно, согласен на ваш вариант")
         await driver.approve(owner_view)
         assert driver.counterpart_texts()[-1].startswith("Договорились")

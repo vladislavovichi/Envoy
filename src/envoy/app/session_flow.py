@@ -29,13 +29,14 @@ from envoy.domain.events import (
 from envoy.domain.ids import MandateId, OfferHash, SessionId, owner_for_user
 from envoy.domain.intent import (
     AcceptIntent,
+    DeclineOffer,
     OffTopic,
     OutsideOptions,
     Propose,
     RejectIntent,
     Unclear,
 )
-from envoy.domain.offer import Offer
+from envoy.domain.offer import IssueValue, Offer
 from envoy.domain.session import SessionState
 from envoy.domain.telegram import BusinessConnection, BusinessMessageUpdate, CallbackUpdate
 from envoy.engine.engine import Accept, Counter, NegotiationEngine
@@ -67,6 +68,7 @@ SESSION_NAMESPACE = UUID("2b0c8e4f-9a61-4d7e-8f35-6c1d0a9e7b52")
 UNCLEAR_LIMIT = 3
 CONTEXT_TURNS = 8
 CONTEXT_TURN_CHARS = 512
+COUNTEROFFER_LIMIT = 5
 CLOSING_REASONS = {"escalation_timeout", "session_deadline"}
 
 type EngineFactory = Callable[[CompiledMandate], NegotiationEngine]
@@ -460,7 +462,7 @@ class SessionFlow:
                     }
                 )
                 if decided.kind == "send_offer":
-                    return self._messages.offer(offer)
+                    return self._messages.offer(offer, reason=decided.reason)
                 return self._messages.accept(offer)
             case "ask_clarification":
                 missing = ClarificationProjection().project(decided.missing)["missing"]
@@ -620,10 +622,7 @@ class SessionFlow:
             descriptors = [
                 IssueDescriptor(issue.id, issue.kind) for issue in ctx.compiled.grid.issues
             ]
-            if any(
-                isinstance(issue, DatetimeIssue) and issue.ends
-                for issue in ctx.compiled.grid.issues
-            ):
+            if ctx.compiled.template == "meeting" and "time" in ctx.compiled.grid.ids:
                 descriptors.append(IssueDescriptor("end", "datetime"))
             try:
                 logger.info("user_message_received", message=update.text)
@@ -652,15 +651,48 @@ class SessionFlow:
             )
             await self._steps.append(ctx, parsed)
         logger.info("negotiation_intent_validated", intent=type(parsed.intent).__name__)
-        action = await self._action_for(ctx, cause, parsed, conversation.active_offer)
+        decided = ctx.find(Decided, cause)
+        action = (
+            Action(decided.kind)
+            if decided is not None
+            else await self._action_for(ctx, cause, parsed, conversation)
+        )
         logger.info("negotiation_action_selected", action=action.kind if action else None)
         if action is not None:
             await self._act(ctx, cause, action)
 
     async def _action_for(
-        self, ctx: SessionContext, cause: int, parsed: IntentParsed, active_offer: Offer | None
+        self, ctx: SessionContext, cause: int, parsed: IntentParsed, context: NegotiationContext
     ) -> Action | None:
         view = ctx.view
+        active_offer = context.active_offer
+        if (
+            ctx.compiled.template == "meeting"
+            and set(ctx.compiled.grid.ids) == {"time", "place"}
+            and (
+                isinstance(parsed.intent, (Propose, OutsideOptions))
+                or isinstance(parsed.intent, (AcceptIntent, DeclineOffer))
+                and active_offer is not None
+            )
+        ):
+            declined = {}
+            match parsed.intent:
+                case AcceptIntent():
+                    requested = active_offer
+                case Propose() | OutsideOptions():
+                    requested = parsed.intent.offer
+                case DeclineOffer(issues=issues) if active_offer is not None:
+                    requested = None
+                    declined = {
+                        issue: active_offer.values[issue]
+                        for issue in issues
+                        if issue in ctx.compiled.grid.ids
+                    }
+                case _:
+                    requested = None
+            return await self._meeting_action(
+                ctx, requested, context, parsed.conversation_text, declined
+            )
         match parsed.intent:
             case Propose(offer=offer):
                 decision = self._engines(ctx.compiled).decide(
@@ -677,9 +709,9 @@ class SessionFlow:
                 return Action("ask_clarification", missing=ctx.compiled.grid.ids)
             case OffTopic():
                 return None
-            case AcceptIntent() if active_offer is None:
+            case AcceptIntent() | DeclineOffer() if active_offer is None:
                 return Action("ask_clarification", missing=ctx.compiled.grid.ids)
-            case AcceptIntent() | OutsideOptions():
+            case AcceptIntent() | DeclineOffer() | OutsideOptions():
                 if (
                     isinstance(parsed.intent, AcceptIntent)
                     and active_offer is not None
@@ -705,6 +737,59 @@ class SessionFlow:
                         )
                     return None
                 return Action("ask_clarification", missing=missing or ctx.compiled.grid.ids)
+
+    async def _meeting_action(
+        self,
+        ctx: SessionContext,
+        requested: Offer | None,
+        context: NegotiationContext,
+        latest_reply: str | None,
+        declined: dict[str, IssueValue],
+    ) -> Action:
+        compiled = ctx.compiled
+        if (
+            requested is not None
+            and compiled.constraints.is_feasible(requested)
+            and compiled.utility.value(requested) >= compiled.reservation
+        ):
+            return Action("accept_offer", requested)
+        if ctx.view.round >= compiled.limits.max_rounds:
+            return Action("reject_session", reason="round_limit")
+        preferred = requested
+        if declined and context.active_offer is not None:
+            ignored = declined.keys() | ({"end"} if "time" in declined else set())
+            preferred = Offer(
+                values={
+                    issue: value
+                    for issue, value in context.active_offer.values.items()
+                    if issue not in ignored
+                }
+            )
+        options = self._engines(compiled).meeting_alternatives(
+            preferred, ctx.view.own_history, COUNTEROFFER_LIMIT, declined
+        )
+        if not options:
+            return Action("reject_session", reason="no_feasible_offer")
+        alternative = options[0]
+        if len(options) > 1:
+            scores = [compiled.utility.value(offer) for offer in options]
+            ranks = {score: rank for rank, score in enumerate(sorted(set(scores), reverse=True), 1)}
+            alternative = await self._translator.choose_counteroffer(
+                options, [ranks[score] for score in scores], context, latest_reply, self._timezone
+            )
+        reason = None
+        if requested is not None:
+            time_changed = any(
+                alternative.values.get(key) != requested.values.get(key) for key in ("time", "end")
+            )
+            place_changed = alternative.values["place"] != requested.values["place"]
+            if time_changed and place_changed:
+                reason = "counter_time_and_place"
+            elif time_changed:
+                reason = "counter_time"
+            elif place_changed:
+                reason = "counter_place"
+        return Action("send_offer", alternative, reason=reason)
 
     async def on_owner_command(
         self, update: BusinessMessageUpdate, *, active_limit: int | None = None
