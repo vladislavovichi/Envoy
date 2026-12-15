@@ -1,5 +1,6 @@
 import asyncio
 import json
+from contextlib import aclosing
 
 import aiohttp
 import pytest
@@ -274,28 +275,29 @@ async def test_adapter_extracts_card_and_ton_entities(adapter, fake_bot_api) -> 
 
 
 async def test_adapter_maps_callback_and_connection(adapter, fake_bot_api) -> None:
-    fake_bot_api.inject_callback(1, "approve:5", update_id=11, message_id=3)
-    update = await next_update(adapter)
-    assert update == CallbackUpdate(11, "cb11", 1, 1, 3, "approve:5")
-    fake_bot_api.inject_update(
-        {
-            "update_id": 12,
-            "business_connection": {
-                "id": "conn",
-                "user": {"id": 1, "is_bot": False, "first_name": "Owner"},
-                "user_chat_id": 1,
-                "date": 1,
-                "rights": {"can_reply": True},
-                "is_enabled": True,
-            },
-        }
-    )
-    connection = await next_update(adapter, skip=1)
-    assert isinstance(connection, BusinessConnectionUpdate)
-    assert connection.connection.owner_user_id == 1
-    assert connection.connection.rights == {"can_reply": True}
-    fake_bot_api.inject_update({"update_id": 13, "business_message": {"chat": "broken"}})
-    assert await next_update(adapter, skip=2) == UnsupportedUpdate(13)
+    async with aclosing(adapter.updates()) as updates:
+        fake_bot_api.inject_callback(1, "approve:5", update_id=11, message_id=3)
+        update = await asyncio.wait_for(anext(updates), 2)
+        assert update == CallbackUpdate(11, "cb11", 1, 1, 3, "approve:5")
+        fake_bot_api.inject_update(
+            {
+                "update_id": 12,
+                "business_connection": {
+                    "id": "conn",
+                    "user": {"id": 1, "is_bot": False, "first_name": "Owner"},
+                    "user_chat_id": 1,
+                    "date": 1,
+                    "rights": {"can_reply": True},
+                    "is_enabled": True,
+                },
+            }
+        )
+        connection = await asyncio.wait_for(anext(updates), 2)
+        assert isinstance(connection, BusinessConnectionUpdate)
+        assert connection.connection.owner_user_id == 1
+        assert connection.connection.rights == {"can_reply": True}
+        fake_bot_api.inject_update({"update_id": 13, "business_message": {"chat": "broken"}})
+        assert await asyncio.wait_for(anext(updates), 2) == UnsupportedUpdate(13)
 
 
 async def test_adapter_sends_with_business_connection_and_thread(adapter, fake_bot_api) -> None:

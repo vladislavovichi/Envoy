@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -102,6 +103,32 @@ class ProcessedUpdateRow(Base):
     __tablename__ = "processed_updates"
     update_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     status: Mapped[str] = mapped_column(String(16))
+
+
+class TelegramInboxRow(Base):
+    __tablename__ = "telegram_inbox"
+    position: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    bot_id: Mapped[int] = mapped_column(BigInteger)
+    update_id: Mapped[int] = mapped_column(BigInteger)
+    connection_id: Mapped[str | None] = mapped_column(String(128))
+    chat_id: Mapped[int | None] = mapped_column(BigInteger)
+    payload: Mapped[bytes | None] = mapped_column(LargeBinary)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        UniqueConstraint("bot_id", "update_id"),
+        Index(
+            "ix_telegram_inbox_pending",
+            "bot_id",
+            "position",
+            postgresql_where=text("payload IS NOT NULL"),
+        ),
+        Index(
+            "ix_telegram_inbox_completed",
+            "bot_id",
+            "completed_at",
+            postgresql_where=text("completed_at IS NOT NULL"),
+        ),
+    )
 
 
 class ScheduledJobRow(Base):

@@ -32,6 +32,7 @@ from envoy.app.invitations import (
     sid_of,
 )
 from envoy.app.journal import SessionJournal
+from envoy.app.locks import SessionLocks
 from envoy.app.meeting_bookings import MeetingBookings, meeting_interval
 from envoy.app.meeting_details import offer_minutes, with_meeting_duration
 from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
@@ -286,19 +287,13 @@ class AgentFlow:
         self._calendar_links = calendar_links
         self._meeting_bookings = meeting_bookings
         self._choose_meeting_offer = choose_meeting_offer
-        self._locks: dict[SessionId, asyncio.Lock] = {}
+        self._locks = SessionLocks()
         self._compiled: dict[MandateId, CompiledMandate] = {}
         self._key_alerts: set[tuple[int, bytes]] = set()
 
     @property
     def bot_id(self) -> int:
         return self._bot_id
-
-    def _lock(self, sid: SessionId) -> asyncio.Lock:
-        lock = self._locks.get(sid)
-        if lock is None:
-            lock = self._locks[sid] = asyncio.Lock()
-        return lock
 
     def _compile(self, stored: StoredMandate, mandate: Mandate | None = None) -> CompiledMandate:
         if mandate is not None and mandate is not stored.mandate:
@@ -634,7 +629,7 @@ class AgentFlow:
             deadline=now + stored.mandate.limits.session_deadline,
             created_at=now,
         )
-        async with self._lock(sid):
+        async with self._locks.for_key(sid):
             step = Step(session, stored, self._compile(stored), [], now)
             self._start_handshake(step)
             self._open_journal(step)
@@ -716,7 +711,7 @@ class AgentFlow:
             datetime.fromtimestamp(envelope.exp, now.tzinfo) + self._limits.max_clock_skew,
             update.text,
         )
-        async with self._lock(envelope.sid):
+        async with self._locks.for_key(envelope.sid):
             session = await self._repo.get(envelope.sid)
             try:
                 if session is None:
@@ -1583,7 +1578,7 @@ class AgentFlow:
     async def on_deposit(self, record: DepositRecord) -> None:
         if record.deposit.payer != self._owner_user:
             return
-        async with self._lock(record.sid):
+        async with self._locks.for_key(record.sid):
             session = await self._repo.get(record.sid)
             if session is None or session.bot_id != self._bot_id:
                 return
@@ -1691,7 +1686,7 @@ class AgentFlow:
         )
 
     async def _open_dispute(self, sid: SessionId) -> str:
-        async with self._lock(sid):
+        async with self._locks.for_key(sid):
             session = await self._repo.get(sid)
             if session is None or session.bot_id != self._bot_id or self._disputes is None:
                 return "Решение уже не требуется"
@@ -1758,7 +1753,7 @@ class AgentFlow:
         )
 
     async def on_verdict(self, case: DisputeCase) -> None:
-        async with self._lock(case.sid):
+        async with self._locks.for_key(case.sid):
             session = await self._repo.get(case.sid)
             if session is None or session.bot_id != self._bot_id or session.verdict_applied:
                 return
@@ -1808,7 +1803,7 @@ class AgentFlow:
         step.notices.append(("Собеседник подтвердил выполнение. Ваш залог возвращается.", None))
 
     async def _confirm_counterpart(self, sid: SessionId) -> str:
-        async with self._lock(sid):
+        async with self._locks.for_key(sid):
             session = await self._repo.get(sid)
             if session is None or session.bot_id != self._bot_id:
                 return "Решение уже не требуется"
@@ -1888,7 +1883,7 @@ class AgentFlow:
         if parts[0] == "x":
             return await self._open_dispute(sid)
         cause = int(parts[2])
-        async with self._lock(sid):
+        async with self._locks.for_key(sid):
             session = await self._repo.get(sid)
             if session is None or session.pending is None or session.pending.cause != cause:
                 return "Решение уже не требуется"
@@ -1969,7 +1964,7 @@ class AgentFlow:
 
     async def run_due(self, now: datetime) -> None:
         for session in await self._repo.due(now):
-            async with self._lock(session.id):
+            async with self._locks.for_key(session.id):
                 current = await self._repo.get(session.id)
                 if current is None:
                     continue
