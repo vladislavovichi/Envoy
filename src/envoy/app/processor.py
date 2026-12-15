@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable
+from uuid import UUID
 
 import structlog
 
@@ -25,7 +26,7 @@ from envoy.app.session_flow import SessionFlow
 from envoy.app.shared_meeting import MeetingRequest, SharedMeetingFlow, pair_id
 from envoy.app.widget_queries import WidgetQueryFlow
 from envoy.app.window import ReplyWindow
-from envoy.domain.ids import owner_for_user
+from envoy.domain.ids import SessionId, owner_for_user
 from envoy.domain.telegram import (
     BotMessageUpdate,
     BusinessConnection,
@@ -227,7 +228,9 @@ class UpdateProcessor:
         match update:
             case MessageUpdate() if self._owner_flow.miniapp_url is not None:
                 return True
-            case CallbackUpdate() if update.data in PERSONAL_ACTIONS:
+            case CallbackUpdate() if update.data in PERSONAL_ACTIONS or update.data.startswith(
+                "meeting:cancel:"
+            ):
                 return True
             case MessageUpdate() if sender == "personal":
                 if (update.text or "").split(maxsplit=1)[:1] in (["/start"], ["/menu"]):
@@ -304,10 +307,24 @@ class UpdateProcessor:
                 and update.chat_id == update.user_id
                 and update.data.startswith("meeting:")
             ):
-                await self._shared_meetings.answer_review_callback(update.callback_id)
-                await self._review_meeting(
-                    self._shared_meetings, update.user_id, update.update_id, update.data.split(":")
-                )
+                await self._shared_meetings.answer_callback(update.callback_id)
+                if update.data.startswith("meeting:cancel:"):
+                    await self._cancel_meeting(
+                        update.user_id, update.data.removeprefix("meeting:cancel:")
+                    )
+                else:
+                    await self._review_meeting(
+                        self._shared_meetings,
+                        update.user_id,
+                        update.update_id,
+                        update.data.split(":"),
+                    )
+            case MessageUpdate() if (
+                self._shared_meetings is not None
+                and update.chat_id == update.user_id
+                and await self._meeting_input(self._shared_meetings, update)
+            ):
+                return
             case MessageUpdate() if (
                 self._access is not None
                 and update.chat_id == update.user_id
@@ -422,6 +439,24 @@ class UpdateProcessor:
                 if self._widgets is not None:
                     await self._widgets.handle(update)
 
+    async def _cancel_meeting(self, user_id: int, identity: str) -> None:
+        try:
+            session = SessionId(UUID(hex=identity))
+        except ValueError:
+            return
+        record = await self._sessions.get(session)
+        if record is None or record.owner_id != owner_for_user(user_id):
+            return
+        async with self._dialogs.work(session_key(record)):
+            if record.shared_with is None:
+                canceled = await self._execution.cancel(record)
+            else:
+                group = pair_id(user_id, record.counterpart_chat_id)
+                async with self._dialogs.work(("shared-meeting", group.int)):
+                    canceled = await self._execution.cancel(record)
+            if canceled and record.shared_with is None:
+                await self._sessions_flow.present(record)
+
     async def _review_meeting(
         self, meetings: SharedMeetingFlow, owner: int, trigger: int, parts: list[str]
     ) -> None:
@@ -433,7 +468,10 @@ class UpdateProcessor:
             return
         if peer <= 0 or peer == owner:
             return
-        async with self._dialogs.work(("shared-meeting", pair_id(owner, peer).int)):
+        async with (
+            self._dialogs.work(("meeting-input", owner)),
+            self._dialogs.work(("shared-meeting", pair_id(owner, peer).int)),
+        ):
             await meetings.review(
                 owner,
                 peer,
@@ -442,6 +480,26 @@ class UpdateProcessor:
                 parts[4] if len(parts) == 5 else "",
                 trigger,
             )
+
+    async def _meeting_input(self, meetings: SharedMeetingFlow, update: MessageUpdate) -> bool:
+        text = (update.text or "").strip()
+        if text.startswith("/") and text != "/cancel":
+            return False
+        owner = update.user_id
+        async with self._dialogs.work(("meeting-input", owner)):
+            state = await meetings.inputs.get_input(owner)
+            if state is None:
+                return False
+            if text == "/cancel":
+                await meetings.inputs.clear_input(owner)
+                return True
+            async with self._dialogs.work(("shared-meeting", pair_id(owner, state.peer).int)):
+                finished = await meetings.review(
+                    owner, state.peer, state.revision, state.field, text, update.update_id
+                )
+                if finished:
+                    await meetings.inputs.clear_input(owner)
+            return True
 
     async def _draft(self, update: MessageUpdate, text: str) -> None:
         async with self._locks.for_key(("owner-draft", update.chat_id)):
@@ -630,6 +688,15 @@ class UpdateProcessor:
             return
         try:
             async with self._dialogs.work(session_key(record)):
-                await self._sessions_flow.on_job(job)
+                if record.shared_with is None:
+                    await self._sessions_flow.on_job(job)
+                else:
+                    peer = await self._sessions.get(record.shared_with)
+                    if peer is not None:
+                        group = pair_id(peer.counterpart_chat_id, record.counterpart_chat_id)
+                        async with self._dialogs.work(("shared-meeting", group.int)):
+                            await self._sessions_flow.on_job(job)
+                    else:
+                        await self._sessions_flow.on_job(job)
         except DialogStopped:
             return

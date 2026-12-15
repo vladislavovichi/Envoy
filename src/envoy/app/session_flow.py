@@ -878,8 +878,12 @@ class SessionFlow:
             record = await self._steps.sessions.find_active(update.connection_id, update.chat_id)
             if record is not None:
                 ctx = await self._steps.load(record)
-                await self._steps.close(ctx, Outcome.rejected, "owner_stopped")
-                await self._steps.notify_owner(record, "Переговоры остановлены.")
+                if ctx.view.state in (SessionState.AGREED, SessionState.EXECUTING):
+                    await self._execution.cancel(record)
+                    ctx = await self._steps.load(record)
+                else:
+                    await self._steps.close(ctx, Outcome.rejected, "owner_stopped")
+                    await self._steps.notify_owner(record, "Переговоры остановлены.")
                 await self._presenter.refresh(ctx)
 
     async def _find_pending(self, user_id: int, cause: int) -> SessionContext | None:
