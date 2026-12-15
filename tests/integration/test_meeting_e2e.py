@@ -227,6 +227,11 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         assert bool(driver.transport.widgets) is (owner_view == "widget")
         entries = await driver.app.reader.read(record.id)
         driver.app.verifier.verify(entries, {entries[0].author: driver.app.public_key})
+
+        await driver.callback(notice.reply_markup.buttons[1][0].data)
+        assert not await driver.app.pipeline.execution.upcoming(owner)
+        assert not await driver.app.pipeline.stores.scheduler.pending(record.id)
+        assert "отменена" in driver.counterpart_texts()[-1]
     finally:
         await driver.app.close()
 
@@ -403,6 +408,7 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
         "confirm",
         "no_common",
         "auto_duration",
+        "cancel_review",
     ],
 )
 async def test_shared_business_meeting(scenario: str) -> None:
@@ -476,7 +482,9 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             COUNTERPART,
             OWNER,
             text=(
-                "/envoy" if scenario in ("confirm", "owner_first") else "/envoy Обсуждение проекта"
+                "/envoy"
+                if scenario in ("confirm", "owner_first", "cancel_review")
+                else "/envoy Обсуждение проекта"
             ),
         )
         mirror = BusinessMessageUpdate(
@@ -521,6 +529,19 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             assert not driver.counterpart_texts()
             assert "Нет общего варианта" in driver.transport.sent[-1].message.text
             return
+        if scenario == "cancel_review":
+            assert first is second is None
+            card = driver.transport.sent[-1]
+            assert card.reply_markup.rich
+            assert "/meeting" not in card.message.text
+            await driver.callback(card.reply_markup.buttons[0][0].data)
+            await driver.callback(card.reply_markup.buttons[-1][0].data)
+            await driver.feed(MessageUpdate(driver.next_id(), OWNER, OWNER, text="Старое название"))
+            assert "закрыто" in driver.transport.sent[-1].message.text
+            await driver.app.runtime.run_due_jobs()
+            assert await stores.sessions.find_active(CONNECTION, COUNTERPART) is None
+            assert await stores.sessions.find_active(peer_connection, OWNER) is None
+            return
         expected_end = "2026-12-03T10:30:00+00:00"
         if scenario == "owner_first":
             assert first is second is None
@@ -542,12 +563,14 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             assert first is second is None
             assert "Можно встретиться на 180 мин." in driver.transport.sent[-1].message.text
             revision = command.update_id
+            await driver.callback(f"meeting:{COUNTERPART}:{revision}:name")
+            assert "Введите название" in driver.transport.sent[-1].message.text
             await driver.feed(
                 MessageUpdate(
                     driver.next_id(),
                     OWNER,
                     OWNER,
-                    text=f"/meeting {COUNTERPART} {revision} title Обсуждение проекта",
+                    text="Обсуждение проекта",
                 )
             )
             assert any(
@@ -567,15 +590,13 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
                     f"meeting:{OWNER}:{revision}:edit",
                 )
             )
-            assert (
-                f"/meeting {OWNER} {revision} duration 45" in driver.transport.sent[-1].message.text
-            )
+            assert "Введите длительность" in driver.transport.sent[-1].message.text
             await driver.feed(
                 MessageUpdate(
                     driver.next_id(),
                     COUNTERPART,
                     COUNTERPART,
-                    text=f"/meeting {OWNER} {revision} duration 6 часов",
+                    text="6 часов",
                 )
             )
             assert "Общего окна" in driver.transport.sent[-1].message.text
@@ -585,7 +606,7 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
                     change,
                     COUNTERPART,
                     COUNTERPART,
-                    text=f"/meeting {OWNER} {revision} duration 45",
+                    text="45 минут",
                 )
             )
             await driver.callback(f"meeting:{COUNTERPART}:{revision}:keep")
@@ -623,12 +644,33 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
         assert "библиотека" not in driver.counterpart_texts()[0]
         assert "кафе" not in driver.counterpart_texts()[0]
 
-        await driver.feed(
-            BusinessMessageUpdate(
-                driver.next_id(), peer_connection, OWNER, COUNTERPART, text="/stop"
+        if scenario == "mirror_first":
+            await driver.feed(
+                BusinessMessageUpdate(
+                    driver.next_id(), peer_connection, OWNER, COUNTERPART, text="/stop"
+                )
             )
-        )
-        assert await pipeline.execution.upcoming(owner_for_user(OWNER)) == []
-        assert await pipeline.execution.upcoming(owner_for_user(COUNTERPART)) == []
+        else:
+            await driver.callback(f"meeting:cancel:{second.id.hex}")
+            assert len(await pipeline.execution.upcoming(owner_for_user(OWNER))) == 1
+            card = next(
+                notice
+                for notice in reversed(driver.transport.sent)
+                if notice.message.chat_id == COUNTERPART
+                and notice.message.text.startswith("Сделка согласована")
+            )
+            button = card.reply_markup.buttons[0][0]
+            callback = CallbackUpdate(
+                driver.next_id(), "cancel-peer", COUNTERPART, COUNTERPART, 1, button.data
+            )
+            await driver.feed(callback)
+            sent = len(driver.transport.sent)
+            await driver.feed(replace(callback, update_id=driver.next_id()))
+            assert len(driver.transport.sent) == sent
+        interval = (datetime.fromisoformat(start), datetime.fromisoformat(end))
+        for record in (first, second):
+            assert await pipeline.execution.upcoming(record.owner_id) == []
+            assert not await stores.scheduler.pending(record.id)
+            assert not await stores.meeting_bookings.busy(record.owner_id, interval, None)
     finally:
         await driver.app.close()

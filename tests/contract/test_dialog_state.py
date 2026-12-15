@@ -6,6 +6,7 @@ import pytest
 from testcontainers.community.redis import RedisContainer
 
 from envoy.app.dialogs import DialogMachine, DialogStopped
+from envoy.app.meeting_input import MeetingInput
 from envoy.observability.metrics import metrics_app
 from envoy.persistence.dialog_state import RedisDialogState
 
@@ -62,6 +63,27 @@ async def test_workers_share_stop_and_release_the_dialog(redis_url, aiohttp_serv
         assert "envoy_redis_up 1.0" in metrics
         assert "envoy_redis_memory_used_bytes " in metrics
         assert 'component="redis",operation="renew_work",outcome="stopped"' in metrics
+    finally:
+        await first.close()
+        await second.close()
+
+
+async def test_meeting_input_survives_workers_and_expires(redis_url):
+    namespace = uuid4().hex
+    first = RedisDialogState(redis_url, namespace)
+    second = RedisDialogState(redis_url, namespace)
+    state = MeetingInput(peer=42, revision=101, field="title")
+    try:
+        await first.set_input(7, state, ttl=30)
+        await first.close()
+        assert await second.get_input(7) == state
+        assert await second.get_input(8) is None
+        await second.clear_input(7)
+        assert await second.get_input(7) is None
+
+        await second.set_input(7, state, ttl=1)
+        await asyncio.sleep(1.05)
+        assert await second.get_input(7) is None
     finally:
         await first.close()
         await second.close()
