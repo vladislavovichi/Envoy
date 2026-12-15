@@ -1,6 +1,5 @@
 import asyncio
 import json
-import logging
 import os
 import socket
 import sqlite3
@@ -10,11 +9,13 @@ from pathlib import Path
 from time import monotonic
 
 import aiohttp
+import structlog
 from aiohttp import web
 
 from envoy.app.settings import CailaSettings
 from envoy.llm.caila import CAILA_ERROR_HEADER, CAILA_ROUTE, token_counts
 from envoy.llm.caila_traffic import CailaTraffic
+from envoy.observability.logging import configure_logging
 from envoy.observability.metrics import (
     CAILA_BYTES,
     CAILA_TOKENS,
@@ -26,7 +27,7 @@ from envoy.observability.metrics import (
 CAILA_SOCKET = Path(".envoy/caila/socket")
 CAILA_TRAFFIC = CailaTraffic(Path(".envoy/caila.sqlite3"))
 _TRAFFIC_CLEANUP_INTERVAL = 3600
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger()
 
 
 def create_caila_app(
@@ -67,7 +68,7 @@ def create_caila_app(
                 try:
                     await asyncio.to_thread(traffic.prune)
                 except sqlite3.Error:
-                    logger.exception("Could not prune expired Caila traffic")
+                    logger.exception("caila_traffic_prune_failed")
 
         task = asyncio.create_task(prune_periodically())
         try:
@@ -150,6 +151,7 @@ def caila_ready() -> bool:
 
 
 def serve_caila() -> None:
+    configure_logging()
     settings = CailaSettings()
     key = settings.caila_api_key
     if key is None or not key.get_secret_value():

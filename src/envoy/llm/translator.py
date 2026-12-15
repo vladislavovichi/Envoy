@@ -471,7 +471,7 @@ class LlmTranslator:
                     )
                 )
             except LanguageModelError as error:
-                logger.info("intent_translation_failed", message=text, error=type(error).__name__)
+                logger.warning("intent_translation_failed", error=type(error).__name__)
                 raise TranslationFailed("Intent translation failed") from error
         logger.info(
             "intent_translated", message=text, extracted=wire.model_dump(mode="json"), source=source
@@ -654,9 +654,7 @@ class LlmTranslator:
                 )
             )
         except LanguageModelError as error:
-            logger.info(
-                "meeting_draft_translation_failed", message=text, error=type(error).__name__
-            )
+            logger.warning("meeting_draft_translation_failed", error=type(error).__name__)
             raise TranslationFailed("Mandate translation failed") from error
         if previous is None or draft.template != previous.template:
             return draft
