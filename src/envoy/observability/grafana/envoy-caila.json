@@ -46,7 +46,7 @@
     {
       "type": "link",
       "title": "Журналы Envoy",
-      "url": "/d/envoy-logs?${log_search:queryparam}",
+      "url": "/d/envoy-logs?var-log_view=problems&${log_search:queryparam}",
       "tooltip": "События бота и прокси Caila",
       "includeVars": false,
       "keepTime": true,
@@ -464,7 +464,7 @@
       "links": [
         {
           "title": "Найти связанные события",
-          "url": "/d/envoy-logs?var-service=app&from=${__from}&to=${__to}&${log_search:queryparam}",
+          "url": "/d/envoy-logs?var-log_view=full&var-service=app&from=${__from}&to=${__to}&${log_search:queryparam}",
           "targetBlank": false
         }
       ],
