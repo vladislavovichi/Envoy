@@ -79,6 +79,7 @@ def configure_logging(private_fields: frozenset[str] = frozenset()) -> None:
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,
+            structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso", utc=True),
             structlog.processors.ExceptionRenderer(_exception_location),
             processor,

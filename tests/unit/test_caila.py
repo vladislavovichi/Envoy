@@ -135,7 +135,17 @@ async def test_caila_logs_request_even_if_it_times_out(caila_route, monkeypatch)
     with capture_logs() as logs, pytest.raises(LanguageModelError, match="Caila request failed"):
         await model.complete(StructuredRequest("Parse intent", "Да", IntentWire, 2048))
 
-    [exchange] = logs
+    failure, exchange = logs
+    assert failure == {
+        "event": "model_exchange_failed",
+        "log_level": "warning",
+        "model": exchange["model"],
+        "operation": "IntentWire",
+        "outcome": "timeout",
+        "error": "TimeoutError",
+        "duration_ms": exchange["duration_ms"],
+        "response_status": None,
+    }
     assert exchange["model_request"]["messages"][1]["content"] == "Да"
     assert exchange["outcome"] == "timeout"
     assert exchange["error"] == "TimeoutError"
@@ -158,6 +168,8 @@ async def test_caila_rejects_unusable_tool_arguments(arguments, name, error, cai
     with capture_logs() as logs, pytest.raises(LanguageModelError, match=error):
         await model.complete(StructuredRequest("Parse intent", "Да", IntentWire, 2048))
 
-    [exchange] = logs
+    failure, exchange = logs
+    assert failure["outcome"] == "invalid_response"
+    assert failure["error"] == exchange["error"]
     assert exchange["outcome"] == "invalid_response"
     assert error in exchange["error"]
