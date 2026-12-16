@@ -23,6 +23,7 @@ from envoy.app.mandate_widget import (
     MandateWidgetFlow,
 )
 from envoy.app.meeting_bookings import InMemoryMeetingBookings, MeetingBookings
+from envoy.app.meeting_input import MeetingInputStore, MemoryMeetingInputStore
 from envoy.app.meeting_preferences import InMemoryMeetingPreferences, MeetingPreferenceStore
 from envoy.app.memory import InMemoryOwnerViewStore
 from envoy.app.owner_flow import OwnerFlow
@@ -200,6 +201,7 @@ def assemble_pipeline(
     agent: AgentWiring | None = None,
     dialog_state: DialogState | None = None,
     connection_lookup: ConnectionLookup | None = None,
+    meeting_inputs: MeetingInputStore | None = None,
 ) -> Pipeline:
     miniapp_url = config.miniapp_url
     if miniapp_url is not None and not miniapp_url.startswith("https://"):
@@ -378,6 +380,7 @@ def assemble_pipeline(
             stores.meeting_preferences,
             translator,
             surface,
+            meeting_inputs if meeting_inputs is not None else MemoryMeetingInputStore(),
         ),
     )
     return Pipeline(

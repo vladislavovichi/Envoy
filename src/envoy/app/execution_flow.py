@@ -6,7 +6,7 @@ import structlog
 from envoy.app.ports import Job, SessionRecord
 from envoy.app.renderer import MessageRenderer
 from envoy.app.steps import SessionContext, SessionSteps
-from envoy.domain.events import CommitmentDone, Outcome, PartyRole
+from envoy.domain.events import Closed, CommitmentDone, Outcome, PartyRole
 from envoy.domain.ids import OwnerId
 from envoy.domain.session import SessionState, fold
 from envoy.domain.telegram import BusinessMessageUpdate, InlineButton, ReplyMarkup
@@ -30,11 +30,7 @@ class ExecutionFlow:
         self._steps = steps
         self._renderer = renderer
         self._zone = ZoneInfo(timezone)
-        self._meetings_markup = (
-            ReplyMarkup(((InlineButton("Мои встречи", web_app_url=meetings_url),),))
-            if meetings_url
-            else None
-        )
+        self._meetings_url = meetings_url
 
     async def notify_meeting(
         self, record: SessionRecord, text: str, *, title: str | None = None
@@ -42,7 +38,45 @@ class ExecutionFlow:
         if title:
             text = f"{text}\nНазвание — {title}"
         details = f"{text}\nЧасовой пояс — {self._zone.key}\nЧат — {record.counterpart_chat_id}"
-        await self._steps.notify_owner(record, details, self._meetings_markup, main_chat=True)
+        cancel = InlineButton("Отменить встречу", f"meeting:cancel:{record.id.hex}", "danger")
+        buttons: tuple[tuple[InlineButton, ...], ...] = ((cancel,),)
+        if self._meetings_url is not None:
+            buttons = ((InlineButton("Мои встречи", web_app_url=self._meetings_url),), *buttons)
+        await self._steps.notify_owner(record, details, ReplyMarkup(buttons), main_chat=True)
+
+    async def cancel(self, record: SessionRecord) -> bool:
+        steps = self._steps
+        current = await steps.sessions.get(record.id)
+        if current is None or current.closed_at is not None or current.agreed_at is None:
+            return False
+        ctx = await steps.load(current)
+        last = ctx.events[-1] if ctx.events else None
+        interrupted = isinstance(last, Closed) and last.reason == "owner_stopped"
+        if not interrupted and ctx.view.state not in (SessionState.AGREED, SessionState.EXECUTING):
+            return False
+        canceled = []
+        if record.shared_with is not None:
+            peer = await steps.sessions.get(record.shared_with)
+            if peer is not None and peer.closed_at is None:
+                if peer.agreed_at is None:
+                    return False
+                await steps.close(await steps.load(peer), Outcome.rejected, "owner_stopped")
+                canceled.append(peer)
+        await steps.close(ctx, Outcome.rejected, "owner_stopped")
+        canceled.append(record)
+
+        title = f" «{ctx.view.title}»" if ctx.view.title else ""
+        text = f"Встреча{title} отменена."
+        for side in canceled:
+            await steps.notify_owner(side, text, main_chat=True)
+        if not ctx.view.undelivered and await steps.window_open(record):
+            try:
+                await steps.sender.send_message(
+                    record.counterpart_chat_id, text, business_connection_id=record.connection_id
+                )
+            except SendRejected:
+                logger.warning("meeting_cancellation_not_delivered", sid=str(record.id))
+        return True
 
     async def upcoming(self, owner: OwnerId) -> list[dict[str, object]]:
         now = self._steps.clock.now()

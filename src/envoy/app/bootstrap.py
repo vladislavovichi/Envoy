@@ -606,6 +606,7 @@ def build_application(
         widgets,
         wiring,
         dialog_state=redis_state,
+        meeting_inputs=redis_state,
         connection_lookup=getattr(raw_sender, "get_business_connection", None),
     )
     if wiring is not None:
