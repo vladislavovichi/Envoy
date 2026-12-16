@@ -7,7 +7,7 @@ from envoy.app.admin_invites import ADMIN_INVITE_ACTION, admin_invite_code
 from envoy.app.agent_flow import CALLBACK_PREFIX, AgentFlow
 from envoy.app.dialogs import DialogAdmission, DialogMachine, DialogStopped, MemoryDialogState
 from envoy.app.dispute_flow import DisputeFlow
-from envoy.app.execution_flow import ExecutionFlow
+from envoy.app.execution_flow import MEETING_CARD_PREFIX, ExecutionFlow
 from envoy.app.invitations import AGENT_PREFIX, InvitationFlow
 from envoy.app.locks import SessionLocks, session_key
 from envoy.app.managed_bot_flow import ManagedBotFlow
@@ -291,6 +291,15 @@ class UpdateProcessor:
                 update.user_id, update.sender_name, update.username
             )
         match update:
+            case MessageUpdate() if (
+                update.chat_id == update.user_id
+                and len(parts := (update.text or "").split()) == 2
+                and parts[0] == "/start"
+                and parts[1].startswith(MEETING_CARD_PREFIX)
+            ):
+                await self._execution.open_counterpart_card(
+                    update.user_id, parts[1].removeprefix(MEETING_CARD_PREFIX)
+                )
             case MessageUpdate() if (
                 self._shared_meetings is not None
                 and update.chat_id == update.user_id

@@ -1,22 +1,29 @@
+import json
 from datetime import datetime, timedelta
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import structlog
 
+from envoy.app.meeting_details import offer_minutes
 from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
 from envoy.app.renderer import MessageRenderer
 from envoy.app.steps import SessionContext, SessionSteps
 from envoy.domain.events import Closed, CommitmentDone, Outcome, PartyRole
-from envoy.domain.ids import OwnerId
+from envoy.domain.ids import OwnerId, SessionId
+from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState, fold
 from envoy.domain.telegram import BusinessMessageUpdate, InlineButton, ReplyMarkup
 from envoy.execution.checklist import Commitment, is_complete, meeting_time, plan_commitments
-from envoy.telegram.ports import SendRejected
+from envoy.telegram.outbound import RetryAfter, TransientSendError
+from envoy.telegram.ports import BotIdentity, SendRejected, WidgetTransport
+from envoy.widgets.resources import load_widget
 
 logger = structlog.get_logger()
 REMINDER_LEAD = timedelta(hours=1)
 SHORT_LEAD = timedelta(minutes=15)
 EXECUTION_GRACE = timedelta(hours=24)
+MEETING_CARD_PREFIX = "meeting_"
 
 
 class ExecutionFlow:
@@ -27,12 +34,77 @@ class ExecutionFlow:
         renderer: MessageRenderer,
         timezone: str,
         meetings_url: str | None = None,
+        widgets: WidgetTransport | None = None,
     ) -> None:
         self._steps = steps
         self._connections = connections
         self._renderer = renderer
         self._zone = ZoneInfo(timezone)
         self._meetings_url = meetings_url
+        self._widgets = widgets
+
+    def counterpart_card(self, offer: Offer, title: str | None) -> str:
+        public = Offer(
+            values={
+                key: offer.values[key] for key in ("time", "end", "place") if key in offer.values
+            }
+        )
+        text = self._renderer.accept(public)
+        if title:
+            text = f"{text}\nНазвание — {title}"
+        if (minutes := offer_minutes(public)) is not None:
+            text = f"{text}\nДлительность — {minutes} мин"
+        return f"{text}\nЧасовой пояс — {self._zone.key}"
+
+    async def counterpart_markup(
+        self, record: SessionRecord, identity: BotIdentity
+    ) -> ReplyMarkup | None:
+        if self._widgets is None:
+            return None
+        try:
+            username = (await identity.bot_username()).removeprefix("@")
+        except SendRejected, RetryAfter, TransientSendError:
+            return None
+        url = f"https://t.me/{username}?start={MEETING_CARD_PREFIX}{record.id.hex}"
+        return ReplyMarkup(((InlineButton("Открыть карточку встречи", url=url, style="primary"),),))
+
+    async def open_counterpart_card(self, user_id: int, code: str) -> None:
+        try:
+            session = SessionId(UUID(hex=code))
+        except ValueError:
+            session = None
+        record = None if session is None else await self._steps.sessions.get(session)
+        text = "Карточка встречи недоступна."
+        if (
+            record is not None
+            and record.counterpart_chat_id == user_id
+            and record.agreed_at is not None
+            and record.shared_with is None
+        ):
+            view = fold(await self._steps.journal.events(record.id))
+            if (
+                view.agreed is not None
+                and not view.undelivered
+                and view.outcome in (None, Outcome.agreed, Outcome.fulfilled)
+            ):
+                text = self.counterpart_card(view.agreed, view.title)
+                heading, _, body = text.partition("\n\n")
+                state = json.dumps({"r": 1, "title": heading, "details": body}, ensure_ascii=False)
+                if self._widgets is not None and len(state.encode("utf-8")) <= 1024:
+                    try:
+                        await self._widgets.send_widget(
+                            user_id,
+                            load_widget("meeting"),
+                            state,
+                            text,
+                            thread_id=None,
+                            allow_queries=False,
+                        )
+                    except SendRejected:
+                        logger.warning("counterpart_widget_rejected", sid=str(record.id))
+                    else:
+                        return
+        await self._steps.sender.send_message(user_id, text)
 
     async def notify_meeting(
         self, record: SessionRecord, text: str, *, title: str | None = None

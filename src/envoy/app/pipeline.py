@@ -222,7 +222,7 @@ def assemble_pipeline(
         meeting_bookings=stores.meeting_bookings,
     )
     execution = ExecutionFlow(
-        steps, stores.connections, renderer, config.timezone, config.meetings_url
+        steps, stores.connections, renderer, config.timezone, config.meetings_url, widgets
     )
     text_view = TextOwnerView(sender, renderer, stores.owner_views)
     owner_view: OwnerView = text_view if owner_views is None else owner_views(text_view)
