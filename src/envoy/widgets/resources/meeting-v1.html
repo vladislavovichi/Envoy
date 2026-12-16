@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark}
+body{margin:0;padding:12px 14px;font:var(--tg-text-font-size,14px)/1.4 system-ui,sans-serif;color:var(--tg-theme-text-color,#202124);background:var(--tg-theme-bg-color,#fff);overflow-wrap:anywhere}
+h1{font-size:1.1em;margin:0 0 8px;color:var(--tg-theme-link-color,#1675a9)}
+dl{margin:0}
+dl div{display:grid;grid-template-columns:7.6em minmax(0,1fr);gap:8px;padding:5px 0;border-top:1px solid var(--tg-theme-section-separator-color,#d7dbe0)}
+dt{color:var(--tg-theme-hint-color,#666)}
+dd{margin:0;font-weight:550}
+@media(max-width:280px){dl div{grid-template-columns:1fr;gap:2px}}
+</style>
+</head>
+<body>
+<h1 id="title"></h1>
+<dl id="details"></dl>
+<script>
+(function(){
+const widget=window.TelegramWidget;
+let R=0;
+function draw(){
+  const d=JSON.parse(widget.chatData||"null");
+  if(!d||d.r<R)return;
+  R=d.r;
+  document.getElementById("title").textContent=d.title;
+  const rows=d.details.split("\n").map(line=>{
+    const separator=line.indexOf(" — ");
+    const row=document.createElement("div");
+    const label=document.createElement("dt");
+    const value=document.createElement("dd");
+    label.textContent=separator<0?"Условия":line.slice(0,separator);
+    value.textContent=separator<0?line:line.slice(separator+3);
+    row.append(label,value);
+    return row;
+  });
+  document.getElementById("details").replaceChildren(...rows);
+}
+widget.onEvent("chatDataChanged",draw);
+draw();
+if(widget.ready)widget.ready();
+})();
+</script>
+</body>
+</html>
