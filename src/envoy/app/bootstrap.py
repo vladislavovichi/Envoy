@@ -424,6 +424,8 @@ def _miniapp(
         agent_id=agent,
         bot_id=0 if flow is None else flow.bot_id,
         meetings=pipeline.execution.upcoming,
+        cancel_meeting=pipeline.processor.cancel_meeting,
+        set_meeting_reminder=pipeline.processor.set_meeting_reminder,
         escalations=flow,
         access=PersonalAccess(
             storage.subscriptions, settings.owner_ids, clock, storage.admin_invites
