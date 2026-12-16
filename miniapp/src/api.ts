@@ -6,6 +6,7 @@ export interface Meeting {
   end: string | null;
   place: string | null;
   chat_id: number;
+  username?: string;
   reminder: string | null;
 }
 

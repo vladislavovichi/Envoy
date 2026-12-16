@@ -4,7 +4,7 @@ from datetime import date, datetime
 from types import MappingProxyType
 from typing import cast
 
-from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -406,19 +406,28 @@ class PgBusinessConnectionRepository:
                 row.id, row.owner_user_id, row.user_chat_id, MappingProxyType(dict(row.rights))
             )
 
-    async def touch_chat(self, connection_id: str, chat_id: int, at: datetime) -> None:
+    async def touch_chat(
+        self, connection_id: str, chat_id: int, at: datetime | None, *, username: str | None = None
+    ) -> None:
         statement = insert(BusinessChatRow).values(
-            connection_id=connection_id, chat_id=chat_id, last_incoming_at=at
+            connection_id=connection_id, chat_id=chat_id, last_incoming_at=at, username=username
         )
+        incoming = statement.excluded.last_incoming_at
         async with self._sessions.begin() as db:
             await db.execute(
                 statement.on_conflict_do_update(
                     index_elements=[BusinessChatRow.connection_id, BusinessChatRow.chat_id],
                     set_={
-                        "last_incoming_at": func.greatest(
-                            BusinessChatRow.last_incoming_at, statement.excluded.last_incoming_at
-                        )
+                        "last_incoming_at": func.coalesce(
+                            incoming, BusinessChatRow.last_incoming_at
+                        ),
+                        "username": statement.excluded.username,
                     },
+                    where=or_(
+                        incoming.is_(None),
+                        BusinessChatRow.last_incoming_at.is_(None),
+                        BusinessChatRow.last_incoming_at <= incoming,
+                    ),
                 )
             )
 
@@ -426,6 +435,11 @@ class PgBusinessConnectionRepository:
         async with self._sessions() as db:
             row = await db.get(BusinessChatRow, (connection_id, chat_id))
             return None if row is None else row.last_incoming_at
+
+    async def chat_username(self, connection_id: str, chat_id: int) -> str | None:
+        async with self._sessions() as db:
+            row = await db.get(BusinessChatRow, (connection_id, chat_id))
+            return None if row is None else row.username
 
 
 class PgUpdateLedger:

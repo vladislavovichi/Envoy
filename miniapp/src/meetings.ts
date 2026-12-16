@@ -2,6 +2,7 @@ import { ApiError, type ApiClient, type Meeting } from "./api";
 import { calendarDay, dayChoices, weekStart } from "./schedule";
 import { icon } from "./icons";
 import { button, element } from "./dom";
+import { webApp } from "./telegram";
 
 function day(value: string, timeZone: string): string {
   return new Date(value).toLocaleDateString("ru-RU", {
@@ -47,11 +48,25 @@ function card(event: Meeting, zone: string, now: Date, featured: boolean): HTMLE
   const row = element("summary");
   const title = element("strong", event.title || event.place || "Встреча");
   const start = element("time", time(event.start, zone), { datetime: event.start });
-  const info = element("small", `Чат ${event.chat_id}`, { class: "meeting-meta" });
+  const info = element("small", undefined, { class: "meeting-meta" });
+  if (event.username) {
+    const url = `https://t.me/${encodeURIComponent(event.username)}`;
+    const link = element("a", `@${event.username}`, { href: url });
+    link.onclick = click => {
+      const app = webApp();
+      if (app?.openTelegramLink) {
+        click.preventDefault();
+        app.openTelegramLink(url);
+      }
+    };
+    info.append(link);
+  }
+  const chat = element("span", `ID чата ${event.chat_id}`);
+  info.append(chat);
   if (featured) {
     const date = element("span", dateLabel(event.start, zone, now).join(" · "), { class: "hero-date" });
     date.prepend(icon("calendar", 17));
-    if (event.end) info.append(` · ${Math.round((Date.parse(event.end) - Date.parse(event.start)) / 60000)} мин`);
+    if (event.end) chat.append(` · ${Math.round((Date.parse(event.end) - Date.parse(event.start)) / 60000)} мин`);
     row.append(date, start, title, info);
   } else {
     if (event.end) start.append(element("small", time(event.end, zone)));

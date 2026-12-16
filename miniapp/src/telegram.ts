@@ -8,6 +8,7 @@ export interface TelegramWebApp {
   onEvent?(event: "themeChanged", callback: () => void): void;
   isVersionAtLeast(version: string): boolean;
   ready(): void;
+  openTelegramLink?(url: string): void;
   SecureStorage?: TelegramStorageApi;
   DeviceStorage?: TelegramStorageApi;
 }

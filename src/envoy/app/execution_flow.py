@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import structlog
 
-from envoy.app.ports import Job, SessionRecord
+from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
 from envoy.app.renderer import MessageRenderer
 from envoy.app.steps import SessionContext, SessionSteps
 from envoy.domain.events import Closed, CommitmentDone, Outcome, PartyRole
@@ -23,11 +23,13 @@ class ExecutionFlow:
     def __init__(
         self,
         steps: SessionSteps,
+        connections: BusinessConnectionRepository,
         renderer: MessageRenderer,
         timezone: str,
         meetings_url: str | None = None,
     ) -> None:
         self._steps = steps
+        self._connections = connections
         self._renderer = renderer
         self._zone = ZoneInfo(timezone)
         self._meetings_url = meetings_url
@@ -37,12 +39,22 @@ class ExecutionFlow:
     ) -> None:
         if title:
             text = f"{text}\nНазвание — {title}"
-        details = f"{text}\nЧасовой пояс — {self._zone.key}\nЧат — {record.counterpart_chat_id}"
-        cancel = InlineButton("Отменить встречу", f"meeting:cancel:{record.id.hex}", "danger")
-        buttons: tuple[tuple[InlineButton, ...], ...] = ((cancel,),)
+        details = f"{text}\nЧасовой пояс — {self._zone.key}\nID чата — {record.counterpart_chat_id}"
+        buttons: list[tuple[InlineButton, ...]] = []
+        username = await self._counterpart_username(record)
+        if username:
+            buttons.append((InlineButton(f"@{username}", url=f"https://t.me/{username}"),))
         if self._meetings_url is not None:
-            buttons = ((InlineButton("Мои встречи", web_app_url=self._meetings_url),), *buttons)
-        await self._steps.notify_owner(record, details, ReplyMarkup(buttons), main_chat=True)
+            buttons.append((InlineButton("Мои встречи", web_app_url=self._meetings_url),))
+        buttons.append(
+            (InlineButton("Отменить встречу", f"meeting:cancel:{record.id.hex}", "danger"),)
+        )
+        await self._steps.notify_owner(record, details, ReplyMarkup(tuple(buttons)), main_chat=True)
+
+    async def _counterpart_username(self, record: SessionRecord) -> str | None:
+        return await self._connections.chat_username(
+            record.connection_id, record.counterpart_chat_id
+        )
 
     async def cancel(self, record: SessionRecord) -> bool:
         steps = self._steps
@@ -95,6 +107,7 @@ class ExecutionFlow:
             finish = end if isinstance(end, datetime) else None
             if start is None or (finish or start) <= now:
                 continue
+            username = await self._counterpart_username(record)
             pending = await self._steps.scheduler.pending(record.id)
             reminder = next(
                 (
@@ -113,6 +126,7 @@ class ExecutionFlow:
                         "place": offer.values.get("place"),
                         **({"title": view.title} if view.title else {}),
                         "chat_id": record.counterpart_chat_id,
+                        **({"username": username} if username else {}),
                         "reminder": reminder.isoformat() if reminder else None,
                     },
                 )

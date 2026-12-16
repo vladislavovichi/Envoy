@@ -221,7 +221,9 @@ def assemble_pipeline(
         window,
         meeting_bookings=stores.meeting_bookings,
     )
-    execution = ExecutionFlow(steps, renderer, config.timezone, config.meetings_url)
+    execution = ExecutionFlow(
+        steps, stores.connections, renderer, config.timezone, config.meetings_url
+    )
     text_view = TextOwnerView(sender, renderer, stores.owner_views)
     owner_view: OwnerView = text_view if owner_views is None else owner_views(text_view)
     presenter = OwnerPresenter(owner_view, renderer)

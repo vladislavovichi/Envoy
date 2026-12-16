@@ -67,7 +67,7 @@ class InMemorySessionRepository:
 class InMemoryBusinessConnectionRepository:
     def __init__(self) -> None:
         self._connections: dict[str, BusinessConnection] = {}
-        self._chats: dict[tuple[str, int], datetime] = {}
+        self._chats: dict[tuple[str, int], tuple[datetime | None, str | None]] = {}
 
     async def upsert(self, connection: BusinessConnection) -> None:
         self._connections[connection.id] = connection
@@ -94,18 +94,24 @@ class InMemoryBusinessConnectionRepository:
             for connection in self._connections.values()
             if connection.owner_user_id == owner
             and connection.can_reply
-            and (at := self._chats.get((connection.id, chat_id))) is not None
+            and (at := self._chats.get((connection.id, chat_id), (None, None))[0]) is not None
             and at >= since
         ]
         return max(candidates)[2] if candidates else None
 
-    async def touch_chat(self, connection_id: str, chat_id: int, at: datetime) -> None:
-        previous = self._chats.get((connection_id, chat_id))
-        if previous is None or at > previous:
-            self._chats[(connection_id, chat_id)] = at
+    async def touch_chat(
+        self, connection_id: str, chat_id: int, at: datetime | None, *, username: str | None = None
+    ) -> None:
+        key = (connection_id, chat_id)
+        previous, _ = self._chats.get(key, (None, None))
+        if at is None or previous is None or at >= previous:
+            self._chats[key] = (previous if at is None else at, username)
 
     async def last_incoming_at(self, connection_id: str, chat_id: int) -> datetime | None:
-        return self._chats.get((connection_id, chat_id))
+        return self._chats.get((connection_id, chat_id), (None, None))[0]
+
+    async def chat_username(self, connection_id: str, chat_id: int) -> str | None:
+        return self._chats.get((connection_id, chat_id), (None, None))[1]
 
 
 class InMemoryUpdateLedger:
