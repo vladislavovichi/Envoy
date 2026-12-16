@@ -478,6 +478,7 @@ def _job(row: ScheduledJobRow) -> Job:
         session=SessionId(row.session_id),
         run_at=row.run_at,
         payload=MappingProxyType(dict(row.payload)),
+        paused=row.status == "paused",
     )
 
 
@@ -505,8 +506,18 @@ class PgScheduler:
         async with self._sessions.begin() as db:
             await db.execute(
                 delete(ScheduledJobRow).where(
-                    ScheduledJobRow.key == key, ScheduledJobRow.status == "pending"
+                    ScheduledJobRow.key == key, ScheduledJobRow.status.in_(("pending", "paused"))
                 )
+            )
+
+    async def set_paused(self, key: str, paused: bool) -> None:
+        async with self._sessions.begin() as db:
+            await db.execute(
+                update(ScheduledJobRow)
+                .where(
+                    ScheduledJobRow.key == key, ScheduledJobRow.status.in_(("pending", "paused"))
+                )
+                .values(status="paused" if paused else "pending")
             )
 
     async def due(self, now: datetime) -> list[Job]:
@@ -524,11 +535,12 @@ class PgScheduler:
                 update(ScheduledJobRow).where(ScheduledJobRow.key == key).values(status="done")
             )
 
-    async def pending(self, session: SessionId) -> list[Job]:
+    async def pending(self, session: SessionId, *, include_paused: bool = False) -> list[Job]:
+        statuses = ("pending", "paused") if include_paused else ("pending",)
         async with self._sessions() as db:
             rows = await db.scalars(
                 select(ScheduledJobRow)
-                .where(ScheduledJobRow.session_id == session, ScheduledJobRow.status == "pending")
+                .where(ScheduledJobRow.session_id == session, ScheduledJobRow.status.in_(statuses))
                 .order_by(ScheduledJobRow.run_at, ScheduledJobRow.key)
             )
             return [_job(row) for row in rows]

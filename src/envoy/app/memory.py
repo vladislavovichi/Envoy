@@ -141,9 +141,13 @@ class InMemoryScheduler:
     async def cancel(self, key: str) -> None:
         self._jobs.pop(key, None)
 
+    async def set_paused(self, key: str, paused: bool) -> None:
+        if (job := self._jobs.get(key)) is not None:
+            self._jobs[key] = replace(job, paused=paused)
+
     async def due(self, now: datetime) -> list[Job]:
         return sorted(
-            (job for job in self._jobs.values() if job.run_at <= now),
+            (job for job in self._jobs.values() if not job.paused and job.run_at <= now),
             key=lambda job: (job.run_at, job.key),
         )
 
@@ -151,9 +155,13 @@ class InMemoryScheduler:
         self._jobs.pop(key, None)
         self._done.add(key)
 
-    async def pending(self, session: SessionId) -> list[Job]:
+    async def pending(self, session: SessionId, *, include_paused: bool = False) -> list[Job]:
         return sorted(
-            (job for job in self._jobs.values() if job.session == session),
+            (
+                job
+                for job in self._jobs.values()
+                if job.session == session and (include_paused or not job.paused)
+            ),
             key=lambda job: (job.run_at, job.key),
         )
 

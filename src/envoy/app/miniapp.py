@@ -170,6 +170,10 @@ class OwnerApi:
         agent_id: AgentId,
         bot_id: int,
         meetings: Callable[[OwnerId], Awaitable[list[dict[str, object]]]] | None = None,
+        cancel_meeting: Callable[[OwnerId, SessionId], Awaitable[bool]] | None = None,
+        set_meeting_reminder: (
+            Callable[[OwnerId, SessionId, bool], Awaitable[dict[str, str | None] | None]] | None
+        ) = None,
         escalations: EscalationGateway | None = None,
         init_max_age: timedelta = INIT_DATA_MAX_AGE,
         delegation_ttl: timedelta = DELEGATION_TTL,
@@ -190,6 +194,8 @@ class OwnerApi:
         self._agent_id = agent_id
         self._bot_id = bot_id
         self._meetings = meetings
+        self._cancel_meeting = cancel_meeting
+        self._set_meeting_reminder = set_meeting_reminder
         self._escalations = escalations
         self._init_max_age = init_max_age
         self._delegation_ttl = delegation_ttl
@@ -511,6 +517,10 @@ class OwnerApi:
             app.router.add_delete(path, self._http_admin_users)
         if self._meetings is not None:
             app.router.add_get("/miniapp/meetings", self._http_meetings)
+        if self._cancel_meeting is not None:
+            app.router.add_delete("/miniapp/meetings/{id}", self._http_cancel_meeting)
+        if self._set_meeting_reminder is not None:
+            app.router.add_patch("/miniapp/meetings/{id}/reminder", self._http_meeting_reminder)
         if self._meeting_preferences is not None:
             app.router.add_get("/miniapp/meeting-preferences", self._http_meeting_preferences)
             app.router.add_patch("/miniapp/meeting-preferences", self._http_meeting_preferences)
@@ -737,6 +747,33 @@ class OwnerApi:
             {"meetings": await self._meetings(owner), "timezone": self._summary_timezone},
             headers={"Cache-Control": "no-store"},
         )
+
+    @staticmethod
+    def _meeting_id(request: web.Request) -> SessionId:
+        try:
+            return SessionId(UUID(request.match_info["id"]))
+        except ValueError:
+            raise web.HTTPNotFound() from None
+
+    async def _http_cancel_meeting(self, request: web.Request) -> web.Response:
+        owner = await self._owner(request)
+        assert self._cancel_meeting is not None
+        if not await self._cancel_meeting(owner, self._meeting_id(request)):
+            raise web.HTTPNotFound()
+        return web.json_response({"canceled": True}, headers={"Cache-Control": "no-store"})
+
+    async def _http_meeting_reminder(self, request: web.Request) -> web.Response:
+        owner = await self._owner(request)
+        session = self._meeting_id(request)
+        body = await self._json(request)
+        enabled = body.get("enabled")
+        if not isinstance(enabled, bool) or len(body) != 1:
+            raise web.HTTPBadRequest()
+        assert self._set_meeting_reminder is not None
+        result = await self._set_meeting_reminder(owner, session, enabled)
+        if result is None:
+            raise web.HTTPNotFound()
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
 
     async def _http_active(self, request: web.Request) -> web.Response:
         owner = await self._owner(request)

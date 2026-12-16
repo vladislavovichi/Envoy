@@ -262,7 +262,11 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         await driver.callback(notice.reply_markup.buttons[1][0].data)
         assert not await driver.app.pipeline.execution.upcoming(owner)
         assert not await driver.app.pipeline.stores.scheduler.pending(record.id)
-        assert "отменена" in driver.counterpart_texts()[-1]
+        cancellation = next(
+            item for item in reversed(driver.transport.sent) if item.message.chat_id == COUNTERPART
+        )
+        assert "отменена" in cancellation.message.text
+        assert cancellation.business_connection_id is None
         if owner_view == "widget":
             await driver.feed(
                 MessageUpdate(driver.next_id(), COUNTERPART, COUNTERPART, text=command)
@@ -445,6 +449,7 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
         "no_common",
         "auto_duration",
         "cancel_review",
+        "miniapp_cancel",
     ],
 )
 async def test_shared_business_meeting(scenario: str) -> None:
@@ -694,6 +699,24 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
                     driver.next_id(), peer_connection, OWNER, COUNTERPART, text="/stop"
                 )
             )
+        elif scenario == "miniapp_cancel":
+            processor = pipeline.processor
+            right_reminder = right[0]["reminder"]
+            assert right_reminder is not None
+            assert await processor.set_meeting_reminder(first.owner_id, first.id, False) == {
+                "reminder": None
+            }
+            assert (await pipeline.execution.upcoming(first.owner_id))[0]["reminder"] is None
+            assert (await pipeline.execution.upcoming(second.owner_id))[0][
+                "reminder"
+            ] == right_reminder
+            assert await processor.cancel_meeting(second.owner_id, second.id)
+            assert any(
+                notice.message.chat_id == OWNER
+                and "отменена" in notice.message.text
+                and notice.business_connection_id is None
+                for notice in driver.transport.sent
+            )
         else:
             await driver.callback(f"meeting:cancel:{second.id.hex}")
             assert len(await pipeline.execution.upcoming(owner_for_user(OWNER))) == 1
@@ -714,7 +737,7 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
         interval = (datetime.fromisoformat(start), datetime.fromisoformat(end))
         for record in (first, second):
             assert await pipeline.execution.upcoming(record.owner_id) == []
-            assert not await stores.scheduler.pending(record.id)
+            assert not await stores.scheduler.pending(record.id, include_paused=True)
             assert not await stores.meeting_bookings.busy(record.owner_id, interval, None)
     finally:
         await driver.app.close()

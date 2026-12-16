@@ -132,7 +132,7 @@ class SessionSteps:
             or any(decision.kind == "accept_offer" for decision in ctx.view.undelivered)
         ):
             await self._meeting_bookings.release(ctx.record.owner_id, ctx.record.id)
-        for job in await self.scheduler.pending(ctx.record.id):
+        for job in await self.scheduler.pending(ctx.record.id, include_paused=True):
             await self.scheduler.cancel(job.key)
         await self.sessions.mark_closed(ctx.record.id, self.clock.now())
 

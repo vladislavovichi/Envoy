@@ -1,6 +1,7 @@
 import type { SigningChallenge } from "./crypto";
 
 export interface Meeting {
+  id: string;
   title?: string;
   start: string;
   end: string | null;
@@ -8,6 +9,7 @@ export interface Meeting {
   chat_id: number;
   username?: string;
   reminder: string | null;
+  reminder_available: boolean;
 }
 
 export interface ActiveStatus {
@@ -85,6 +87,16 @@ export class ApiClient {
 
   meetings(): Promise<{ meetings: Meeting[]; timezone: string }> {
     return this.request("/miniapp/meetings", { cache: "no-store" });
+  }
+
+  cancelMeeting(id: string): Promise<{ canceled: boolean }> {
+    return this.request(`/miniapp/meetings/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  setMeetingReminder(id: string, enabled: boolean): Promise<{ reminder: string | null }> {
+    return this.request(`/miniapp/meetings/${encodeURIComponent(id)}/reminder`, {
+      method: "PATCH", body: JSON.stringify({ enabled }),
+    });
   }
 
   meetingPreferences(): Promise<MeetingPreferences> {

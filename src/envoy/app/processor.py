@@ -1,4 +1,5 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 import structlog
@@ -26,7 +27,7 @@ from envoy.app.session_flow import SessionFlow
 from envoy.app.shared_meeting import MeetingRequest, SharedMeetingFlow, pair_id
 from envoy.app.widget_queries import WidgetQueryFlow
 from envoy.app.window import ReplyWindow
-from envoy.domain.ids import SessionId, owner_for_user
+from envoy.domain.ids import OwnerId, SessionId, owner_for_user
 from envoy.domain.telegram import (
     BotMessageUpdate,
     BusinessConnection,
@@ -453,18 +454,45 @@ class UpdateProcessor:
             session = SessionId(UUID(hex=identity))
         except ValueError:
             return
-        record = await self._sessions.get(session)
-        if record is None or record.owner_id != owner_for_user(user_id):
-            return
+        await self.cancel_meeting(owner_for_user(user_id), session)
+
+    @asynccontextmanager
+    async def _meeting_work(self, record: SessionRecord) -> AsyncIterator[None]:
         async with self._dialogs.work(session_key(record)):
-            if record.shared_with is None:
-                canceled = await self._execution.cancel(record)
+            peer = (
+                None if record.shared_with is None else await self._sessions.get(record.shared_with)
+            )
+            if peer is None:
+                yield
             else:
-                group = pair_id(user_id, record.counterpart_chat_id)
+                group = pair_id(peer.counterpart_chat_id, record.counterpart_chat_id)
                 async with self._dialogs.work(("shared-meeting", group.int)):
-                    canceled = await self._execution.cancel(record)
-            if canceled and record.shared_with is None:
-                await self._sessions_flow.present(record)
+                    yield
+
+    async def cancel_meeting(self, owner: OwnerId, session: SessionId) -> bool:
+        record = await self._sessions.get(session)
+        if record is None or record.owner_id != owner:
+            return False
+        try:
+            async with self._meeting_work(record):
+                canceled = await self._execution.cancel(record)
+                if canceled and record.shared_with is None:
+                    await self._sessions_flow.present(record)
+                return canceled
+        except DialogStopped:
+            return False
+
+    async def set_meeting_reminder(
+        self, owner: OwnerId, session: SessionId, enabled: bool
+    ) -> dict[str, str | None] | None:
+        record = await self._sessions.get(session)
+        if record is None or record.owner_id != owner:
+            return None
+        try:
+            async with self._meeting_work(record):
+                return await self._execution.set_reminder(record, enabled)
+        except DialogStopped:
+            return None
 
     async def _review_meeting(
         self, meetings: SharedMeetingFlow, owner: int, trigger: int, parts: list[str]
@@ -701,16 +729,7 @@ class UpdateProcessor:
             await self._sessions_flow.on_job(job)
             return
         try:
-            async with self._dialogs.work(session_key(record)):
-                if record.shared_with is None:
-                    await self._sessions_flow.on_job(job)
-                else:
-                    peer = await self._sessions.get(record.shared_with)
-                    if peer is not None:
-                        group = pair_id(peer.counterpart_chat_id, record.counterpart_chat_id)
-                        async with self._dialogs.work(("shared-meeting", group.int)):
-                            await self._sessions_flow.on_job(job)
-                    else:
-                        await self._sessions_flow.on_job(job)
+            async with self._meeting_work(record):
+                await self._sessions_flow.on_job(job)
         except DialogStopped:
             return

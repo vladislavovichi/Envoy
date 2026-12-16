@@ -138,29 +138,66 @@ class ExecutionFlow:
         interrupted = isinstance(last, Closed) and last.reason == "owner_stopped"
         if not interrupted and ctx.view.state not in (SessionState.AGREED, SessionState.EXECUTING):
             return False
-        canceled = []
+        peer = None
         if record.shared_with is not None:
             peer = await steps.sessions.get(record.shared_with)
             if peer is not None and peer.closed_at is None:
                 if peer.agreed_at is None:
                     return False
                 await steps.close(await steps.load(peer), Outcome.rejected, "owner_stopped")
-                canceled.append(peer)
         await steps.close(ctx, Outcome.rejected, "owner_stopped")
-        canceled.append(record)
 
         title = f" «{ctx.view.title}»" if ctx.view.title else ""
         text = f"Встреча{title} отменена."
-        for side in canceled:
-            await steps.notify_owner(side, text, main_chat=True)
-        if not ctx.view.undelivered and await steps.window_open(record):
+        if not ctx.view.undelivered:
+            await self._notify_cancellation(record, peer, text)
+        try:
+            await steps.notify_owner(record, text, main_chat=True)
+        except RetryAfter, TransientSendError:
+            logger.warning("owner_cancellation_not_delivered", sid=str(record.id))
+        return True
+
+    async def _notify_cancellation(
+        self, record: SessionRecord, peer: SessionRecord | None, text: str
+    ) -> None:
+        steps = self._steps
+        chat = record.counterpart_chat_id if peer is None else peer.owner_chat_id
+        try:
+            await steps.sender.send_message(chat, text)
+            return
+        except SendRejected, RetryAfter, TransientSendError:
+            pass
+        if await steps.window_open(record):
             try:
                 await steps.sender.send_message(
                     record.counterpart_chat_id, text, business_connection_id=record.connection_id
                 )
-            except SendRejected:
-                logger.warning("meeting_cancellation_not_delivered", sid=str(record.id))
-        return True
+                return
+            except SendRejected, RetryAfter, TransientSendError:
+                pass
+        logger.warning("meeting_cancellation_not_delivered", sid=str(record.id))
+
+    async def _reminder(self, session: SessionId, now: datetime) -> Job | None:
+        return next(
+            (
+                job
+                for job in await self._steps.scheduler.pending(session, include_paused=True)
+                if job.kind == "commitment_reminder" and job.run_at > now
+            ),
+            None,
+        )
+
+    async def set_reminder(
+        self, record: SessionRecord, enabled: bool
+    ) -> dict[str, str | None] | None:
+        current = await self._steps.sessions.get(record.id)
+        if current is None or current.closed_at is not None:
+            return None
+        job = await self._reminder(record.id, self._steps.clock.now())
+        if job is None:
+            return None
+        await self._steps.scheduler.set_paused(job.key, not enabled)
+        return {"reminder": job.run_at.isoformat() if enabled else None}
 
     async def upcoming(self, owner: OwnerId) -> list[dict[str, object]]:
         now = self._steps.clock.now()
@@ -180,26 +217,24 @@ class ExecutionFlow:
             if start is None or (finish or start) <= now:
                 continue
             username = await self._counterpart_username(record)
-            pending = await self._steps.scheduler.pending(record.id)
-            reminder = next(
-                (
-                    job.run_at
-                    for job in pending
-                    if job.kind == "commitment_reminder" and job.run_at > now
-                ),
-                None,
-            )
+            reminder = await self._reminder(record.id, now)
             meetings.append(
                 (
                     start,
                     {
+                        "id": str(record.id),
                         "start": start.isoformat(),
                         "end": finish.isoformat() if finish else None,
                         "place": offer.values.get("place"),
                         **({"title": view.title} if view.title else {}),
                         "chat_id": record.counterpart_chat_id,
                         **({"username": username} if username else {}),
-                        "reminder": reminder.isoformat() if reminder else None,
+                        "reminder": (
+                            reminder.run_at.isoformat()
+                            if reminder is not None and not reminder.paused
+                            else None
+                        ),
+                        "reminder_available": reminder is not None,
                     },
                 )
             )

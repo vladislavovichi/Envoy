@@ -1,9 +1,12 @@
 from datetime import timedelta
 
+import pytest
+
 from envoy.domain.events import ChecklistOpened, CommitmentDone, Outcome
 from envoy.domain.session import SessionState
 from envoy.domain.telegram import InlineButton
 from envoy.llm.translator import IntentWire
+from envoy.telegram.ports import SendRejected
 from tests.support.harness import COUNTERPART, OWNER_USER, build_harness, propose
 from tests.support.mandates import SLOTS
 
@@ -162,7 +165,10 @@ async def test_nearby_meeting_reminds_only_owner_fifteen_minutes_before():
     assert harness.to_counterpart()[-1].startswith("Договорились")
 
 
-async def test_meeting_list_is_private_and_removes_cancelled_meetings(aiohttp_server):
+@pytest.mark.parametrize("delivery", ["bot", "business", "unavailable"])
+async def test_meeting_controls_are_private_and_cancel_notifies_counterpart(
+    aiohttp_server, monkeypatch, delivery
+):
     from uuid import UUID
 
     import aiohttp
@@ -173,6 +179,7 @@ async def test_meeting_list_is_private_and_removes_cancelled_meetings(aiohttp_se
     from envoy.ports.rng import SeededRng
 
     harness = await agreed()
+    record = await harness.session()
     mandates = harness.pipeline.stores.mandates
     api = OwnerApi(
         InMemoryOwnerSigningStore(mandates),
@@ -185,8 +192,13 @@ async def test_meeting_list_is_private_and_removes_cancelled_meetings(aiohttp_se
         agent_id=AgentId(UUID(int=9)),
         bot_id=501,
         meetings=harness.pipeline.execution.upcoming,
+        cancel_meeting=harness.pipeline.processor.cancel_meeting,
+        set_meeting_reminder=harness.pipeline.processor.set_meeting_reminder,
     )
     url = await aiohttp_server(api.app()) + "/miniapp/meetings"
+    meeting_url = f"{url}/{record.id}"
+    reminder_url = f"{meeting_url}/reminder"
+    reminder_at = SLOTS[0] - timedelta(hours=1)
 
     def headers(uid):
         data = sign_init_data(
@@ -204,12 +216,14 @@ async def test_meeting_list_is_private_and_removes_cancelled_meetings(aiohttp_se
             assert res.headers["Cache-Control"] == "no-store"
             assert (await res.json())["meetings"] == [
                 {
+                    "id": str(record.id),
                     "start": SLOTS[0].isoformat(),
                     "end": (SLOTS[0] + timedelta(minutes=30)).isoformat(),
                     "place": "office",
                     "chat_id": COUNTERPART,
                     "username": "meeting_peer",
-                    "reminder": (SLOTS[0] - timedelta(hours=1)).isoformat(),
+                    "reminder": reminder_at.isoformat(),
+                    "reminder_available": True,
                 }
             ]
         await harness.counterpart("До встречи")
@@ -217,9 +231,65 @@ async def test_meeting_list_is_private_and_removes_cancelled_meetings(aiohttp_se
             [meeting] = (await res.json())["meetings"]
             assert meeting["chat_id"] == COUNTERPART
             assert "username" not in meeting
-        await harness.owner_in_chat("/stop")
+        for user, code in ((999, 404), (OWNER_USER, 200)):
+            async with client.patch(
+                reminder_url, headers=headers(user), json={"enabled": False}
+            ) as res:
+                assert res.status == code
+                if user == OWNER_USER:
+                    assert await res.json() == {"reminder": None}
+        async with client.patch(
+            reminder_url, headers=headers(OWNER_USER), json={"enabled": "false"}
+        ) as res:
+            assert res.status == 400
+        await harness.pipeline.processor.resume(record)
+        async with client.get(url, headers=headers(OWNER_USER)) as res:
+            [meeting] = (await res.json())["meetings"]
+            assert meeting["reminder"] is None
+            assert meeting["reminder_available"] is True
+        async with client.patch(
+            reminder_url, headers=headers(OWNER_USER), json={"enabled": True}
+        ) as res:
+            assert await res.json() == {"reminder": reminder_at.isoformat()}
+        async with client.delete(meeting_url, headers=headers(999)) as res:
+            assert res.status == 404
+
+        attempts = []
+        send = harness.transport.send_message
+
+        async def send_cancellation(chat_id, text, **kwargs):
+            if chat_id == COUNTERPART and "отменена" in text:
+                connection = kwargs.get("business_connection_id")
+                attempts.append(connection)
+                if delivery == "unavailable" or (delivery == "business" and connection is None):
+                    raise SendRejected("Chat unavailable")
+            return await send(chat_id, text, **kwargs)
+
+        monkeypatch.setattr(harness.transport, "send_message", send_cancellation)
+        for code in (200, 404):
+            async with client.delete(meeting_url, headers=headers(OWNER_USER)) as res:
+                assert res.status == code
+        assert attempts == ([None] if delivery == "bot" else [None, record.connection_id])
         async with client.get(url, headers=headers(OWNER_USER)) as res:
             assert (await res.json())["meetings"] == []
         harness.clock.advance(timedelta(hours=1))
         await harness.run_due_jobs()
         assert not any(t.startswith("Напоминание") for t in harness.to_owner())
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_meeting_reminder_toggle_controls_delivery(enabled: bool):
+    harness = await agreed()
+    record = await harness.session()
+    processor = harness.pipeline.processor
+    scheduler = harness.pipeline.stores.scheduler
+    reminder = next(
+        job for job in await scheduler.pending(record.id) if job.kind == "commitment_reminder"
+    )
+    await processor.set_meeting_reminder(record.owner_id, record.id, False)
+    if enabled:
+        await processor.set_meeting_reminder(record.owner_id, record.id, True)
+    harness.clock.advance(timedelta(hours=1))
+    await processor.run_job(reminder)
+    await harness.run_due_jobs()
+    assert sum(t.startswith("Напоминание") for t in harness.to_owner()) == int(enabled)

@@ -1001,6 +1001,10 @@ class SessionFlow:
         await self._answerer.answer_callback(update.callback_id, text)
 
     async def on_job(self, job: Job) -> None:
+        if job.kind == "commitment_reminder" and job not in await self._steps.scheduler.pending(
+            job.session
+        ):
+            return
         record = await self._steps.sessions.get(job.session)
         if record is None:
             await self._steps.scheduler.complete(job.key)

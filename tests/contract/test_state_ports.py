@@ -313,6 +313,23 @@ async def test_cancel_removes_job(scheduler) -> None:
     assert [item.key for item in await scheduler.pending(SessionId(UUID(int=2)))] == ["b"]
 
 
+async def test_paused_job_survives_scheduling_and_can_resume_or_be_canceled(scheduler) -> None:
+    reminder = job("a", 1)
+    now = T0 + timedelta(hours=1)
+    await scheduler.schedule(reminder)
+    await scheduler.set_paused(reminder.key, True)
+    await scheduler.schedule(reminder)
+    assert await scheduler.due(now) == []
+    assert await scheduler.pending(reminder.session) == []
+    [paused] = await scheduler.pending(reminder.session, include_paused=True)
+    assert paused.paused
+    await scheduler.set_paused(reminder.key, False)
+    assert await scheduler.due(now) == [reminder]
+    await scheduler.set_paused(reminder.key, True)
+    await scheduler.cancel(reminder.key)
+    assert await scheduler.pending(reminder.session, include_paused=True) == []
+
+
 async def test_usage_add_accumulates_per_day(usage) -> None:
     day = T0.date()
     assert await usage.add(day, 10) == 10
