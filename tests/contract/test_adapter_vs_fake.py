@@ -45,6 +45,7 @@ async def test_adapter_preserves_rich_text_offsets_and_button_rows(adapter, fake
         (
             (InlineButton("Подтвердить", "approve:42", "success"),),
             (InlineButton("Отказаться", "decline:42"),),
+            (InlineButton("@meeting_peer", url="https://t.me/meeting_peer"),),
         )
     )
     await adapter.send_message(
@@ -59,6 +60,7 @@ async def test_adapter_preserves_rich_text_offsets_and_button_rows(adapter, fake
     assert json.loads(params["reply_markup"])["inline_keyboard"] == [
         [{"text": "Подтвердить", "callback_data": "approve:42", "style": "success"}],
         [{"text": "Отказаться", "callback_data": "decline:42"}],
+        [{"text": "@meeting_peer", "url": "https://t.me/meeting_peer"}],
     ]
 
 
@@ -211,15 +213,26 @@ async def test_adapter_requests_business_allowed_updates(adapter, fake_bot_api) 
 
 
 async def test_adapter_maps_business_message_to_dto(adapter, fake_bot_api) -> None:
-    fake_bot_api.inject_business_message("conn", 77, 77, "давай в 10", update_id=5)
+    fake_bot_api.inject_business_message(
+        "conn",
+        77,
+        1,
+        "/envoy",
+        update_id=5,
+        extra={
+            "chat": {"id": 77, "type": "private", "username": "meeting_peer"},
+            "from": {"id": 1, "username": "host_user"},
+        },
+    )
     update = await next_update(adapter)
     assert update == BusinessMessageUpdate(
         update_id=5,
         connection_id="conn",
         chat_id=77,
-        user_id=77,
+        user_id=1,
         message_id=5,
-        text="давай в 10",
+        text="/envoy",
+        chat_username="meeting_peer",
     )
     fake_bot_api.inject_business_message("conn", 77, 77, "поправка", update_id=6, edited=True)
     assert (await next_update(adapter, skip=1)).edited is True

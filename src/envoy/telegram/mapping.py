@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -79,6 +80,14 @@ def _message_fields(message: dict[str, Any]) -> dict[str, Any]:
         "entities": _entities(message),
         "content_kind": _content_kind(message),
     }
+
+
+def _private_chat_username(chat: dict[str, Any]) -> str | None:
+    username = chat.get("username")
+    if chat.get("type") == "private" and isinstance(username, str):
+        if re.fullmatch(r"[A-Za-z0-9_]{1,32}", username):
+            return username
+    return None
 
 
 def _widget_query(update_id: int, query: dict[str, Any], received_at: datetime) -> Update:
@@ -186,6 +195,7 @@ def _map(raw: dict[str, Any], received_at: datetime) -> Update:
                 connection_id=str(message["business_connection_id"]),
                 edited=edited,
                 done_task_ids=tuple(int(task) for task in done),
+                chat_username=_private_chat_username(message["chat"]),
                 **_message_fields(message),
             )
     callback = raw.get("callback_query")

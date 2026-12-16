@@ -96,7 +96,8 @@ class BusinessChatRow(Base):
     __tablename__ = "business_chats"
     connection_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    last_incoming_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_incoming_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    username: Mapped[str | None] = mapped_column(String(32))
 
 
 class ProcessedUpdateRow(Base):

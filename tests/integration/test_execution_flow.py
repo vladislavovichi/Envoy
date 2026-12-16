@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from envoy.domain.events import ChecklistOpened, CommitmentDone, Outcome
 from envoy.domain.session import SessionState
+from envoy.domain.telegram import InlineButton
 from envoy.llm.translator import IntentWire
 from tests.support.harness import COUNTERPART, OWNER_USER, build_harness, propose
 from tests.support.mandates import SLOTS
@@ -14,7 +15,9 @@ async def agreed(*, legacy: bool = False, minutes_before: int = 120):
     await harness.activate()
     await harness.counterpart("привет", IntentWire(kind="unclear"))
     await harness.owner_in_chat("/envoy")
-    await harness.counterpart("офис в 9", propose(SLOTS[0].isoformat(), "office"))
+    await harness.counterpart(
+        "офис в 9", propose(SLOTS[0].isoformat(), "office"), chat_username="meeting_peer"
+    )
     if legacy:
         steps = harness.pipeline.steps
         ctx = await steps.load(await harness.session())
@@ -145,6 +148,10 @@ async def test_agreement_and_reminder_arrive_in_main_private_chat():
         assert notices[0].business_connection_id is None
         assert "office" in notices[0].message.text
         assert "09:00" in notices[0].message.text
+        assert f"ID чата — {COUNTERPART}" in notices[0].message.text
+        assert notices[0].reply_markup.buttons[0] == (
+            InlineButton("@meeting_peer", url="https://t.me/meeting_peer"),
+        )
 
 
 async def test_nearby_meeting_reminds_only_owner_fifteen_minutes_before():
@@ -201,9 +208,15 @@ async def test_meeting_list_is_private_and_removes_cancelled_meetings(aiohttp_se
                     "end": (SLOTS[0] + timedelta(minutes=30)).isoformat(),
                     "place": "office",
                     "chat_id": COUNTERPART,
+                    "username": "meeting_peer",
                     "reminder": (SLOTS[0] - timedelta(hours=1)).isoformat(),
                 }
             ]
+        await harness.counterpart("До встречи")
+        async with client.get(url, headers=headers(OWNER_USER)) as res:
+            [meeting] = (await res.json())["meetings"]
+            assert meeting["chat_id"] == COUNTERPART
+            assert "username" not in meeting
         await harness.owner_in_chat("/stop")
         async with client.get(url, headers=headers(OWNER_USER)) as res:
             assert (await res.json())["meetings"] == []

@@ -11,8 +11,12 @@ class ReplyWindow:
         self._connections = connections
         self._clock = clock
 
-    async def record_incoming(self, connection_id: str, chat_id: int) -> None:
-        await self._connections.touch_chat(connection_id, chat_id, self._clock.now())
+    async def record_incoming(
+        self, connection_id: str, chat_id: int, *, username: str | None = None
+    ) -> None:
+        await self._connections.touch_chat(
+            connection_id, chat_id, self._clock.now(), username=username
+        )
 
     async def is_open(self, connection_id: str, chat_id: int) -> bool:
         connection = await self._connections.get(connection_id)

@@ -581,6 +581,9 @@ details[open] > summary .meeting-indicators svg:last-child { transform: rotate(1
 .meeting-card time { font-weight: 720; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .meeting-card strong { display: block; line-height: 1.3; }
 .meeting-meta, .meeting-card time small { display: block; font-size: .8rem; font-weight: 450; }
+.meeting-meta { display: flex; flex-wrap: wrap; column-gap: .65rem; }
+.meeting-meta a { color: var(--focus); font-weight: 600; overflow-wrap: anywhere; text-underline-offset: .15em; }
+.hero .meeting-meta a { color: inherit; }
 .meeting-card .meeting-meta, .meeting-card time small { margin-top: 3px; color: var(--muted); }
 .meeting-card .meeting-indicators, .meeting-card p { color: var(--muted); }
 .meeting-card p { font-size: .86rem; padding-bottom: 8px; }
