@@ -289,17 +289,24 @@ input[type="range"] { width: 100%; min-height: 32px; margin: 0; accent-color: va
   border-radius: 14px;
 }
 .app-tabs [aria-pressed="true"] { color: var(--focus); background: var(--tint); }
+.profile-panel {
+  --card-padding: clamp(16px, 4vw, 24px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.profile-panel > .page-header { margin-bottom: clamp(4px, 1.5vw, 12px); }
 .profile-identity {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   padding-block: var(--card-padding);
 }
 .profile-avatar {
   display: grid;
   place-items: center;
-  width: 52px;
+  width: clamp(56px, 12vw, 64px);
   aspect-ratio: 1;
   border-radius: 16px;
   color: var(--focus);
@@ -307,8 +314,29 @@ input[type="range"] { width: 100%; min-height: 32px; margin: 0; accent-color: va
   font-weight: 720;
   line-height: 1;
 }
-.profile-identity .muted { margin-top: 3px; }
-.profile-panel .calendar-settings { margin-bottom: 12px; padding-inline: 0; border: 0; }
+.profile-identity .muted { margin-top: 4px; }
+.profile-panel > .disclosure { margin-top: 0; padding-inline: 0; }
+.profile-panel > .disclosure > summary {
+  min-height: 60px;
+  padding: 16px var(--card-padding);
+  border-radius: calc(var(--card-radius) - 1px);
+  font-size: 1rem;
+}
+.profile-panel .disclosure-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 12px;
+  margin-inline: var(--card-padding);
+  padding-block: 14px var(--card-padding);
+  border-top: 1px solid var(--line);
+  line-height: 1.5;
+}
+.profile-panel .disclosure-content > * { margin: 0; }
+.profile-panel .disclosure-content > p:not(.notice) { max-width: 62ch; }
+.profile-panel .disclosure-content > .notice, .profile-panel .calendar-settings { justify-self: stretch; }
+.profile-panel .calendar-settings { padding: 0; border: 0; }
+.profile-panel .calendar-settings > button { justify-self: start; }
 .admin-panel .disclosure > .muted, .admin-panel .admin-grafana { margin-bottom: 12px; }
 .admin-form, .calendar-settings { padding-block: 0 var(--card-padding); }
 .content > .calendar-settings { padding-top: var(--card-padding); }
