@@ -39,7 +39,8 @@ from envoy.payments.stars_api import (
     StarsUnavailable,
     StarTransaction,
 )
-from envoy.telegram.formatting import rich_card_html
+from envoy.protocol.envelope import PREFIX_PATTERN
+from envoy.telegram.formatting import heading_entities, rich_card_html
 from envoy.telegram.inbox import (
     IncomingUpdate,
     MemoryUpdateInbox,
@@ -171,33 +172,55 @@ class AiogramAdapter:
             params["business_connection_id"] = business_connection_id
         if thread_id is not None:
             params["message_thread_id"] = thread_id
-        if reply_markup is not None and reply_markup.rich:
-            try:
-                response = await self.call_raw(
-                    "sendRichMessage",
-                    rich_message={"html": rich_card_html(text, reply_markup, entities)},
-                    **params,
-                )
-            except BotApiError:
-                pass
-            else:
-                return SentMessage(int(response["message_id"]), int(response["chat"]["id"]), text)
-        response = await self.call_raw(
-            "sendMessage", **params, **self._text_content(text, reply_markup, entities)
+        wire = (
+            business_connection_id is None
+            and reply_markup is None
+            and PREFIX_PATTERN.fullmatch(text) is not None
         )
-        return SentMessage(
-            int(response["message_id"]), int(response["chat"]["id"]), str(response["text"])
-        )
+        if wire:
+            response = await self.call_raw("sendMessage", text=text, **params)
+        else:
+            response = await self._write_chat_text(
+                params, text, reply_markup, entities or heading_entities(text)
+            )
+        return SentMessage(int(response["message_id"]), int(response["chat"]["id"]), text)
 
-    def _text_content(
-        self, text: str, reply_markup: ReplyMarkup | None, entities: tuple[TextEntity, ...]
-    ) -> dict[str, Any]:
-        params: dict[str, Any] = {"text": text}
-        if entities:
-            params["entities"] = [asdict(entity) for entity in entities]
-        if reply_markup is not None:
-            params["reply_markup"] = self._markup(reply_markup)
-        return params
+    async def _write_chat_text(
+        self,
+        params: dict[str, Any],
+        text: str,
+        markup: ReplyMarkup | None,
+        entities: tuple[TextEntity, ...],
+        *,
+        keyboard: dict[str, Any] | None = None,
+    ) -> Any:
+        editing = "message_id" in params
+        if keyboard is None and markup is not None:
+            keyboard = self._markup(markup)
+        embedded = markup if markup is not None and markup.rich else None
+        fallback = {"reply_markup": keyboard} if keyboard is not None else {}
+        try:
+            return await self.call_raw(
+                "editMessageText" if editing else "sendRichMessage",
+                rich_message={"html": rich_card_html(text, embedded, entities)},
+                **params,
+                **({} if embedded is not None else fallback),
+            )
+        except BotApiError as exc:
+            if editing and NOT_MODIFIED in exc.description.lower():
+                return None
+        try:
+            return await self.call_raw(
+                "editMessageText" if editing else "sendMessage",
+                text=text,
+                entities=[asdict(entity) for entity in entities],
+                **params,
+                **fallback,
+            )
+        except BotApiError as exc:
+            if editing and NOT_MODIFIED in exc.description.lower():
+                return None
+            raise
 
     async def edit_message(
         self,
@@ -208,26 +231,12 @@ class AiogramAdapter:
         reply_markup: ReplyMarkup | None,
         entities: tuple[TextEntity, ...] = (),
     ) -> None:
-        params = {"chat_id": chat_id, "message_id": message_id}
-        if reply_markup is not None and reply_markup.rich:
-            try:
-                await self.call_raw(
-                    "editMessageText",
-                    rich_message={"html": rich_card_html(text, reply_markup, entities)},
-                    **params,
-                )
-            except BotApiError as exc:
-                if NOT_MODIFIED in exc.description.lower():
-                    return
-            else:
-                return
-        try:
-            await self.call_raw(
-                "editMessageText", **params, **self._text_content(text, reply_markup, entities)
-            )
-        except BotApiError as exc:
-            if NOT_MODIFIED not in exc.description.lower():
-                raise
+        await self._write_chat_text(
+            {"chat_id": chat_id, "message_id": message_id},
+            text,
+            reply_markup,
+            entities or heading_entities(text),
+        )
 
     async def create_topic(self, chat_id: int, title: str) -> int:
         try:
@@ -413,11 +422,13 @@ class AiogramAdapter:
                 "suggested_username": username,
             },
         }
-        await self.call_raw(
-            "sendMessage",
-            chat_id=chat_id,
-            text="Создайте собственного бота-агента: он будет говорить от вашего имени.",
-            reply_markup={
+        text = "Ваш бот-агент\n\nСоздайте бота, который будет говорить от вашего имени."
+        await self._write_chat_text(
+            {"chat_id": chat_id},
+            text,
+            None,
+            heading_entities(text),
+            keyboard={
                 "keyboard": [[button]],
                 "one_time_keyboard": True,
                 "resize_keyboard": True,

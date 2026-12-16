@@ -1,3 +1,4 @@
+import json
 from functools import partial
 from unittest.mock import create_autospec
 
@@ -21,7 +22,7 @@ async def test_adapter_builds_send_message_request_exactly() -> None:
     try:
         with aioresponses() as mocked:
             mocked.post(
-                "http://bot-api/bot123456:TEST/sendMessage",
+                "http://bot-api/bot123456:TEST/sendRichMessage",
                 response_class=response_factory(),
                 payload={
                     "ok": True,
@@ -37,7 +38,7 @@ async def test_adapter_builds_send_message_request_exactly() -> None:
             request = next(iter(mocked.requests.values()))[0]
             fields = {field[0]["name"]: field[2] for field in request.kwargs["data"]._fields}
             assert fields["chat_id"] == "42"
-            assert fields["text"] == "hi"
+            assert json.loads(fields["rich_message"]) == {"html": "<p><b>hi</b></p>"}
     finally:
         await adapter.close()
 
@@ -47,7 +48,7 @@ async def test_adapter_parses_error_envelope() -> None:
     try:
         with aioresponses() as mocked:
             mocked.post(
-                "http://bot-api/bot123456:TEST/sendMessage",
+                "http://bot-api/bot123456:TEST/sendRichMessage",
                 response_class=response_factory(),
                 status=429,
                 payload={
