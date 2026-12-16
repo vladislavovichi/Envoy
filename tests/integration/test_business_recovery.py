@@ -27,9 +27,13 @@ async def business_bot(aiohttp_server):
                     {"ok": False, "error_code": 400, "description": "Not found"}, status=400
                 )
             result = connection
-        else:
+        elif request.match_info["method"] == "sendRichMessage":
             replies.append(int(params["chat_id"]))
-            result = {"message_id": 1, "chat": {"id": 42}, "text": params["text"]}
+            result = {"message_id": 1, "chat": {"id": 42}, "rich_message": {"blocks": []}}
+        else:
+            return web.json_response(
+                {"ok": False, "error_code": 404, "description": "Unexpected method"}, status=404
+            )
         return web.json_response({"ok": True, "result": result})
 
     api = web.Application()
