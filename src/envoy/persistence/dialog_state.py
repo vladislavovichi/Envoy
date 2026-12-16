@@ -7,6 +7,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from envoy.app.dialogs import LEASE_SECONDS, ChatKey, DialogStopped, Transition
+from envoy.app.meeting_input import MeetingInput
 from envoy.observability.metrics import observe
 
 REDIS_UP = Gauge("envoy_redis_up", "Whether Envoy can read Redis server metrics")
@@ -70,6 +71,19 @@ class RedisDialogState:
                     "busy" if action in (Transition.START, Transition.STOP) else "miss"
                 )
             return bool(result)
+
+    def _meeting_input_key(self, owner: int) -> str:
+        return f"envoy:meeting-input:{self._namespace}:{owner}"
+
+    async def get_input(self, owner: int) -> MeetingInput | None:
+        value = await self._redis.get(self._meeting_input_key(owner))
+        return None if value is None else MeetingInput.model_validate_json(value)
+
+    async def set_input(self, owner: int, state: MeetingInput, ttl: int) -> None:
+        await self._redis.set(self._meeting_input_key(owner), state.model_dump_json(), ex=ttl)
+
+    async def clear_input(self, owner: int) -> None:
+        await self._redis.delete(self._meeting_input_key(owner))
 
     async def collect_metrics(self) -> None:
         try:
