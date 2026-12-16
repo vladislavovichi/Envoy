@@ -14,6 +14,7 @@ class InlineButton:
     data: str = ""
     style: ButtonStyle | None = None
     web_app_url: str | None = None
+    url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,7 @@ class BusinessMessageUpdate:
     content_kind: ContentKind = "text"
     edited: bool = False
     done_task_ids: tuple[int, ...] = ()
+    chat_username: str | None = None
 
 
 @dataclass(frozen=True)

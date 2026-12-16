@@ -481,6 +481,7 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             CONNECTION,
             COUNTERPART,
             OWNER,
+            chat_username="meeting_peer",
             text=(
                 "/envoy"
                 if scenario in ("confirm", "owner_first", "cancel_review")
@@ -488,7 +489,12 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             ),
         )
         mirror = BusinessMessageUpdate(
-            driver.next_id(), peer_connection, OWNER, OWNER, text="/envoy"
+            driver.next_id(),
+            peer_connection,
+            OWNER,
+            OWNER,
+            text="/envoy",
+            chat_username="host_user",
         )
         if scenario in ("unshared_chat", "expired_peer_chat"):
             if scenario == "expired_peer_chat":
@@ -635,6 +641,8 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
         left = await pipeline.execution.upcoming(owner_for_user(OWNER))
         right = await pipeline.execution.upcoming(owner_for_user(COUNTERPART))
         assert len(left) == len(right) == 1
+        assert (left[0]["chat_id"], left[0]["username"]) == (COUNTERPART, "meeting_peer")
+        assert (right[0]["chat_id"], right[0]["username"]) == (OWNER, "host_user")
         assert left[0]["place"] == right[0]["place"] == "офис"
         assert left[0]["start"] == right[0]["start"] == start
         assert left[0]["end"] == right[0]["end"] == expected_end
@@ -659,7 +667,7 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
                 if notice.message.chat_id == COUNTERPART
                 and notice.message.text.startswith("Сделка согласована")
             )
-            button = card.reply_markup.buttons[0][0]
+            button = card.reply_markup.buttons[-1][0]
             callback = CallbackUpdate(
                 driver.next_id(), "cancel-peer", COUNTERPART, COUNTERPART, 1, button.data
             )
