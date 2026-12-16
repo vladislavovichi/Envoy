@@ -190,20 +190,24 @@ async function start(root: HTMLElement): Promise<void> {
   if (user?.username) account.append(element("p", "@" + user.username, { class: "muted" }));
   identity.append(avatar, account);
   const business = disclosure("Telegram Business");
+  const businessContent = element("div", undefined, { class: "disclosure-content" });
   const commands = element("p");
   commands.append("В чате с собеседником отправьте ", element("code", "/envoy"),
     ", чтобы начать переговоры, или ", element("code", "/stop"), ", чтобы их остановить.");
-  business.append(
+  businessContent.append(
     element("p", "Откройте настройки Telegram → Telegram для бизнеса → Чат-боты. Добавьте Envoy, выберите чаты и разрешите боту отвечать от вашего имени."),
     commands,
   );
+  business.append(businessContent);
   const subscription = disclosure("Подписка");
+  const subscriptionContent = element("div", undefined, { class: "disclosure-content" });
   const status = element("p", "Проверяем подписку…", { role: "status" });
   const pay = button("Тестовая оплата", "primary");
   pay.hidden = true;
   const retrySubscription = button("Повторить");
   retrySubscription.hidden = true;
-  subscription.append(status, pay, retrySubscription);
+  subscriptionContent.append(status, pay, retrySubscription);
+  subscription.append(subscriptionContent);
   async function loadSubscription(activate = false): Promise<void> {
     pay.disabled = true;
     retrySubscription.hidden = true;
@@ -234,12 +238,14 @@ async function start(root: HTMLElement): Promise<void> {
   pay.onclick = () => void loadSubscription(true);
   retrySubscription.onclick = () => void loadSubscription();
   const connection = disclosure("Яндекс Календарь");
+  const connectionContent = element("div", undefined, { class: "disclosure-content" });
+  connection.append(connectionContent);
   connection.ontoggle = () => {
     if (!connection.open) return;
     connection.ontoggle = null;
     const loading = element("p", "Проверяем подключение…", { role: "status", class: "notice" });
-    connection.append(loading);
-    void showCalendar(connection, loading, api);
+    connectionContent.append(loading);
+    void showCalendar(connectionContent, loading, api);
   };
   profile.append(element("h1", "Профиль", { class: "page-header" }), identity, business, subscription, connection);
   const meetings = meetingsPanel(api, () => select(editor));
