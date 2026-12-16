@@ -20,6 +20,7 @@ async def manager(fake_bot_api):
 
 async def test_request_button_token_access_and_profile(manager, fake_bot_api) -> None:
     await manager.request_managed_bot(1, 77, "Мой агент", "envoy1_bot")
+    assert fake_bot_api.calls[-1].method == "sendRichMessage"
     markup = fake_bot_api.calls[-1].params["reply_markup"]
     keyboard = markup if isinstance(markup, dict) else json.loads(markup)
     button = keyboard["keyboard"][0][0]

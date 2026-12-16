@@ -89,8 +89,8 @@ async def test_bot_publishes_telegram_profile_at_startup(
         if method == "getUpdates":
             polling.set()
             return web.json_response({"ok": True, "result": []})
-        if method == "sendMessage":
-            result = {"message_id": 1, "chat": {"id": 42}, "text": calls[method]["text"]}
+        if method == "sendRichMessage":
+            result = {"message_id": 1, "chat": {"id": 42}, "rich_message": {"blocks": []}}
             return web.json_response({"ok": True, "result": result})
         if method == "setChatMenuButton" and menu_rejected:
             return web.json_response(
@@ -129,10 +129,11 @@ async def test_bot_publishes_telegram_profile_at_startup(
         assert description.endswith(app.public_key.fingerprint()) is agent_protocol
         if url is not None:
             await app.pipeline.processor.process(MessageUpdate(1, 42, 42, text="/start"))
-            message = calls["sendMessage"]
-            assert json.loads(message["entities"]) == [
-                {"type": "bold", "offset": 0, "length": len(message["text"].splitlines()[0])}
-            ]
+            message = calls["sendRichMessage"]
+            assert (
+                "<h3>Envoy · помощник для встреч</h3>"
+                in json.loads(message["rich_message"])["html"]
+            )
             assert json.loads(message["reply_markup"])["inline_keyboard"] == [
                 [{"text": "Открыть Mini App", "web_app": {"url": url}, "style": "primary"}]
             ]

@@ -482,8 +482,7 @@ class SessionFlow:
                 )
                 if decided.kind == "send_offer":
                     return self._messages.offer(offer, reason=decided.reason)
-                text = self._messages.accept(offer)
-                return f"{text}\nНазвание — {ctx.view.title}" if ctx.view.title else text
+                return self._execution.counterpart_card(decided.offer, ctx.view.title)
             case "ask_clarification":
                 missing = ClarificationProjection().project(decided.missing)["missing"]
                 parsed = ctx.find(IntentParsed, decided.cause)
@@ -511,11 +510,17 @@ class SessionFlow:
             return
         text = self._text(ctx, decided)
         entities = heading_entities(text) if decided.kind in ("send_offer", "accept_offer") else ()
+        markup = (
+            await self._execution.counterpart_markup(record, self._identity)
+            if decided.kind == "accept_offer"
+            else None
+        )
         try:
             message = await self._steps.sender.send_message(
                 record.counterpart_chat_id,
                 text,
                 business_connection_id=record.connection_id,
+                reply_markup=markup,
                 entities=entities,
             )
         except SendRejected:

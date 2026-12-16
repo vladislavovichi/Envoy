@@ -36,10 +36,13 @@ async def test_adapter_sends_message_via_fake(adapter, fake_bot_api) -> None:
     )
     assert message.chat_id == 42
     assert message.text == "hello"
-    assert fake_bot_api.calls[-1].method == "sendMessage"
+    assert fake_bot_api.calls[-1].method == "sendRichMessage"
 
 
-async def test_adapter_preserves_rich_text_offsets_and_button_rows(adapter, fake_bot_api) -> None:
+@pytest.mark.parametrize("fallback", [False, True])
+async def test_adapter_preserves_rich_text_offsets_and_button_rows(
+    adapter, fake_bot_api, fallback
+) -> None:
     text = "🔔 Встреча\n\nОтправьте /envoy в чате."
     markup = ReplyMarkup(
         (
@@ -48,15 +51,22 @@ async def test_adapter_preserves_rich_text_offsets_and_button_rows(adapter, fake
             (InlineButton("@meeting_peer", url="https://t.me/meeting_peer"),),
         )
     )
+    if fallback:
+        fake_bot_api.fail_next("sendRichMessage", 404)
     await adapter.send_message(
         42, text, reply_markup=markup, entities=heading_entities(text, ("/envoy",))
     )
     params = fake_bot_api.calls[-1].params
-    assert params["text"] == text
-    assert json.loads(params["entities"]) == [
-        {"type": "bold", "offset": 0, "length": 10},
-        {"type": "code", "offset": 22, "length": 6},
-    ]
+    if fallback:
+        assert params["text"] == text
+        assert json.loads(params["entities"]) == [
+            {"type": "bold", "offset": 0, "length": 10},
+            {"type": "code", "offset": 22, "length": 6},
+        ]
+    else:
+        assert json.loads(params["rich_message"])["html"] == (
+            "<h3>🔔 Встреча</h3><p>Отправьте <code>/envoy</code> в чате.</p>"
+        )
     assert json.loads(params["reply_markup"])["inline_keyboard"] == [
         [{"text": "Подтвердить", "callback_data": "approve:42", "style": "success"}],
         [{"text": "Отказаться", "callback_data": "decline:42"}],
@@ -124,7 +134,7 @@ async def test_adapter_yields_injected_update(adapter, fake_bot_api) -> None:
 
 
 async def test_adapter_maps_429_to_retry_after(adapter, fake_bot_api) -> None:
-    fake_bot_api.fail_next("sendMessage", 429, retry_after=2)
+    fake_bot_api.fail_next("sendRichMessage", 429, retry_after=2)
     with pytest.raises(RetryAfter) as error:
         await adapter.send_message(42, "hello")
     assert error.value.seconds == 2
@@ -322,6 +332,7 @@ async def test_adapter_sends_with_business_connection_and_thread(adapter, fake_b
         reply_markup=ReplyMarkup(((InlineButton("Да", "approve:1", "success"),),)),
     )
     params = fake_bot_api.calls[-1].params
+    assert fake_bot_api.calls[-1].method == "sendRichMessage"
     assert params["business_connection_id"] == "conn"
     assert json.loads(params["reply_markup"]) == {
         "inline_keyboard": [[{"text": "Да", "callback_data": "approve:1", "style": "success"}]]

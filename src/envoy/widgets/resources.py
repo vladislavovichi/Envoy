@@ -2,10 +2,10 @@ from functools import cache
 from importlib.resources import files
 from typing import Literal
 
-type WidgetKind = Literal["dashboard", "escalation", "summary", "mandate"]
+type WidgetKind = Literal["dashboard", "escalation", "summary", "mandate", "meeting"]
 
 CURRENT_VERSION = 1
-WIDGET_KINDS: tuple[WidgetKind, ...] = ("dashboard", "escalation", "summary", "mandate")
+WIDGET_KINDS: tuple[WidgetKind, ...] = ("dashboard", "escalation", "summary", "mandate", "meeting")
 
 
 @cache

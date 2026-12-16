@@ -225,6 +225,37 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         )
         assert all(r.message.chat_id == OWNER for r in driver.transport.widgets.values())
         assert bool(driver.transport.widgets) is (owner_view == "widget")
+        confirmation = next(
+            item for item in driver.transport.sent if item.message.text.startswith("Договорились")
+        )
+        assert "Длительность — 45 мин" in confirmation.message.text
+        if owner_view == "widget":
+            button = confirmation.reply_markup.buttons[0][0]
+            code = button.url.split("?start=")[1]
+            assert code == f"meeting_{record.id.hex}"
+            command = f"/start {code}"
+            before = len(driver.transport.widgets)
+            await driver.feed(MessageUpdate(driver.next_id(), OWNER, OWNER, text=command))
+            assert len(driver.transport.widgets) == before
+            assert driver.transport.sent[-1].message.text == "Карточка встречи недоступна."
+            await driver.feed(
+                MessageUpdate(driver.next_id(), COUNTERPART, COUNTERPART, text=command)
+            )
+            copy = next(
+                widget
+                for widget in driver.transport.widgets.values()
+                if widget.message.chat_id == COUNTERPART
+            )
+            assert not copy.allow_queries
+            assert copy.caption == confirmation.message.text
+            assert "Место — офис" in json.loads(copy.state)["details"]
+            driver.transport.widgets_available = False
+            await driver.feed(
+                MessageUpdate(driver.next_id(), COUNTERPART, COUNTERPART, text=command)
+            )
+            assert driver.transport.sent[-1].message.text == confirmation.message.text
+        else:
+            assert confirmation.reply_markup is None
         entries = await driver.app.reader.read(record.id)
         driver.app.verifier.verify(entries, {entries[0].author: driver.app.public_key})
 
@@ -232,6 +263,11 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         assert not await driver.app.pipeline.execution.upcoming(owner)
         assert not await driver.app.pipeline.stores.scheduler.pending(record.id)
         assert "отменена" in driver.counterpart_texts()[-1]
+        if owner_view == "widget":
+            await driver.feed(
+                MessageUpdate(driver.next_id(), COUNTERPART, COUNTERPART, text=command)
+            )
+            assert driver.transport.sent[-1].message.text == "Карточка встречи недоступна."
     finally:
         await driver.app.close()
 
