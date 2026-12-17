@@ -192,11 +192,17 @@ async function start(root: HTMLElement): Promise<void> {
   const business = disclosure("Telegram Business");
   const businessContent = element("div", undefined, { class: "disclosure-content" });
   const commands = element("p");
-  commands.append("В чате с собеседником отправьте ", element("code", "/envoy"),
-    ", чтобы начать переговоры, или ", element("code", "/stop"), ", чтобы их остановить.");
+  commands.append("В переписке откройте меню Envoy в верхней панели и выберите ",
+    element("strong", "Управлять ботом"), ". В личном чате с Envoy нажмите ",
+    element("strong", "Согласовать встречу"), " или ", element("strong", "Остановить согласование"), ".");
+  const shortcuts = element("p");
+  shortcuts.append("Для запуска из переписки используйте ", element("code", "/envoy"),
+    ", для остановки — ", element("code", "/stop"),
+    ". Эти команды можно сохранить в настройках Telegram для бизнеса → Быстрые ответы.");
   businessContent.append(
     element("p", "Откройте настройки Telegram → Telegram для бизнеса → Чат-боты. Добавьте Envoy, выберите чаты и разрешите боту отвечать от вашего имени."),
     commands,
+    shortcuts,
   );
   business.append(businessContent);
   const subscription = disclosure("Подписка");
