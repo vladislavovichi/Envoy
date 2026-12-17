@@ -201,6 +201,10 @@ class SharedMeetingFlow:
             await self._prepare(job, MeetingRequest.model_validate(dict(job.payload)))
         await self._steps.scheduler.complete(job.key)
 
+    async def pending_cause(self, owner: int, peer: int) -> int | None:
+        jobs = await self._steps.scheduler.pending(pair_id(owner, peer))
+        return max((int(job.key.split(":")[1]) for job in jobs), default=None)
+
     async def stop(self, update: BusinessMessageUpdate) -> bool:
         canceled = await self._cancel_pending(pair_id(update.user_id, update.chat_id))
         record = await self._steps.sessions.find_active(update.connection_id, update.chat_id)

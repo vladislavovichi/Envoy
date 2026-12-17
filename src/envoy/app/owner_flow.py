@@ -8,7 +8,7 @@ from envoy.app.renderer import CardRenderer
 from envoy.crypto.keys import SigningKey
 from envoy.domain.events import MandateAttested
 from envoy.domain.ids import MandateId, OwnerId, owner_for_user, owner_stream
-from envoy.domain.telegram import CallbackUpdate
+from envoy.domain.telegram import CallbackUpdate, InlineButton, ReplyMarkup
 from envoy.llm.translator import (
     MandateDraftWire,
     MissingMeetingDetails,
@@ -126,6 +126,34 @@ class OwnerFlow:
                     return
                 except SendRejected:
                     pass
+        await self._sender.send_message(user_id, text, reply_markup=markup, entities=entities)
+
+    async def acknowledge_business_chat(self, callback: CallbackUpdate) -> None:
+        await self._answerer.answer_callback(callback.callback_id)
+
+    async def show_business_chat(
+        self,
+        user_id: int,
+        title: str,
+        status: str,
+        button: InlineButton | None,
+        callback: CallbackUpdate | None,
+    ) -> None:
+        text = f"{title}\n\n{status}"
+        markup = ReplyMarkup(((button,),), rich=True) if button is not None else None
+        entities = heading_entities(text)
+        if (
+            callback is not None
+            and callback.message_id is not None
+            and isinstance(self._sender, MessageEditor)
+        ):
+            try:
+                await self._sender.edit_message(
+                    user_id, callback.message_id, text, reply_markup=markup, entities=entities
+                )
+                return
+            except SendRejected:
+                pass
         await self._sender.send_message(user_id, text, reply_markup=markup, entities=entities)
 
     async def on_personal_start(

@@ -17,6 +17,7 @@ from envoy.domain.events import (
 from envoy.domain.ids import SessionId, owner_for_user
 from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState
+from envoy.domain.telegram import CallbackUpdate, InlineButton
 from envoy.llm.translator import (
     CounterofferChoice,
     IntentWire,
@@ -42,6 +43,61 @@ async def started(mandate=None, *, greet: bool = True):
         await harness.counterpart("привет", IntentWire(kind="unclear"))
     await harness.owner_in_chat("/envoy")
     return harness
+
+
+async def test_manage_business_chat_starts_and_stops_from_private_panel() -> None:
+    harness = build_harness()
+    await harness.connect()
+    await harness.activate()
+    await harness.counterpart("привет", IntentWire(kind="unclear"))
+    await harness.private(f"/start bizChat{COUNTERPART}")
+    panel = harness.transport.sent[-1]
+    assert panel.message.chat_id == OWNER_USER
+    assert panel.business_connection_id is None
+
+    def button_from_panel() -> InlineButton:
+        record = next(
+            item
+            for item in harness.transport.sent
+            if item.message.message_id == panel.message.message_id
+        )
+        assert record.reply_markup is not None and record.reply_markup.rich
+        button = record.reply_markup.buttons[0][0]
+        assert isinstance(button, InlineButton)
+        return button
+
+    async def press(button: InlineButton, user_id: int = OWNER_USER) -> None:
+        update_id = harness.update_id()
+        await harness.feed(
+            CallbackUpdate(
+                update_id,
+                str(update_id),
+                user_id,
+                OWNER_USER,
+                panel.message.message_id,
+                button.data,
+            )
+        )
+
+    start = button_from_panel()
+    assert start.text == "Согласовать встречу"
+    await press(start, COUNTERPART)
+    assert await harness.session() is None
+    await press(start)
+    first = await harness.session()
+    assert first is not None
+    await press(start)
+    assert (await harness.session()).id == first.id
+    stop = button_from_panel()
+    assert stop.text == "Остановить согласование"
+    await press(stop)
+    assert (await harness.view()).state == SessionState.CLOSED
+    await press(button_from_panel())
+    second = await harness.session()
+    assert second is not None and second.id != first.id
+    await press(stop)
+    assert (await harness.view()).state != SessionState.CLOSED
+    assert all("Согласование встречи" not in text for text in harness.to_counterpart())
 
 
 def decided(events) -> list[Decided]:
