@@ -69,7 +69,7 @@ from envoy.telegram.ports import (
 logger = structlog.get_logger()
 SESSION_NAMESPACE = UUID("2b0c8e4f-9a61-4d7e-8f35-6c1d0a9e7b52")
 UNCLEAR_LIMIT = 3
-CONTEXT_TURNS = 8
+CONTEXT_TURNS = 12
 CONTEXT_TURN_CHARS = 512
 COUNTEROFFER_LIMIT = 5
 COUNTEROFFER_TIMEOUT = 2
@@ -575,7 +575,8 @@ class SessionFlow:
         ):
             await self._expire_meeting(ctx)
             return
-        if not ctx.view.disclosed and not await self._disclose(ctx, 0):
+        agreed = ctx.view.state in (SessionState.AGREED, SessionState.EXECUTING)
+        if not agreed and not ctx.view.disclosed and not await self._disclose(ctx, 0):
             return
         pending = list(ctx.view.undelivered)
         if any(self._passed(decided.offer) for decided in pending):
@@ -633,6 +634,8 @@ class SessionFlow:
 
     async def _on_counterpart(self, record: SessionRecord, update: BusinessMessageUpdate) -> None:
         ctx = await self._steps.load(record)
+        if ctx.view.state in (SessionState.AGREED, SessionState.EXECUTING, SessionState.CLOSED):
+            return
         cause = update.update_id
         conversation = self._negotiation_context(ctx, cause)
         await self._flush_undelivered(ctx)
