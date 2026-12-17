@@ -61,7 +61,8 @@ async def test_manage_business_chat_starts_and_stops_from_private_panel() -> Non
             for item in harness.transport.sent
             if item.message.message_id == panel.message.message_id
         )
-        assert record.reply_markup is not None and record.reply_markup.rich
+        assert record.reply_markup is not None
+        assert record.reply_markup.rich
         button = record.reply_markup.buttons[0][0]
         assert isinstance(button, InlineButton)
         return button
@@ -94,7 +95,13 @@ async def test_manage_business_chat_starts_and_stops_from_private_panel() -> Non
     assert (await harness.view()).state == SessionState.CLOSED
     await press(button_from_panel())
     second = await harness.session()
-    assert second is not None and second.id != first.id
+    assert second is not None
+    assert second.id != first.id
+    await press(stop)
+    assert (await harness.view()).state != SessionState.CLOSED
+    stop = button_from_panel()
+    await harness.counterpart("можно попозже в кафе", propose(SLOTS[2].isoformat(), "cafe"))
+    assert (await harness.view()).agreed is not None
     await press(stop)
     assert (await harness.view()).state != SessionState.CLOSED
     assert all("Согласование встречи" not in text for text in harness.to_counterpart())
