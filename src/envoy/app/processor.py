@@ -652,7 +652,7 @@ class UpdateProcessor:
                 and self._invitations is not None
             ):
                 active = await self._sessions.find_active(update.connection_id, update.chat_id)
-                if active is not None and active.shared_with is None:
+                if active is not None and active.shared_with is None and active.agreed_at is None:
                     await self._invitations.invite(active)
                 return
             if (

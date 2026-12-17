@@ -250,16 +250,16 @@ async def test_acceptance_cannot_target_an_offer_sent_while_processing_the_reply
 
 async def test_history_is_bounded_and_starts_fresh_after_stop() -> None:
     harness = await started(greet=False)
-    for index in range(5):
+    for index in range(7):
         place = f"кафе {index}"
         await harness.counterpart(
             place, IntentWire(kind="propose", values=[WireValue(issue="place", value=place)])
         )
     await harness.counterpart("спасибо", IntentWire(kind="off_topic"))
     payload = json.loads(harness.llm.requests[-1].data)
-    assert payload["partial"] == {"place": "кафе 4"}
+    assert payload["partial"] == {"place": "кафе 6"}
     assert payload["last_question"] == harness.to_counterpart()[-1]
-    assert len(payload["history"]) == 8
+    assert len(payload["history"]) == 12
     assert payload["history"][0] == {"speaker": "counterpart", "text": "кафе 1"}
 
     await harness.owner_in_chat("/stop")
@@ -501,6 +501,35 @@ async def test_counterpart_proposal_agrees_without_shared_checklist() -> None:
     assert harness.to_counterpart()[-1].startswith("Договорились")
     assert not harness.transport.checklists
     assert not any(isinstance(event, ChecklistOpened) for event in await harness.events())
+
+
+async def test_agreement_supersedes_an_undelivered_counteroffer(monkeypatch) -> None:
+    harness = await started()
+    send = harness.transport.send_message
+
+    async def unavailable(chat_id, text, **kwargs):
+        if text.startswith("Предлагаю"):
+            raise SendRejected("Temporary failure")
+        return await send(chat_id, text, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(harness.transport, "send_message", unavailable)
+        await harness.counterpart("за городом", propose(SLOTS[0].isoformat(), "за городом"))
+        assert (await harness.view()).undelivered
+        await harness.counterpart("в офисе", propose(SLOTS[0].isoformat(), "office"))
+
+    view = await harness.view()
+    assert view.state is SessionState.AGREED
+    assert view.undelivered == ()
+    before = harness.to_counterpart()
+    assert before[-1].startswith("Договорились")
+    requests = len(harness.llm.requests)
+    events = await harness.events()
+    await harness.counterpart("после согласования")
+    await harness.owner_in_chat("/invite")
+    assert harness.to_counterpart() == before
+    assert len(harness.llm.requests) == requests
+    assert await harness.events() == events
 
 
 async def test_approve_executes_accept_once_on_double_click() -> None:

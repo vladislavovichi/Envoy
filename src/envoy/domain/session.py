@@ -121,7 +121,7 @@ class SessionView:
     last_incoming: Offer | None = None
     last_outgoing: Offer | None = None
     pending: PendingEscalation | None = None
-    undelivered: tuple[Decided, ...] = ()
+    _undelivered: tuple[Decided, ...] = ()
     commitments_done: frozenset[tuple[PartyRole, int]] = frozenset()
     clarifications: int = 0
     partial: dict[str, str] = field(default_factory=dict)
@@ -133,6 +133,12 @@ class SessionView:
     last_decision: Decided | None = None
     history: tuple[Offer, ...] = field(default=())
     own_history: tuple[Offer, ...] = field(default=())
+
+    @property
+    def undelivered(self) -> tuple[Decided, ...]:
+        if self.agreed is None:
+            return self._undelivered
+        return tuple(decision for decision in self._undelivered if decision.kind == "accept_offer")
 
 
 def _illegal(view: SessionView, event: SessionEvent) -> IllegalTransition:
@@ -189,10 +195,10 @@ def apply(view: SessionView, event: SessionEvent) -> SessionView:
                 raise _illegal(view, event)
             return replace(view, state=SessionState.NEGOTIATING, pending=None)
         case Delivered():
-            for index, decision in enumerate(view.undelivered):
+            for index, decision in enumerate(view._undelivered):
                 if decision.cause == event.cause:
-                    remaining = view.undelivered[:index] + view.undelivered[index + 1 :]
-                    return replace(view, undelivered=remaining)
+                    remaining = view._undelivered[:index] + view._undelivered[index + 1 :]
+                    return replace(view, _undelivered=remaining)
             raise _illegal(view, event)
         case ChecklistOpened():
             return replace(view, state=SessionState.EXECUTING, checklist=event.items)
@@ -214,7 +220,7 @@ def _decided(view: SessionView, event: Decided) -> SessionView:
     view = replace(view, last_decision=event)
     if event.verdict != "allow":
         return view
-    view = replace(view, undelivered=(*view.undelivered, event))
+    view = replace(view, _undelivered=(*view._undelivered, event))
     match event.kind:
         case "send_offer":
             sent = view.own_history if event.offer is None else (*view.own_history, event.offer)
