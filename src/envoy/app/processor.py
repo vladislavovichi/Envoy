@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
@@ -35,6 +36,7 @@ from envoy.domain.telegram import (
     BusinessMessageUpdate,
     CallbackUpdate,
     GuestMessageUpdate,
+    InlineButton,
     InlineQueryUpdate,
     ManagedBotUpdate,
     MessageUpdate,
@@ -230,7 +232,7 @@ class UpdateProcessor:
             case MessageUpdate() if self._owner_flow.miniapp_url is not None:
                 return True
             case CallbackUpdate() if update.data in PERSONAL_ACTIONS or update.data.startswith(
-                "meeting:cancel:"
+                ("meeting:cancel:", "bizchat:stop:")
             ):
                 return True
             case MessageUpdate() if sender == "personal":
@@ -347,6 +349,25 @@ class UpdateProcessor:
                 await self._owner_flow.on_admin_invite_redeemed(
                     update.user_id, accepted, member=code.startswith("userTo_")
                 )
+            case MessageUpdate() if (
+                update.chat_id == update.user_id
+                and len(parts := (update.text or "").split()) == 2
+                and parts[0] == "/start"
+                and parts[1].startswith("bizChat")
+                and (peer := parts[1][7:]).isascii()
+                and peer.isdigit()
+                and len(peer) <= 16
+            ):
+                await self._business_chat_panel(update.user_id, int(peer), sender)
+            case CallbackUpdate() if update.chat_id == update.user_id and update.data.startswith(
+                "bizchat:"
+            ):
+                await self._owner_flow.acknowledge_business_chat(update)
+                parts = update.data.split(":")
+                if len(parts) == 4 and parts[2].isascii() and parts[2].isdigit():
+                    await self._business_chat_panel(
+                        update.user_id, int(parts[2]), sender, update, parts[1], parts[3]
+                    )
             case MessageUpdate() if self._owner_flow.miniapp_url is not None:
                 await self._miniapp_start(update)
             case BusinessConnectionUpdate():
@@ -622,6 +643,102 @@ class UpdateProcessor:
             admin_url=self._admin_url,
             admin_invite=admin_invite,
         )
+
+    async def _business_chat_state(
+        self, connection: BusinessConnection, chat_id: int
+    ) -> tuple[str, str | None]:
+        record = await self._sessions.find_active(connection.id, chat_id)
+        if record is not None:
+            if record.agreed_at is not None:
+                return "Встреча уже согласована. Её можно отменить в карточке встречи.", None
+            return "Envoy согласовывает встречу.", record.id.hex
+        if self._shared_meetings is not None:
+            cause = await self._shared_meetings.pending_cause(connection.owner_user_id, chat_id)
+            if cause is not None:
+                return "Envoy согласовывает встречу.", f"p{cause}"
+        if await self._window.is_open(connection.id, chat_id):
+            return "Envoy может начать согласование в выбранной переписке.", ""
+        return "Чтобы начать согласование, нужно новое сообщение от собеседника.", None
+
+    async def _business_chat_panel(
+        self,
+        user_id: int,
+        chat_id: int,
+        sender: SenderClass,
+        callback: CallbackUpdate | None = None,
+        action: str = "",
+        target: str = "",
+    ) -> None:
+        connection = await self._connections.recent_chat(
+            user_id, chat_id, datetime.min.replace(tzinfo=UTC)
+        )
+        title = "Согласование встречи"
+        button = None
+        if connection is None or chat_id == user_id:
+            status = (
+                "Проверьте, что Envoy подключён к этой переписке и может отвечать. "
+                "Для первого запуска нужно сообщение от собеседника."
+            )
+        else:
+            username = await self._connections.chat_username(connection.id, chat_id)
+            if username:
+                title = f"{title} · @{username}"
+            if callback is not None:
+                await self._business_chat_action(
+                    connection, chat_id, sender, callback, action, target
+                )
+            status, state = await self._business_chat_state(connection, chat_id)
+            if state == "":
+                button = InlineButton("Согласовать встречу", f"bizchat:start:{chat_id}:", "primary")
+            elif state is not None:
+                button = InlineButton(
+                    "Остановить согласование", f"bizchat:stop:{chat_id}:{state}", "danger"
+                )
+        await self._owner_flow.show_business_chat(user_id, title, status, button, callback)
+
+    async def _business_chat_action(
+        self,
+        connection: BusinessConnection,
+        chat_id: int,
+        sender: SenderClass,
+        callback: CallbackUpdate,
+        action: str,
+        target: str,
+    ) -> None:
+        user_id = callback.user_id
+        key = (connection.id, chat_id)
+        if action == "start":
+            async with self._dialogs.work(key):
+                _, state = await self._business_chat_state(connection, chat_id)
+                if state == "" and await self._connections.get(connection.id) == connection:
+                    await self._start_meeting(
+                        BusinessMessageUpdate(
+                            callback.update_id,
+                            connection.id,
+                            chat_id,
+                            user_id,
+                            text="/envoy",
+                            chat_username=await self._connections.chat_username(
+                                connection.id, chat_id
+                            ),
+                        ),
+                        sender != "owner",
+                    )
+        elif action == "stop" and target:
+            _, state = await self._business_chat_state(connection, chat_id)
+            if state != target:
+                return
+            group = ("shared-meeting", pair_id(user_id, chat_id).int)
+            async with self._dialogs.stop(key), self._dialogs.stop(group):
+                _, state = await self._business_chat_state(connection, chat_id)
+                if state == target:
+                    update = BusinessMessageUpdate(
+                        callback.update_id, connection.id, chat_id, user_id, text="/stop"
+                    )
+                    if self._shared_meetings is None or not await self._shared_meetings.stop(
+                        update
+                    ):
+                        await self._sessions_flow.on_owner_command(update)
 
     async def _business(
         self, update: BusinessMessageUpdate, sender: SenderClass, admission: DialogAdmission | None
