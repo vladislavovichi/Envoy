@@ -473,21 +473,17 @@ class SharedMeetingFlow:
             connection = await self._connections.get(connection_id)
             if connection is None:
                 continue
-            lines = []
+            lines = [
+                self._execution.counterpart_card(
+                    offer, agreement.title, heading="Согласование встречи"
+                )
+            ]
             buttons: list[tuple[InlineButton, ...]] = []
             callback = f"meeting:{other}:{agreement.revision}"
             if agreement.title is None and owner == agreement.initiator:
                 lines.append("Назовите встречу")
                 buttons.append((InlineButton("Задать название", f"{callback}:name", "primary"),))
             if owner in agreement.required and owner not in agreement.approved:
-                if agreement.title:
-                    lines.append(f"Название — {agreement.title}")
-                lines.extend(
-                    (
-                        f"Можно встретиться на {agreement.duration_minutes} мин.",
-                        self._renderer.offer(offer),
-                    )
-                )
                 buttons.append(
                     (
                         InlineButton("Подтвердить", f"{callback}:keep", "success"),
@@ -498,27 +494,42 @@ class SharedMeetingFlow:
                 buttons.append((InlineButton("Отменить встречу", f"{callback}:cancel", "danger"),))
                 await self._notice(
                     connection,
-                    "\n\n".join(("Согласование встречи", *lines)),
-                    ReplyMarkup(tuple(buttons), rich=True),
+                    "\n\n".join(lines),
+                    ReplyMarkup(tuple(buttons), rich=True, allow_fallback=False),
                 )
 
     async def answer_callback(self, callback_id: str) -> None:
         await self._answerer.answer_callback(callback_id)
 
     async def review(
-        self, owner: int, peer: int, revision: int, command: str, argument: str, trigger: int
+        self,
+        owner: int,
+        peer: int,
+        revision: int,
+        command: str,
+        argument: str,
+        trigger: int,
+        *,
+        callback_id: str | None = None,
     ) -> bool:
         steps = self._steps
         jobs = await steps.scheduler.pending(pair_id(owner, peer))
         reviews = [job for job in jobs if ":review:" in job.key]
         if not reviews:
+            if callback_id is not None:
+                await self.answer_callback(callback_id)
             await steps.sender.send_message(owner, "Это предложение встречи уже закрыто.")
             return True
         job = max(reviews, key=lambda item: int(item.key.rsplit(":", 1)[1]))
         agreement = MeetingAgreement.model_validate(dict(job.payload))
         if revision != agreement.revision or steps.clock.now() >= job.run_at:
+            if callback_id is not None:
+                await self.answer_callback(callback_id)
             await steps.sender.send_message(owner, "Это предложение устарело.")
             return True
+        needs_title = command == "name" and owner == agreement.initiator and agreement.title is None
+        if callback_id is not None and not (needs_title and not argument):
+            await self.answer_callback(callback_id)
         if command == "cancel" and not argument:
             await self._cancel_pending(job.session)
             for connection_id in (agreement.connection, agreement.peer_connection):
@@ -526,10 +537,7 @@ class SharedMeetingFlow:
                 if connection is not None:
                     await self._notice(connection, "Предложение встречи отменено.")
             return True
-        if not argument and (
-            (command == "name" and owner == agreement.initiator and agreement.title is None)
-            or (command == "edit" and owner in agreement.required)
-        ):
+        if not argument and (needs_title or (command == "edit" and owner in agreement.required)):
             state = MeetingInput(
                 peer=peer, revision=revision, field="title" if command == "name" else "duration"
             )
@@ -541,7 +549,10 @@ class SharedMeetingFlow:
                 if state.field == "title"
                 else "Введите длительность от 1 до 720 минут. Например, 45 минут."
             )
-            await steps.sender.send_message(owner, prompt)
+            if callback_id is not None and state.field == "title":
+                await self._answerer.answer_callback(callback_id, prompt, show_alert=True)
+            else:
+                await steps.sender.send_message(owner, prompt)
             return True
         if command == "title" and owner == agreement.initiator and agreement.title is None:
             title = meeting_title(argument)

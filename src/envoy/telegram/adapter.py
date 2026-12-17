@@ -209,6 +209,8 @@ class AiogramAdapter:
         except BotApiError as exc:
             if editing and NOT_MODIFIED in exc.description.lower():
                 return None
+            if markup is not None and not markup.allow_fallback:
+                raise
         try:
             return await self.call_raw(
                 "editMessageText" if editing else "sendMessage",
@@ -321,10 +323,14 @@ class AiogramAdapter:
             "sendGift", user_id=user_id, gift_id=gift_id, text=text, pay_for_upgrade=False
         )
 
-    async def answer_callback(self, callback_id: str, text: str | None = None) -> None:
+    async def answer_callback(
+        self, callback_id: str, text: str | None = None, *, show_alert: bool = False
+    ) -> None:
         params: dict[str, Any] = {"callback_query_id": callback_id}
         if text is not None:
             params["text"] = text[:200]
+        if show_alert:
+            params["show_alert"] = True
         await self.call_raw("answerCallbackQuery", **params)
 
     async def send_widget(

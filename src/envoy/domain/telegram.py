@@ -21,6 +21,7 @@ class InlineButton:
 class ReplyMarkup:
     buttons: tuple[tuple[tuple[str, str] | InlineButton, ...], ...]
     rich: bool = False
+    allow_fallback: bool = True
 
 
 @dataclass(frozen=True)

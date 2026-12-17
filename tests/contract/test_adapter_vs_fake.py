@@ -95,6 +95,18 @@ async def test_rich_card_embeds_buttons_and_edits_in_place(adapter, fake_bot_api
     assert "rich_message" in edited.params
 
 
+async def test_rich_only_card_does_not_send_plain_message(adapter, fake_bot_api) -> None:
+    markup = ReplyMarkup(
+        ((InlineButton("Мои встречи", web_app_url="https://envoy.example/app/"),),),
+        rich=True,
+        allow_fallback=False,
+    )
+    fake_bot_api.fail_next("sendRichMessage", 404)
+    with pytest.raises(BotApiError):
+        await adapter.send_message(42, "Сделка согласована", reply_markup=markup)
+    assert fake_bot_api.calls[-1].method == "sendRichMessage"
+
+
 async def test_rich_card_falls_back_to_inline_keyboard(adapter, fake_bot_api) -> None:
     markup = ReplyMarkup(((InlineButton("Назад", "personal:home"),),), rich=True)
     fake_bot_api.fail_next("sendRichMessage", 404)
@@ -357,8 +369,9 @@ async def test_adapter_creates_topic_and_checklist_and_answers(adapter, fake_bot
     tasks = fake_bot_api.checklists[-1]["tasks"]
     assert [task["text"] for task in tasks] == ["я приду", "вы придёте"]
     assert [task["id"] for task in tasks] == [1, 2]
-    await adapter.answer_callback("cb1", "Готово")
+    await adapter.answer_callback("cb1", "Готово", show_alert=True)
     assert fake_bot_api.callback_answers[-1]["callback_query_id"] == "cb1"
+    assert fake_bot_api.callback_answers[-1]["show_alert"]
 
 
 async def test_adapter_reads_bot_username_from_get_me(adapter, fake_bot_api) -> None:

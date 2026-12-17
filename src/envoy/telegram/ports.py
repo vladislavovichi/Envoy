@@ -62,7 +62,9 @@ class ChecklistSender(Protocol):
 
 
 class CallbackAnswerer(Protocol):
-    async def answer_callback(self, callback_id: str, text: str | None = None) -> None: ...
+    async def answer_callback(
+        self, callback_id: str, text: str | None = None, *, show_alert: bool = False
+    ) -> None: ...
 
 
 class BotIdentity(Protocol):

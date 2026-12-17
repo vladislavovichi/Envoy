@@ -317,8 +317,8 @@ class UpdateProcessor:
                 and update.chat_id == update.user_id
                 and update.data.startswith("meeting:")
             ):
-                await self._shared_meetings.answer_callback(update.callback_id)
                 if update.data.startswith("meeting:cancel:"):
+                    await self._shared_meetings.answer_callback(update.callback_id)
                     await self._cancel_meeting(
                         update.user_id, update.data.removeprefix("meeting:cancel:")
                     )
@@ -328,6 +328,7 @@ class UpdateProcessor:
                         update.user_id,
                         update.update_id,
                         update.data.split(":"),
+                        callback_id=update.callback_id,
                     )
             case MessageUpdate() if (
                 self._shared_meetings is not None
@@ -495,15 +496,23 @@ class UpdateProcessor:
             return None
 
     async def _review_meeting(
-        self, meetings: SharedMeetingFlow, owner: int, trigger: int, parts: list[str]
+        self,
+        meetings: SharedMeetingFlow,
+        owner: int,
+        trigger: int,
+        parts: list[str],
+        *,
+        callback_id: str | None = None,
     ) -> None:
-        if len(parts) < 4:
-            return
         try:
+            if len(parts) < 4:
+                raise ValueError
             peer, revision = int(parts[1]), int(parts[2])
+            if peer <= 0 or peer == owner:
+                raise ValueError
         except ValueError:
-            return
-        if peer <= 0 or peer == owner:
+            if callback_id is not None:
+                await meetings.answer_callback(callback_id)
             return
         async with (
             self._dialogs.work(("meeting-input", owner)),
@@ -516,6 +525,7 @@ class UpdateProcessor:
                 parts[3],
                 parts[4] if len(parts) == 5 else "",
                 trigger,
+                callback_id=callback_id,
             )
 
     async def _meeting_input(self, meetings: SharedMeetingFlow, update: MessageUpdate) -> bool:
