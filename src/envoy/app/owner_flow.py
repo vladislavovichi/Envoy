@@ -114,7 +114,7 @@ class OwnerFlow:
         self, user_id: int, text: str, *, callback: CallbackUpdate | None = None
     ) -> None:
         assert self.miniapp_url is not None
-        markup = miniapp_markup(self.miniapp_url)
+        markup = miniapp_markup(self.miniapp_url, rich=True)
         entities = heading_entities(text)
         if callback is not None:
             await self._answerer.answer_callback(callback.callback_id)

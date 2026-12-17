@@ -43,13 +43,18 @@ class ExecutionFlow:
         self._meetings_url = meetings_url
         self._widgets = widgets
 
-    def counterpart_card(self, offer: Offer, title: str | None) -> str:
+    def counterpart_card(
+        self, offer: Offer, title: str | None, *, heading: str | None = None
+    ) -> str:
         public = Offer(
             values={
                 key: offer.values[key] for key in ("time", "end", "place") if key in offer.values
             }
         )
         text = self._renderer.accept(public)
+        if heading is not None:
+            _, _, terms = text.partition("\n\n")
+            text = f"{heading}\n\n{terms}"
         if title:
             text = f"{text}\nНазвание — {title}"
         if (minutes := offer_minutes(public)) is not None:
@@ -107,7 +112,7 @@ class ExecutionFlow:
         await self._steps.sender.send_message(user_id, text)
 
     async def notify_meeting(
-        self, record: SessionRecord, text: str, *, title: str | None = None
+        self, record: SessionRecord, text: str, *, title: str | None = None, reminder: bool = False
     ) -> None:
         if title:
             text = f"{text}\nНазвание — {title}"
@@ -121,7 +126,8 @@ class ExecutionFlow:
         buttons.append(
             (InlineButton("Отменить встречу", f"meeting:cancel:{record.id.hex}", "danger"),)
         )
-        await self._steps.notify_owner(record, details, ReplyMarkup(tuple(buttons)), main_chat=True)
+        markup = ReplyMarkup(tuple(buttons), rich=not reminder, allow_fallback=reminder)
+        await self._steps.notify_owner(record, details, markup, main_chat=True)
 
     async def _counterpart_username(self, record: SessionRecord) -> str | None:
         return await self._connections.chat_username(
@@ -318,7 +324,7 @@ class ExecutionFlow:
         if when is None or when <= self._steps.clock.now():
             return
         text = self._renderer.reminder(ctx.view.agreed)
-        await self.notify_meeting(ctx.record, text, title=ctx.view.title)
+        await self.notify_meeting(ctx.record, text, title=ctx.view.title, reminder=True)
         if (
             not owner_only
             and ctx.record.shared_with is None

@@ -15,8 +15,12 @@ _INLINE_TAGS = {
 _FIELD = re.compile(r"([\w @/()]{1,28} — )(\S.*)")
 
 
-def miniapp_markup(url: str) -> ReplyMarkup:
-    return ReplyMarkup(((InlineButton("Открыть Mini App", style="primary", web_app_url=url),),))
+def miniapp_markup(url: str, *, rich: bool = False) -> ReplyMarkup:
+    return ReplyMarkup(
+        ((InlineButton("Открыть Mini App", style="primary", web_app_url=url),),),
+        rich=rich,
+        allow_fallback=not rich,
+    )
 
 
 def _utf16_length(text: str) -> int:

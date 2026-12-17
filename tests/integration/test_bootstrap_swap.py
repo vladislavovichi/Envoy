@@ -1,5 +1,6 @@
 import asyncio
 import json
+from html import escape
 from uuid import UUID
 
 import pytest
@@ -130,13 +131,13 @@ async def test_bot_publishes_telegram_profile_at_startup(
         if url is not None:
             await app.pipeline.processor.process(MessageUpdate(1, 42, 42, text="/start"))
             message = calls["sendRichMessage"]
+            html = json.loads(message["rich_message"])["html"]
+            assert "<h3>Envoy · помощник для встреч</h3>" in html
             assert (
-                "<h3>Envoy · помощник для встреч</h3>"
-                in json.loads(message["rich_message"])["html"]
-            )
-            assert json.loads(message["reply_markup"])["inline_keyboard"] == [
-                [{"text": "Открыть Mini App", "web_app": {"url": url}, "style": "primary"}]
-            ]
+                f'<tg-button type="web_app" url="{escape(url)}" style="primary">'
+                "Открыть Mini App</tg-button>"
+            ) in html
+            assert "reply_markup" not in message
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

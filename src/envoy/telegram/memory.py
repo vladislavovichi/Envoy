@@ -114,7 +114,9 @@ class FakeTransport:
         )
         return message
 
-    async def answer_callback(self, callback_id: str, text: str | None = None) -> None:
+    async def answer_callback(
+        self, callback_id: str, text: str | None = None, *, show_alert: bool = False
+    ) -> None:
         self.callback_answers.append((callback_id, text))
 
     async def send_widget(

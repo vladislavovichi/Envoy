@@ -198,6 +198,8 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         notice = next(
             r for r in driver.transport.sent if r.message.text.startswith("Сделка согласована")
         )
+        assert notice.reply_markup.rich
+        assert not notice.reply_markup.allow_fallback
         assert (
             notice.reply_markup.buttons[0][0].web_app_url
             == "https://envoy.example/app/?lang=ru&view=meetings"
@@ -592,7 +594,9 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
         expected_end = "2026-12-03T10:30:00+00:00"
         if scenario == "owner_first":
             assert first is second is None
-            assert "Назовите встречу" in driver.transport.sent[-1].message.text
+            card = driver.transport.sent[-1].message.text
+            assert "Назовите встречу" in card
+            assert all(field in card for field in ("Время —", "Окончание —", "Место —"))
             await driver.feed(
                 MessageUpdate(
                     driver.next_id(),
@@ -608,10 +612,12 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             expected_end = "2026-12-03T10:15:00+00:00"
         if scenario == "confirm":
             assert first is second is None
-            assert "Можно встретиться на 180 мин." in driver.transport.sent[-1].message.text
+            assert "Длительность — 180 мин" in driver.transport.sent[-1].message.text
             revision = command.update_id
+            sent_count = len(driver.transport.sent)
             await driver.callback(f"meeting:{COUNTERPART}:{revision}:name")
-            assert "Введите название" in driver.transport.sent[-1].message.text
+            assert driver.transport.callback_answers[-1][1] == "Введите название встречи."
+            assert len(driver.transport.sent) == sent_count
             await driver.feed(
                 MessageUpdate(
                     driver.next_id(),
@@ -622,7 +628,7 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             )
             assert any(
                 "Обсуждение проекта" in notice.message.text
-                and "180 мин." in notice.message.text
+                and "Длительность — 180 мин" in notice.message.text
                 and notice.message.chat_id == COUNTERPART
                 for notice in driver.transport.sent
             )
