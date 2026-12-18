@@ -43,10 +43,12 @@ envoy status all
 
 Администратор может сменить модель в Mini App через **Админ-панель → Настройки бота → Модель Caila**. Выбор действует для новых запросов сразу и сохраняется в PostgreSQL. Модель из `caila_model` всегда доступна и используется, если сохранённая модель удалена из списка.
 
-Список моделей задаётся в `envoy.toml`. Если `caila_models` отсутствует, доступны Claude Haiku 5.5 и GPT-6.1 Terra. Поле `provider` задаёт заголовок `X-Mlp-Provider` и авторизацию Bearer для выбранной модели. Для всех моделей используется один `ENVOY_CAILA_API_KEY`. После редактирования списка перезапустите бота.
+Список моделей задаётся в `envoy.toml`. Если `caila_models` отсутствует, доступны Claude Haiku 5.5, GPT-6.1 Terra и DeepSeek Flash. Поле `provider` задаёт заголовок `X-Mlp-Provider` и авторизацию Bearer для выбранной модели. Для всех моделей используется один `ENVOY_CAILA_API_KEY`. После редактирования списка перезапустите бота.
 
 ```toml
-caila_models = { "claude-haiku-5-5" = {}, "gpt-6.1-terra" = { provider = "openai" } }
+caila_models."claude-haiku-5-5" = {}
+caila_models."gpt-6.1-terra" = { provider = "openai" }
+caila_models."deepseek-flash" = { provider = "deepseek" }
 ```
 
 Храните резервную копию `.env` с резервной копией базы. В `.env` находятся ключи экземпляра и пароль локального PostgreSQL. Для шаблонных конфигураций с некорректными ключами есть `envoy init bot --replace-invalid-keys`. Если экземпляр уже использовался, восстановите прежние ключи из резервной копии.

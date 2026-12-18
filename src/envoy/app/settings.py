@@ -77,6 +77,7 @@ class CailaConfig(BaseModel):
         default_factory=lambda: {
             "claude-haiku-5-5": CailaModelConfig(),
             "gpt-6.1-terra": CailaModelConfig(provider="openai"),
+            "deepseek-flash": CailaModelConfig(provider="deepseek"),
         }
     )
 

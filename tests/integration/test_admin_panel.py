@@ -223,7 +223,7 @@ async def test_caila_selection_survives_restart_and_falls_back_when_removed(pg_s
 async def test_admin_model_switch(
     use_socket, tmp_path, unused_tcp_port, monkeypatch, aiohttp_server
 ) -> None:
-    default, terra = "claude-haiku-5-5", "gpt-6.1-terra"
+    default, terra, deepseek = "claude-haiku-5-5", "gpt-6.1-terra", "deepseek-flash"
     observed = []
 
     async def upstream(request):
@@ -272,22 +272,22 @@ async def test_admin_model_switch(
             async with client.get(base, headers=authorization(42)) as res:
                 assert (await res.json())["caila"] == {
                     "model": default,
-                    "available": [default, terra],
+                    "available": [default, terra, deepseek],
                 }
             await complete()
             assert await select({"model": terra}) == 401
             assert await select({"model": terra}, 99) == 403
             assert await select({"model": "unlisted"}, 42) == 400
             assert await select({"model": terra, "provider": "other"}, 42) == 400
-            assert await select({"model": terra}, 42) == 200
-            async with client.get(base, headers=authorization(42)) as res:
-                assert (await res.json())["caila"]["model"] == terra
-            await complete()
-            assert await select({"model": default}, 42) == 200
-            await complete()
+            for model in (terra, deepseek, default):
+                assert await select({"model": model}, 42) == 200
+                async with client.get(base, headers=authorization(42)) as res:
+                    assert (await res.json())["caila"]["model"] == model
+                await complete()
         assert observed == [
             (default, "test-key", None),
             (terra, "Bearer test-key", "openai"),
+            (deepseek, "Bearer test-key", "deepseek"),
             (default, "test-key", None),
         ]
     finally:
