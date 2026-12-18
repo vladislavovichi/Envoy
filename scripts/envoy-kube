@@ -148,8 +148,15 @@ PY
                     exit 2
                 fi
                 image="envoy-runtime:$(date -u +%Y%m%d%H%M%S)-$$"
-                minikube --profile "$profile" image build -t "$image" \
-                    -f "$root/docker/Dockerfile" "$root"
+                (
+                    cd "$root"
+                    minikube --profile "$profile" image build -t "$image" -f docker/Dockerfile .
+                )
+                images=$(minikube --profile "$profile" image ls)
+                if ! grep -Exq "(docker[.]io/library/)?$image" <<< "$images"; then
+                    echo "Minikube did not load the built image: $image" >&2
+                    exit 1
+                fi
             fi
         fi
         prepare "$image"
@@ -176,7 +183,10 @@ PY
         ;;
     stop)
         "${k[@]}" scale "$workload" --replicas=0
-        "${k[@]}" wait --for=delete pod --selector=app.kubernetes.io/name=envoy --timeout="$timeout"
+        pod=$("${k[@]}" get pod envoy-0 --ignore-not-found -o name)
+        if [[ -n $pod ]]; then
+            "${k[@]}" wait --for=delete "$pod" --timeout="$timeout"
+        fi
         ;;
     backup)
         "${k[@]}" exec postgres-0 -- pg_dump -U envoy -d envoy_phase0 --format=custom
