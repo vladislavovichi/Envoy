@@ -502,6 +502,14 @@ class PgScheduler:
                 .on_conflict_do_nothing()
             )
 
+    async def update_payload(self, job: Job) -> None:
+        async with self._sessions.begin() as db:
+            await db.execute(
+                update(ScheduledJobRow)
+                .where(ScheduledJobRow.key == job.key, ScheduledJobRow.status == "pending")
+                .values(payload=dict(job.payload))
+            )
+
     async def cancel(self, key: str) -> None:
         async with self._sessions.begin() as db:
             await db.execute(

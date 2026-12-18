@@ -17,7 +17,12 @@ from pydantic import TypeAdapter, ValidationError
 
 from envoy.app.admin_invites import PAGE_SIZE, USERNAME, AccessRole
 from envoy.app.caila_models import CailaModels
-from envoy.app.meeting_preferences import MeetingPreferenceOverrides, MeetingPreferenceStore
+from envoy.app.meeting_preferences import (
+    DEFAULT_CONFIRMATION_TIMEOUT_MINUTES,
+    MeetingPreferenceOverrides,
+    MeetingPreferenceStore,
+    minimum_duration,
+)
 from envoy.app.owner_signing import (
     ActivateMandate,
     CancelMandate,
@@ -677,6 +682,7 @@ class OwnerApi:
         owner = await self._owner(request)
         preferences = self._meeting_preferences
         assert preferences is not None
+        overrides = await preferences.get(owner)
         if request.method == "PATCH":
             body = await self._json(request)
             try:
@@ -685,15 +691,27 @@ class OwnerApi:
                 )
             except ValidationError:
                 raise web.HTTPBadRequest() from None
+            if "default_duration_minutes" in changes or "minimum_duration_minutes" in changes:
+                preferred = changes.get(
+                    "default_duration_minutes",
+                    overrides.get("default_duration_minutes", DEFAULT_MEETING_MINUTES),
+                )
+                minimum = changes.get("minimum_duration_minutes", minimum_duration(overrides))
+                if minimum > preferred:
+                    raise web.HTTPBadRequest()
+                changes["default_duration_minutes"] = preferred
+                changes["minimum_duration_minutes"] = minimum
             await preferences.update(owner, changes)
+            overrides = await preferences.get(owner)
 
-        overrides = await preferences.get(owner)
         defaults = {
             "auto_meeting_title": False,
             "confirm_before_agreeing": True,
             "private_calendar": False,
             "keep_across_weeks": False,
             "default_duration_minutes": DEFAULT_MEETING_MINUTES,
+            "minimum_duration_minutes": minimum_duration(overrides),
+            "confirmation_timeout_minutes": DEFAULT_CONFIRMATION_TIMEOUT_MINUTES,
         }
         if len(overrides) < len(defaults):
             stored = await self._mandates.active(owner)

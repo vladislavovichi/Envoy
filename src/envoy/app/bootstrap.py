@@ -605,6 +605,7 @@ def build_application(
             summary_settings=summary_settings,
             admin_url=_miniapp_view_url(settings, "admin"),
             meetings_url=_miniapp_view_url(settings, "meetings"),
+            editor_url=_miniapp_view_url(settings, "editor"),
             miniapp_url=settings.miniapp_url,
             subscriptions=storage.subscriptions,
             calendar_links=calendar,

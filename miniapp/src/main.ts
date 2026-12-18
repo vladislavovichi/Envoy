@@ -416,6 +416,8 @@ async function showEditor(
       ? {
         auto_meeting_title: preferences.auto_meeting_title,
         default_duration_minutes: preferences.default_duration_minutes,
+        minimum_duration_minutes: preferences.minimum_duration_minutes,
+        confirmation_timeout_minutes: preferences.confirmation_timeout_minutes,
       }
       : preferences);
     form.node.append(preferenceFeedback);

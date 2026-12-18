@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -294,6 +295,17 @@ async def test_schedule_is_idempotent_by_key(scheduler) -> None:
     await scheduler.complete("a")
     await scheduler.schedule(job("a", 1))
     assert await scheduler.due(T0 + timedelta(hours=2)) == []
+
+
+async def test_pending_job_payload_can_be_updated(scheduler) -> None:
+    initial = job("a", 1)
+    await scheduler.schedule(initial)
+    changed = replace(initial, payload={"card": 42})
+    await scheduler.update_payload(changed)
+    assert await scheduler.pending(initial.session) == [changed]
+    await scheduler.complete(initial.key)
+    await scheduler.update_payload(initial)
+    assert await scheduler.pending(initial.session) == []
 
 
 async def test_due_returns_only_ripe_jobs_in_order(scheduler) -> None:

@@ -26,6 +26,8 @@ export interface MeetingPreferences {
   private_calendar: boolean;
   keep_across_weeks: boolean;
   default_duration_minutes: number;
+  minimum_duration_minutes: number;
+  confirmation_timeout_minutes: number;
 }
 
 export interface CalendarStatus {

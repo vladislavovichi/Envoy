@@ -16,7 +16,7 @@ from envoy.domain.session import SessionState, fold
 from envoy.domain.telegram import BusinessMessageUpdate, InlineButton, ReplyMarkup
 from envoy.execution.checklist import Commitment, is_complete, meeting_time, plan_commitments
 from envoy.telegram.outbound import RetryAfter, TransientSendError
-from envoy.telegram.ports import BotIdentity, SendRejected, WidgetTransport
+from envoy.telegram.ports import BotIdentity, MessageEditor, SendRejected, WidgetTransport
 from envoy.widgets.resources import load_widget
 
 logger = structlog.get_logger()
@@ -60,6 +60,9 @@ class ExecutionFlow:
         if (minutes := offer_minutes(public)) is not None:
             text = f"{text}\nДлительность — {minutes} мин"
         return f"{text}\nЧасовой пояс — {self._zone.key}"
+
+    def meeting_moment(self, value: datetime) -> str:
+        return value.astimezone(self._zone).strftime("%d.%m.%Y %H:%M")
 
     async def counterpart_markup(
         self, record: SessionRecord, identity: BotIdentity
@@ -112,7 +115,13 @@ class ExecutionFlow:
         await self._steps.sender.send_message(user_id, text)
 
     async def notify_meeting(
-        self, record: SessionRecord, text: str, *, title: str | None = None, reminder: bool = False
+        self,
+        record: SessionRecord,
+        text: str,
+        *,
+        title: str | None = None,
+        reminder: bool = False,
+        message_id: int | None = None,
     ) -> None:
         if title:
             text = f"{text}\nНазвание — {title}"
@@ -127,6 +136,18 @@ class ExecutionFlow:
             (InlineButton("Отменить встречу", f"meeting:cancel:{record.id.hex}", "danger"),)
         )
         markup = ReplyMarkup(tuple(buttons), rich=not reminder, allow_fallback=reminder)
+        sender = self._steps.sender
+        if message_id is not None and isinstance(sender, MessageEditor):
+            try:
+                await sender.edit_message(
+                    record.owner_chat_id,
+                    message_id,
+                    details,
+                    reply_markup=markup,
+                )
+                return
+            except SendRejected:
+                logger.warning("meeting_card_edit_failed", sid=str(record.id))
         await self._steps.notify_owner(record, details, markup, main_chat=True)
 
     async def _counterpart_username(self, record: SessionRecord) -> str | None:

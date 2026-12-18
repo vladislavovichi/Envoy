@@ -138,6 +138,10 @@ class InMemoryScheduler:
         if job.key not in self._jobs and job.key not in self._done:
             self._jobs[job.key] = job
 
+    async def update_payload(self, job: Job) -> None:
+        if (pending := self._jobs.get(job.key)) is not None:
+            self._jobs[job.key] = replace(pending, payload=job.payload)
+
     async def cancel(self, key: str) -> None:
         self._jobs.pop(key, None)
 
