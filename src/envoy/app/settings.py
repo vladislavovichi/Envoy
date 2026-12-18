@@ -1,4 +1,5 @@
 from math import isfinite
+from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -142,6 +143,7 @@ class Settings(DatabaseSettings, RedisSettings, MiniAppConfig, CailaConfig, Metr
     agent_sender_rate: int = Field(default=60, gt=0)
     agent_retry_seconds: float = Field(default=5, gt=0)
     miniapp_static: str | None = None
+    docker_status_snapshot: Path | None = None
 
     @classmethod
     def settings_customise_sources(

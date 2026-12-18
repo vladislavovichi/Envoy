@@ -38,6 +38,7 @@ from envoy.app.personal_calendar import (
 )
 from envoy.app.personal_plan import SUBSCRIPTION_PRICE, PersonalAccess
 from envoy.app.summary_settings import SummaryOverrides, SummarySettings
+from envoy.app.system_status import SystemStatus
 from envoy.crypto.keys import PublicKey
 from envoy.domain.ids import AgentId, MandateId, OfferHash, OwnerId, SessionId, owner_for_user
 from envoy.domain.meeting import DEFAULT_MEETING_MINUTES
@@ -188,6 +189,7 @@ class OwnerApi:
         summary_settings: SummarySettings | None = None,
         summary_timezone: str = "UTC",
         grafana_url: str | None = None,
+        system_status: SystemStatus | None = None,
     ) -> None:
         self._store = store
         self._mandates = mandates
@@ -210,6 +212,7 @@ class OwnerApi:
         self._summary_settings = summary_settings
         self._summary_timezone = summary_timezone
         self._grafana_url = grafana_url
+        self._system_status = system_status
 
     def authenticate(self, init_data: str) -> OwnerId:
         user = validate_init_data(init_data, self._token, self._clock.now(), self._init_max_age)
@@ -511,6 +514,8 @@ class OwnerApi:
         if self._access is not None:
             app.router.add_get("/miniapp/profile/subscription", self._http_subscription)
             app.router.add_post("/miniapp/profile/subscription", self._http_subscription)
+            if self._system_status is not None:
+                app.router.add_get("/miniapp/admin/status", self._http_system_status)
         if self._access is not None and self._summary_settings is not None:
             app.router.add_get("/miniapp/admin/settings", self._http_admin_settings)
             app.router.add_patch("/miniapp/admin/settings", self._http_admin_settings)
@@ -677,6 +682,18 @@ class OwnerApi:
                     "default_duration_minutes": DEFAULT_MEETING_MINUTES,
                 }
         return web.json_response({**defaults, **overrides}, headers={"Cache-Control": "no-store"})
+
+    async def _http_system_status(self, request: web.Request) -> web.Response:
+        user = self._user(request)
+        access, status = self._access, self._system_status
+        assert access is not None
+        assert status is not None
+        if not await access.is_admin(user.id):
+            raise web.HTTPForbidden()
+        headers = {"Cache-Control": "no-store"}
+        if request.method == "HEAD":
+            return web.Response(headers=headers)
+        return web.json_response(await status.check(), headers=headers)
 
     async def _http_admin_settings(self, request: web.Request) -> web.Response:
         user = self._user(request)

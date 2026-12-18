@@ -121,6 +121,10 @@ class AiogramAdapter:
                 result.outcome = "rejected"
                 raise BotApiError(str(exc.message)) from None
 
+    async def ping(self) -> bool:
+        bot = await self.call_raw("getMe")
+        return isinstance(bot, dict) and bot.get("is_bot") is True
+
     async def get_business_connection(self, connection_id: str) -> BusinessConnection | None:
         try:
             async with asyncio.timeout(5):

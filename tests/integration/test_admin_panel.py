@@ -8,6 +8,7 @@ import pytest
 from envoy.app.bootstrap import build_application
 from envoy.app.miniapp import sign_init_data
 from envoy.app.settings import Settings
+from envoy.app.system_status import SystemStatus
 from envoy.domain.telegram import CallbackUpdate, MessageUpdate
 from envoy.persistence.summary_settings import PgSummarySettings
 
@@ -101,6 +102,27 @@ async def test_miniapp_admin_rights_and_live_settings(unused_tcp_port_factory, m
             assert await request(headers=authorization(42, age=timedelta(hours=2))) == (401, None)
             assert await request(headers=authorization(99)) == (403, None)
             assert await request("PATCH", authorization(99), {"summary_hour": 7}) == (403, None)
+            status_url = endpoint.removesuffix("/settings") + "/status"
+            for method in ("HEAD", "GET"):
+                async with client.request(method, status_url) as response:
+                    assert response.status == 401
+                async with client.request(
+                    method, status_url, headers=authorization(99)
+                ) as response:
+                    assert response.status == 403
+            async with client.head(status_url, headers=authorization(42)) as response:
+                assert response.status == 200
+                assert not await response.read()
+            async with client.get(status_url, headers=authorization(43)) as response:
+                assert response.status == 200
+                assert response.headers["Cache-Control"] == "no-store"
+                system = await response.json()
+                assert system["services"] == {
+                    "telegram": "disabled",
+                    "postgres": "disabled",
+                    "redis": "disabled",
+                }
+                assert system["containers"] == {"state": "disabled"}
             status, state = await request(headers=authorization(43))
             assert status == 200
             assert state["summary_hour"] == 18
@@ -125,6 +147,41 @@ async def test_miniapp_admin_rights_and_live_settings(unused_tcp_port_factory, m
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await app.close()
+
+
+async def test_system_status_reports_independent_failures_and_snapshot_age(tmp_path) -> None:
+    async def up() -> bool:
+        return True
+
+    async def down() -> bool:
+        raise ConnectionError("private connection details")
+
+    path = tmp_path / "containers.json"
+    status = SystemStatus(telegram=up, postgres=down, redis=up, containers=path)
+    container = {
+        "name": "envoy-app-1",
+        "service": "app",
+        "state": "restarting",
+        "health": None,
+        "completed": False,
+    }
+
+    def snapshot(at: datetime) -> None:
+        path.write_text(json.dumps({"checked_at": at.isoformat(), "containers": [container]}))
+
+    now = datetime.now(UTC)
+    snapshot(now)
+    assert (await status.check())["containers"] == {
+        "state": "available",
+        "checked_at": now.isoformat(),
+        "items": [container],
+    }
+    snapshot(now - timedelta(minutes=1))
+    stale = await status.check()
+    assert stale["services"] == {"telegram": "up", "postgres": "down", "redis": "up"}
+    assert stale["containers"] == {"state": "unavailable"}
+    path.write_text("{")
+    assert (await status.check())["containers"] == {"state": "unavailable"}
 
 
 @pytest.mark.parametrize("grafana_url", ["http://monitor.example.org", "https://a:b@example.org"])
