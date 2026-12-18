@@ -1,4 +1,4 @@
-import { ApiClient, ApiError, type Availability, type ContainerStatus, type SystemStatus } from "./api";
+import { ApiClient, ApiError, type Availability, type ContainerStatus, type SystemIncident, type SystemStatus } from "./api";
 import { button, disclosure, element } from "./editor";
 import { icon } from "./icons";
 
@@ -8,6 +8,7 @@ const SERVICES = [
   ["telegram", "Бот Envoy", "Telegram Bot API"],
   ["postgres", "PostgreSQL", "Проверка запроса к базе"],
   ["redis", "Redis", "Проверка соединения"],
+  ["caila", "Caila", "Локальный сервис LLM"],
 ] as const;
 
 const AVAILABILITY: Record<Availability, Indicator> = {
@@ -25,6 +26,23 @@ const CONTAINER_STATE: Record<ContainerStatus["state"], Indicator> = {
   dead: ["Авария", "bad"],
   removing: ["Удаляется", "warn"],
   unknown: ["Неизвестно", "quiet"],
+};
+
+const CHECKS: Record<string, string> = {
+  probe: "проверка доступности",
+  container: "контейнер не готов",
+  snapshot: "снимок состояния недоступен",
+  crash_loop: "повторные аварийные перезапуски",
+  image_pull: "не удалось загрузить образ",
+  out_of_memory: "контейнер превысил лимит памяти",
+  configuration_error: "ошибка конфигурации контейнера",
+};
+
+const DIAGNOSIS_STATE = {
+  disabled: "Автоматическая диагностика отключена.",
+  pending: "Готовим разбор инцидента.",
+  unavailable: "Сервис диагностики недоступен. Повторим автоматически, если сбой сохранится.",
+  ready: "",
 };
 
 const TIME = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "medium" });
@@ -56,26 +74,89 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
   refresh.append(icon("refresh", 20));
   title.append(element("h2", "Состояние системы", { id: "system-title" }), stamp);
 
+  const toggle = button("", "text-button system-toggle");
+  toggle.setAttribute("aria-controls", "system-body");
+  toggle.append(icon("chevron", 20));
+  const body = element("div", undefined, { id: "system-body" });
+  function setExpanded(expanded: boolean): void {
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.setAttribute("aria-label", expanded ? "Свернуть состояние системы" : "Развернуть состояние системы");
+    body.hidden = !expanded;
+  }
+  toggle.onclick = () => setExpanded(body.hidden === true);
+  setExpanded(true);
+
   const header = element("div", undefined, { class: "system-header" });
-  header.append(title, refresh);
+  header.append(title, refresh, toggle);
   const services = element("ul", undefined, { class: "system-list" });
   const live = element("p", undefined, { class: "system-message notice", role: "status" });
   const docker = disclosure("");
+  docker.classList.add("system-containers");
   const summary = docker.querySelector("summary")!;
   const count = element("span", undefined, { class: "system-container-count" });
-  summary.append(element("span", "Контейнеры Docker"), count);
+  const runtime = element("span");
+  summary.append(runtime, count);
   const dockerStamp = element("p", undefined, { class: "system-docker-stamp" });
   const containers = element("ul", undefined, { class: "system-list" });
   docker.append(dockerStamp, containers);
   docker.hidden = true;
-  panel.append(header, live, services, docker);
+  const incident = disclosure("");
+  const incidentTitle = element("span");
+  incident.querySelector("summary")!.append(incidentTitle);
+  const incidentBody = element("div", undefined, { class: "system-incident" });
+  incident.append(incidentBody);
+  incident.hidden = true;
+  body.append(services, incident, docker);
+  panel.append(header, live, body);
+
+  function renderIncident(value: SystemIncident | null | undefined): void {
+    incident.hidden = !value;
+    if (!value) {
+      incident.open = false;
+      incidentBody.replaceChildren();
+      return;
+    }
+    incidentTitle.textContent = value.active ? "Текущий инцидент" : "Последний инцидент";
+    const events = element("ul");
+    for (const { service, check } of value.events) {
+      events.append(element("li", `${service} · ${CHECKS[check] ?? check}`));
+    }
+    incidentBody.replaceChildren(
+      element("p", `Обнаружен ${TIME.format(new Date(value.started_at))}`, { class: "muted" }),
+      events,
+    );
+    const diagnosis = value.diagnosis;
+    if (!diagnosis) {
+      const message = value.active
+        ? DIAGNOSIS_STATE[value.state]
+        : "Инцидент закрыт. Разбор недоступен.";
+      incidentBody.append(element("p", message, { role: "status" }));
+      return;
+    }
+    const steps = element("ol");
+    for (const step of diagnosis.next_steps) steps.append(element("li", step));
+    incidentBody.append(
+      element("h3", "Разбор Caila"),
+      element("p", diagnosis.summary),
+      element("h4", "Вероятная причина"),
+      element("p", diagnosis.likely_cause),
+      element("h4", "Что проверить"),
+      steps,
+    );
+  }
 
   function render(status: SystemStatus): void {
-    stamp.textContent = `Проверено ${TIME.format(new Date(status.checked_at))}`;
-    services.replaceChildren(...SERVICES.map(([id, name, caption]) =>
-      statusRow(name, caption, AVAILABILITY[status.services[id]])));
+    const alert = status.incident?.active || Object.values(status.services).includes("down");
+    stamp.textContent = `${alert ? "Требуется внимание" : "Проверено"} · ${TIME.format(new Date(status.checked_at))}`;
+    stamp.dataset.tone = alert ? "warn" : "quiet";
+    services.replaceChildren(...SERVICES.flatMap(([id, name, caption]) => {
+      const availability = status.services[id];
+      return availability ? [statusRow(name, caption, AVAILABILITY[availability])] : [];
+    }));
+    renderIncident(status.incident);
     docker.hidden = false;
     const state = status.containers;
+    runtime.textContent = state.source === "kubernetes" ? "Контейнеры Kubernetes" : "Контейнеры Docker";
     if (state.state !== "available") {
       count.textContent = "Нет данных";
       count.dataset.tone = "quiet";
@@ -93,32 +174,48 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
       ? `Снимок ${TIME.format(new Date(state.checked_at))}`
       : "В проекте нет контейнеров.";
     containers.replaceChildren(...rows.map(({ container, indicator }) =>
-      statusRow(container.service, container.name, indicator)));
+      statusRow(container.service,
+        container.reason ? `${container.name} · ${CHECKS[container.reason] ?? container.reason}` : container.name,
+        indicator)));
   }
 
-  let loaded = false;
-  async function load(): Promise<void> {
+  let loadedAt = 0;
+  let timer: ReturnType<typeof setTimeout>;
+  function schedule(): void {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (panel.isConnected && !panel.closest("[hidden]") && !document.hidden) void load(false);
+    }, 15_000);
+  }
+  async function load(interactive = true): Promise<void> {
     if (refresh.disabled) return;
     refresh.disabled = true;
-    live.textContent = loaded ? "Обновляем состояние…" : "";
+    live.textContent = loadedAt && interactive ? "Обновляем состояние…" : "";
     try {
       render(await api.systemStatus());
-      loaded = true;
+      loadedAt = Date.now();
       live.textContent = "";
     } catch (error) {
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
         accessLost();
       } else {
-        if (!loaded) stamp.textContent = "Нет данных";
-        live.textContent = loaded
+        if (!loadedAt) stamp.textContent = "Нет данных";
+        live.textContent = loadedAt
           ? "Не удалось обновить. Показаны результаты предыдущей проверки."
           : "Не удалось получить состояние. Попробуйте обновить.";
       }
     } finally {
       refresh.disabled = false;
+      schedule();
     }
   }
 
   refresh.onclick = () => void load();
-  return { panel, open: () => { if (!loaded) void load(); } };
+  return {
+    panel,
+    open: () => {
+      if (Date.now() - loadedAt > 15_000) void load(false);
+      else schedule();
+    },
+  };
 }

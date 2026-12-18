@@ -349,12 +349,12 @@ input[type="range"] { width: 100%; min-height: 32px; margin: 0; accent-color: va
 }
 .system-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px;
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
   align-items: center;
   gap: 8px;
   padding-block: 14px;
 }
-.system-refresh { display: grid; place-items: center; padding: 0; background: var(--field); }
+.system-refresh, .system-toggle { display: grid; place-items: center; padding: 0; background: var(--field); }
 .system-heading p, .system-docker-stamp {
   margin-top: 4px;
   color: var(--muted);
@@ -393,7 +393,12 @@ input[type="range"] { width: 100%; min-height: 32px; margin: 0; accent-color: va
 .system-status [data-tone="warn"] { color: light-dark(#85510f, #f3cb85); }
 .system-status [data-tone="bad"] { color: var(--error); }
 .system-status [data-tone="quiet"] { color: var(--muted); }
-.system-status summary { grid-template-columns: minmax(min-content, 1fr) minmax(0, .9fr) 12px; gap: 8px; overflow-wrap: normal; }
+.system-containers summary { grid-template-columns: minmax(min-content, 1fr) minmax(0, .9fr) 12px; gap: 8px; overflow-wrap: normal; }
+.system-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.system-incident { display: grid; gap: .55rem; padding-block: 4px 14px; }
+.system-incident ul, .system-incident ol { margin: 0; padding-inline-start: 1.25rem; }
+.system-incident p, .system-incident li { overflow-wrap: anywhere; }
+.system-incident h3, .system-incident h4 { margin: 0; font-size: .9rem; }
 .system-container-count { font-size: .75rem; text-align: right; }
 .system-docker-stamp { margin-block: 0 10px; }
 .system-message { margin-bottom: 10px; }

@@ -51,14 +51,25 @@ export interface ContainerStatus {
   state: "created" | "running" | "paused" | "restarting" | "exited" | "dead" | "removing" | "unknown";
   health: "healthy" | "unhealthy" | "starting" | null;
   completed: boolean;
+  reason?: string;
+}
+
+export interface SystemIncident {
+  started_at: string;
+  active: boolean;
+  events: { service: string; check: string }[];
+  state: "pending" | "ready" | "unavailable" | "disabled";
+  diagnosis?: { summary: string; likely_cause: string; next_steps: string[] };
 }
 
 export interface SystemStatus {
   checked_at: string;
-  services: Record<"telegram" | "postgres" | "redis", Availability>;
-  containers:
+  services: Record<"telegram" | "postgres" | "redis", Availability> & { caila?: Availability };
+  incident?: SystemIncident | null;
+  containers: { source?: "kubernetes" } & (
     | { state: "available"; checked_at: string; items: ContainerStatus[] }
-    | { state: "disabled" | "unavailable" };
+    | { state: "disabled" | "unavailable" }
+  );
 }
 
 export type AccessRole = "user" | "admin";

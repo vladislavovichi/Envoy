@@ -332,6 +332,7 @@ async function start(root: HTMLElement): Promise<void> {
     if (document.hidden) return;
     void checkAdmin();
     if (selected === editor) void openEditor();
+    if (selected === adminPanel) openAdmin?.();
   });
 }
 
