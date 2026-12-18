@@ -83,6 +83,12 @@ class OwnerViewStore(Protocol):
     async def set_summary_topic(self, owner: OwnerId, thread_id: int) -> None: ...
 
 
+@dataclass(frozen=True)
+class BusinessChatProfile:
+    username: str | None = None
+    first_name: str | None = None
+
+
 class BusinessConnectionRepository(Protocol):
     async def upsert(self, connection: BusinessConnection) -> None: ...
     async def insert_if_missing(self, connection: BusinessConnection) -> None: ...
@@ -93,10 +99,17 @@ class BusinessConnectionRepository(Protocol):
     ) -> BusinessConnection | None: ...
 
     async def touch_chat(
-        self, connection_id: str, chat_id: int, at: datetime | None, *, username: str | None = None
+        self,
+        connection_id: str,
+        chat_id: int,
+        at: datetime | None,
+        *,
+        username: str | None = None,
+        first_name: str | None = None,
     ) -> None: ...
     async def last_incoming_at(self, connection_id: str, chat_id: int) -> datetime | None: ...
     async def chat_username(self, connection_id: str, chat_id: int) -> str | None: ...
+    async def chat_profile(self, connection_id: str, chat_id: int) -> BusinessChatProfile: ...
 
 
 class UpdateLedger(Protocol):

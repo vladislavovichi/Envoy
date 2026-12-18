@@ -1,7 +1,7 @@
 import { ApiError, type ApiClient, type Meeting } from "./api";
 import { calendarDay, dayChoices, weekStart } from "./schedule";
 import { icon } from "./icons";
-import { button, element } from "./dom";
+import { button, element, playGlint } from "./dom";
 import { webApp } from "./telegram";
 
 function day(value: string, timeZone: string): string {
@@ -48,11 +48,20 @@ function card(
   cancel: () => void, setReminder: (enabled: boolean) => Promise<string | null>,
 ): HTMLElement {
   const item = element("article", undefined, { class: featured ? "hero" : "meeting-card" });
-  const details = element("details");
-  const row = element("summary");
-  const title = element("strong", event.title || event.place || "Встреча");
+  const title = event.title || event.place || "Встреча";
   const start = element("time", time(event.start, zone), { datetime: event.start });
-  const info = element("small", undefined, { class: "meeting-meta" });
+  const duration = event.end ? `${Math.round((Date.parse(event.end) - Date.parse(event.start)) / 60000)} мин` : "";
+  const meta = element("p", undefined, { class: "meeting-meta" });
+  if (!featured) meta.append(start);
+  if (duration) meta.append(element("span", duration));
+  const copy = element("div", undefined, { class: "meeting-copy" });
+  if (featured) {
+    copy.append(element("p", dateLabel(event.start, zone, now).join(", "), { class: "hero-date" }), start);
+  }
+  copy.append(element(featured ? "h2" : "h3", title), meta);
+
+  const contact: Node[] = [];
+  if (event.first_name) contact.push(element("span", event.first_name));
   if (event.username) {
     const url = `https://t.me/${encodeURIComponent(event.username)}`;
     const link = element("a", `@${event.username}`, { href: url });
@@ -63,50 +72,72 @@ function card(
         app.openTelegramLink(url);
       }
     };
-    info.append(link);
+    contact.push(link);
   }
-  const chat = element("span", `ID чата ${event.chat_id}`);
-  info.append(chat);
-  const indicators = element("span", undefined, { class: "meeting-indicators" });
-  indicators.append(icon("chevron", 16));
-  if (featured) {
-    const date = element("span", dateLabel(event.start, zone, now).join(" · "), { class: "hero-date" });
-    date.prepend(icon("calendar", 17));
-    if (event.end) chat.append(` · ${Math.round((Date.parse(event.end) - Date.parse(event.start)) / 60000)} мин`);
-    row.append(date, start, title, info, indicators);
-  } else {
-    if (event.end) start.append(element("small", time(event.end, zone)));
-    const timing = element("span", undefined, { class: "meeting-timing" });
-    const text = element("span");
-    timing.append(start, indicators);
-    text.append(title, info);
-    row.append(timing, text);
-  }
-  details.append(row, element("p", meetingTimes(event.start, event.end, zone)));
-  if (event.title && event.place) details.append(element("p", event.place));
-  const reminder = element("p");
-  details.append(reminder);
-
+  const reminder = element("span");
   const bell = button("", "meeting-control meeting-bell");
   bell.append(icon("bell", 20));
   bell.setAttribute("aria-label", "Напоминание о встрече");
-  const cancelButton = button("", "meeting-control meeting-cancel");
-  cancelButton.append(icon("calendarCancel", 19));
-  cancelButton.setAttribute("aria-label", "Отменить встречу");
-  cancelButton.title = "Отменить встречу";
+  const cancelButton = button("Отменить встречу", "secondary error meeting-cancel");
+  cancelButton.prepend(icon("calendarCancel", 19));
   cancelButton.onclick = cancel;
-  const feedback = element("p", undefined, { class: "feedback meeting-feedback", role: "status" });
+
+  const detailId = `meeting-details-${event.id}`;
+  const detail = element("div", undefined, { id: detailId, class: "meeting-details", inert: "" });
+  const clip = element("div", undefined, { class: "meeting-details-clip" });
+  const details = element("div", undefined, { class: "meeting-details-content" });
+  const facts = element("dl", undefined, { class: "meeting-facts" });
+
+  function fact(label: string, symbol: Parameters<typeof icon>[0], ...value: (Node | string)[]): HTMLElement {
+    const row = element("div", undefined, { class: "meeting-fact" });
+    const badge = element("span", undefined, { class: "meeting-fact-icon", "aria-hidden": "true" });
+    badge.append(icon(symbol, 17));
+    const term = element("dt", label);
+    term.prepend(badge);
+    const description = element("dd");
+    description.append(...value);
+    row.append(term, description);
+    return row;
+  }
+
+  facts.append(fact("Время", "clock", meetingTimes(event.start, event.end, zone)));
+  if (event.title && event.place) facts.append(fact("Место", "pin", event.place));
+  if (contact.length) facts.append(fact("Участник", "person", ...contact));
+  const options = element("div", undefined, { class: "meeting-options" });
+  const notifications = element("dl", undefined, { class: "meeting-facts" });
+  notifications.append(fact("Напоминание в боте", "bell", reminder));
+  options.append(notifications, cancelButton);
+  details.append(facts, options);
+  clip.append(details);
+  detail.append(clip);
+
+  const expand = button("", "meeting-control meeting-expand");
+  expand.append(icon("chevron", 20));
+  expand.setAttribute("aria-label", `Детали встречи: ${title}`);
+  expand.setAttribute("aria-controls", detailId);
+  expand.setAttribute("aria-expanded", "false");
+  expand.onclick = () => {
+    const open = detail.inert;
+    expand.setAttribute("aria-expanded", String(open));
+    detail.inert = !open;
+    if (open) playGlint(item);
+  };
   const controls = element("div", undefined, { class: "meeting-controls" });
-  controls.append(bell, cancelButton);
-  item.append(details, controls, feedback);
+  controls.append(bell, expand);
+  const row = element("div", undefined, { class: "meeting-row" });
+  row.append(copy, controls);
+  const feedback = element("p", undefined, { class: "feedback meeting-feedback", role: "status" });
+  item.append(row, detail, feedback);
 
   function showReminder(): void {
     bell.disabled = !event.reminder_available;
     bell.setAttribute("aria-pressed", String(Boolean(event.reminder)));
     reminder.textContent = event.reminder
-      ? `Напоминание в боте · ${day(event.reminder, zone)} ${time(event.reminder, zone)}`
+      ? `${day(event.reminder, zone)} · ${time(event.reminder, zone)}`
+      : event.reminder_available ? "Выключено" : "Недоступно";
+    bell.title = event.reminder
+      ? `Напоминание в боте · ${reminder.textContent}`
       : event.reminder_available ? "Напоминание выключено" : "Нет запланированного напоминания";
-    bell.title = reminder.textContent;
   }
 
   bell.onclick = async () => {
@@ -140,17 +171,18 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
   refresh.setAttribute("aria-label", "Обновить встречи");
   refresh.append(icon("refresh", 19));
   const header = element("div", undefined, { class: "agenda-title" });
-  const heading = element("div");
   const actions = element("div", undefined, { class: "agenda-actions" });
-  const add = button("", "primary");
-  add.append(icon("plus"));
+  const add = button("Задать условия", "primary glass-button agenda-add");
   add.setAttribute("aria-label", "Задать условия встречи");
-  add.onclick = edit;
+  add.onclick = openEditor;
+  const quickAdd = button("", "primary glass-button agenda-quick-add");
+  quickAdd.append(icon("plus", 28));
+  quickAdd.setAttribute("aria-label", "Задать условия встречи");
+  quickAdd.onclick = openEditor;
   const status = element("p", undefined, { class: "muted", role: "status" });
-  heading.append(element("h1", "Мои встречи"), status);
   actions.append(refresh, add);
-  header.append(heading, actions);
-  const body = element("div");
+  header.append(element("h1", "Мои встречи"), actions, status);
+  const body = element("div", undefined, { class: "agenda-layout" });
   const dialog = element("dialog", undefined, { class: "confirmation meeting-confirmation", "aria-labelledby": "meeting-cancel-title" });
   const dialogContent = element("div", undefined, { class: "dialog-content" });
   const details = element("p");
@@ -173,6 +205,19 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
   let week: Week = "all";
   let events: Meeting[] = [];
   let zone = "UTC";
+  let openingEditor = false;
+
+  function openEditor(): void {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      edit();
+    } else if (!openingEditor) {
+      openingEditor = true;
+      window.setTimeout(() => {
+        openingEditor = false;
+        if (!panel.hidden) edit();
+      }, 240);
+    }
+  }
 
   function showCount(): void {
     status.textContent = `Всего встреч · ${events.length} · ${zone}`;
@@ -228,6 +273,24 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
     keep.focus();
   }
 
+  const filters = element("div", undefined, { class: "week-filter", role: "group", "aria-label": "Период" });
+  const filterButtons = new Map<Week, HTMLButtonElement>();
+  for (const [key, label] of [["all", "Все"], ["this", "Эта неделя"], ["next", "Следующая"]] as const) {
+    const tab = button(label, "text-button");
+    tab.setAttribute("aria-pressed", String(key === week));
+    tab.onclick = () => {
+      if (week === key) return;
+      filterButtons.get(week)?.setAttribute("aria-pressed", "false");
+      week = key;
+      tab.setAttribute("aria-pressed", "true");
+      render();
+    };
+    filterButtons.set(key, tab);
+    filters.append(tab);
+  }
+  filters.hidden = true;
+  header.after(filters);
+
   function render(): void {
     const now = new Date();
     const [first, ...rest] = filterMeetings(events, zone, week, now);
@@ -236,26 +299,17 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
       () => confirmCancellation(event),
       async enabled => (await mutate(() => api.setMeetingReminder(event.id, enabled))).reminder,
     );
+    filters.hidden = false;
     body.replaceChildren();
-    if (first) body.append(meetingCard(first, true));
-    const filters = element("div", undefined, { class: "week-filter", role: "group", "aria-label": "Период" });
-    for (const [key, label] of [["this", "Эта неделя"], ["next", "Следующая"], ["all", "Все"]] as const) {
-      const tab = button(label, "text-button");
-      tab.setAttribute("aria-pressed", String(key === week));
-      tab.onclick = () => {
-        week = key;
-        render();
-        body.querySelector<HTMLButtonElement>('.week-filter [aria-pressed="true"]')?.focus({ preventScroll: true });
-      };
-      filters.append(tab);
-    }
-    body.append(filters);
     if (!first) {
-      body.append(element("p", "В этот период встреч пока нет.", { class: "notice" }));
-      const create = button("Задать условия встречи", "text-button");
-      create.onclick = edit;
-      body.append(create);
+      body.append(element("p", "В этот период встреч пока нет.", { class: "notice agenda-empty" }));
+      return;
     }
+    body.append(meetingCard(first, true));
+    if (!rest.length) return;
+    const agenda = element("div", undefined, { class: "agenda-list" });
+    body.append(agenda);
+    const featuredDay = dayChoices(zone, new Date(first.start))[0];
     let previous = "";
     let group = element("div");
     for (const event of rest) {
@@ -263,9 +317,10 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
       if (previous !== key) {
         const [label, date] = dateLabel(event.start, zone, now);
         const heading = element("h2", label);
+        heading.classList.toggle("agenda-same-day", key === featuredDay);
         heading.append(element("small", date));
         group = element("div", undefined, { class: "agenda-group" });
-        body.append(heading, group);
+        agenda.append(heading, group);
         previous = key;
       }
       group.append(meetingCard(event, false));
@@ -287,7 +342,10 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
     } catch (error) {
       if (current !== revision) return;
       const statusCode = error instanceof ApiError ? error.status : null;
-      if (statusCode === 401 || statusCode === 403) body.replaceChildren();
+      if (statusCode === 401 || statusCode === 403) {
+        filters.hidden = true;
+        body.replaceChildren();
+      }
       if (statusCode === 401) {
         status.textContent = "Откройте Mini App заново из Telegram.";
       } else if (statusCode === 403) {
@@ -306,5 +364,5 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !panel.hidden) void load();
   });
-  return { panel, load };
+  return { panel, quickAdd, load };
 }

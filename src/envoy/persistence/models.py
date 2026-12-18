@@ -99,6 +99,7 @@ class BusinessChatRow(Base):
     chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     last_incoming_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     username: Mapped[str | None] = mapped_column(String(32))
+    first_name: Mapped[str | None] = mapped_column(String(160))
 
 
 class ProcessedUpdateRow(Base):

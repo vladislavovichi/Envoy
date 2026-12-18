@@ -90,6 +90,13 @@ def _private_chat_username(chat: dict[str, Any]) -> str | None:
     return None
 
 
+def _private_chat_first_name(chat: dict[str, Any]) -> str | None:
+    name = chat.get("first_name")
+    if chat.get("type") == "private" and isinstance(name, str):
+        return name.strip()[:160] or None
+    return None
+
+
 def _widget_query(update_id: int, query: dict[str, Any], received_at: datetime) -> Update:
     chat = query.get("chat") or {}
     kind = query.get("type") or {}
@@ -196,6 +203,7 @@ def _map(raw: dict[str, Any], received_at: datetime) -> Update:
                 edited=edited,
                 done_task_ids=tuple(int(task) for task in done),
                 chat_username=_private_chat_username(message["chat"]),
+                chat_first_name=_private_chat_first_name(message["chat"]),
                 **_message_fields(message),
             )
     callback = raw.get("callback_query")

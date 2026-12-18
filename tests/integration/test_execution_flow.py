@@ -19,7 +19,10 @@ async def agreed(*, legacy: bool = False, minutes_before: int = 120):
     await harness.counterpart("привет", IntentWire(kind="unclear"))
     await harness.owner_in_chat("/envoy")
     await harness.counterpart(
-        "офис в 9", propose(SLOTS[0].isoformat(), "office"), chat_username="meeting_peer"
+        "офис в 9",
+        propose(SLOTS[0].isoformat(), "office"),
+        chat_username="meeting_peer",
+        chat_first_name="Анна",
     )
     if legacy:
         steps = harness.pipeline.steps
@@ -222,6 +225,7 @@ async def test_meeting_controls_are_private_and_cancel_notifies_counterpart(
                     "place": "office",
                     "chat_id": COUNTERPART,
                     "username": "meeting_peer",
+                    "first_name": "Анна",
                     "reminder": reminder_at.isoformat(),
                     "reminder_available": True,
                 }
@@ -231,6 +235,7 @@ async def test_meeting_controls_are_private_and_cancel_notifies_counterpart(
             [meeting] = (await res.json())["meetings"]
             assert meeting["chat_id"] == COUNTERPART
             assert "username" not in meeting
+            assert meeting["first_name"] == "Анна"
         for user, code in ((999, 404), (OWNER_USER, 200)):
             async with client.patch(
                 reminder_url, headers=headers(user), json={"enabled": False}
