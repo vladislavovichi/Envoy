@@ -3,7 +3,37 @@ import type { DraftStore } from "./draft";
 import { button, disclosure, element, field } from "./editor";
 import type { TelegramStore } from "./storage";
 
-export function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => void) {
+export function adminConfiguration(api: ApiClient, accessLost: () => void) {
+  const placeholder = element("div", undefined, { class: "admin-configuration", hidden: "" });
+  const message = element("p", undefined, { class: "notice", role: "status" });
+  const retry = button("Повторить");
+  placeholder.append(message, retry);
+
+  async function load(): Promise<void> {
+    if (!placeholder.isConnected || retry.disabled) return;
+    placeholder.hidden = false;
+    retry.hidden = retry.disabled = true;
+    message.textContent = "Загружаем настройки…";
+    try {
+      const { settings, metrics } = adminPanels(api, await api.adminSettings(), accessLost);
+      placeholder.replaceWith(settings, metrics);
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        accessLost();
+      } else {
+        message.textContent = "Не удалось загрузить настройки бота.";
+        retry.hidden = false;
+      }
+    } finally {
+      retry.disabled = false;
+    }
+  }
+
+  retry.onclick = () => void load();
+  return { placeholder, load };
+}
+
+function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => void) {
   const settings = disclosure("Настройки бота");
   const metrics = disclosure("Метрики");
   const status = element("p", undefined, { class: "notice", role: "status" });

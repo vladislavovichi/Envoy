@@ -43,6 +43,24 @@ export interface AdminSettings extends SummarySettings {
   grafana_url: string | null;
 }
 
+export type Availability = "up" | "down" | "disabled";
+
+export interface ContainerStatus {
+  name: string;
+  service: string;
+  state: "created" | "running" | "paused" | "restarting" | "exited" | "dead" | "removing" | "unknown";
+  health: "healthy" | "unhealthy" | "starting" | null;
+  completed: boolean;
+}
+
+export interface SystemStatus {
+  checked_at: string;
+  services: Record<"telegram" | "postgres" | "redis", Availability>;
+  containers:
+    | { state: "available"; checked_at: string; items: ContainerStatus[] }
+    | { state: "disabled" | "unavailable" };
+}
+
 export type AccessRole = "user" | "admin";
 
 type Subscription =
@@ -73,8 +91,8 @@ export class ApiClient {
     private readonly fetchImpl: Fetch,
   ) {}
 
-  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const response = await this.fetchImpl(`${this.base}${path}`, {
+  private send(path: string, init: RequestInit): Promise<Response> {
+    return this.fetchImpl(`${this.base}${path}`, {
       ...init,
       headers: {
         "Content-Type": "application/json",
@@ -82,6 +100,10 @@ export class ApiClient {
         ...(init.headers ?? {}),
       },
     });
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const response = await this.send(path, init);
     const json: unknown = await response.json().catch(() => null);
     const body = json !== null && typeof json === "object" && !Array.isArray(json)
       ? json as Record<string, unknown>
@@ -117,6 +139,15 @@ export class ApiClient {
 
   adminSettings(): Promise<AdminSettings> {
     return this.request("/miniapp/admin/settings", { cache: "no-store" });
+  }
+
+  async checkAdmin(): Promise<void> {
+    const response = await this.send("/miniapp/admin/status", { method: "HEAD", cache: "no-store" });
+    if (!response.ok) throw new ApiError(response.status, response.statusText);
+  }
+
+  systemStatus(): Promise<SystemStatus> {
+    return this.request("/miniapp/admin/status", { cache: "no-store" });
   }
 
   adminUsers(granted: boolean, query: string, after: number, role: AccessRole): Promise<{ users: DirectoryUser[]; more: boolean }> {
