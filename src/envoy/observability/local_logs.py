@@ -28,7 +28,9 @@ class LocalLogs:
     def grafana_configured(self) -> bool:
         return bool(self._grafana_password)
 
-    def _run(self, *args: str, grafana: bool = False, targets: dict[str, str] | None = None) -> str:
+    def _run(
+        self, *args: str, grafana: bool = False, overrides: dict[str, str] | None = None
+    ) -> str:
         project = f"{self._project}-grafana" if grafana else self._project
         filename = "grafana.compose.yaml" if grafana else "logging.compose.yaml"
         command = [
@@ -54,8 +56,8 @@ class LocalLogs:
                 "GRAFANA_ROOT_URL": self._grafana_url,
                 "GRAFANA_COOKIE_SECURE": str(self._grafana_url.startswith("https://")).lower(),
             }
-        if targets is not None:
-            env |= targets
+        if overrides is not None:
+            env |= overrides
         try:
             return subprocess.run(
                 command,
@@ -71,9 +73,14 @@ class LocalLogs:
             raise ValueError("Docker Compose timed out.") from None
         except subprocess.CalledProcessError as exc:
             detail = exc.stderr.strip()
-            if grafana and self._grafana_password:
-                detail = detail.replace(self._grafana_password, "***")
+            if grafana:
+                detail = self._redact_grafana_password(detail)
             raise ValueError(f"Docker Compose failed: {detail}") from None
+
+    def _redact_grafana_password(self, text: str) -> str:
+        if self._grafana_password:
+            return text.replace(self._grafana_password, "***")
+        return text
 
     def start(self) -> None:
         self._log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -95,14 +102,41 @@ class LocalLogs:
             "ENVOY_CAILA_METRICS_TARGET": f"{host}:{metrics.caila_metrics_port}",
         }
 
+    def _grafana_configs(self) -> dict[str, str]:
+        directory = Path(__file__).with_name("grafana")
+        files = {
+            "LOKI": "envoy-loki.yaml",
+            "PROMETHEUS": "envoy-prometheus.yaml",
+            "DASHBOARDS": "envoy-dashboards.yaml",
+            "LOGS": "envoy-logs.json",
+            "CAILA": "envoy-caila.json",
+            "REDIS": "envoy-redis.json",
+            "POSTGRES": "envoy-postgres.json",
+        }
+        configs = {
+            f"ENVOY_GRAFANA_CONFIG_{name}": (directory / filename).read_text(encoding="utf-8")
+            for name, filename in files.items()
+        }
+        fingerprint = sha256("\0".join(configs.values()).encode()).hexdigest()
+        return configs | {"ENVOY_GRAFANA_CONFIG_HASH": fingerprint}
+
     def start_grafana(self, *, restarting: bool = False) -> None:
         if not self.grafana_configured:
             raise ValueError("Set GRAFANA_ADMIN_PASSWORD in .env or in the environment.")
-        targets = self._prometheus_targets()
+        overrides = self._prometheus_targets() | self._grafana_configs()
         if restarting:
             self.stop(grafana=True)
         self.start()
-        self._run("up", "--wait", "--wait-timeout", "90", grafana=True, targets=targets)
+        try:
+            self._run("up", "--wait", "--wait-timeout", "90", grafana=True, overrides=overrides)
+        except ValueError as exc:
+            try:
+                logs = self.grafana_logs().strip()
+            except OSError, ValueError:
+                logs = ""
+            if logs:
+                raise ValueError(f"{exc}\nGrafana logs:\n{logs}") from None
+            raise
 
     def stop(self, *, volumes: bool = False, grafana: bool = False) -> None:
         self._run(*(("down", "--volumes") if volumes else ("stop",)), grafana=grafana)
@@ -112,4 +146,5 @@ class LocalLogs:
         return status.strip() or "stopped (no container)"
 
     def grafana_logs(self) -> str:
-        return self._run("logs", "--no-color", "--tail", "100", "grafana", grafana=True)
+        logs = self._run("logs", "--no-color", "--tail", "100", "grafana", grafana=True)
+        return self._redact_grafana_password(logs)

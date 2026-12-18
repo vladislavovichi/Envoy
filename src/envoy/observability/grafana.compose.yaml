@@ -4,6 +4,8 @@ services:
     network_mode: host
     restart: unless-stopped
     stop_grace_period: 30s
+    labels:
+      envoy.grafana.config-hash: ${ENVOY_GRAFANA_CONFIG_HASH:-}
     environment:
       GF_SERVER_HTTP_ADDR: '127.0.0.1'
       GF_SERVER_HTTP_PORT: ${GRAFANA_PORT:-8081}
@@ -65,19 +67,19 @@ volumes:
 
 configs:
   grafana-loki:
-    file: ./grafana/envoy-loki.yaml
+    environment: ENVOY_GRAFANA_CONFIG_LOKI
   grafana-prometheus:
-    file: ./grafana/envoy-prometheus.yaml
+    environment: ENVOY_GRAFANA_CONFIG_PROMETHEUS
   grafana-dashboards:
-    file: ./grafana/envoy-dashboards.yaml
+    environment: ENVOY_GRAFANA_CONFIG_DASHBOARDS
   grafana-envoy-logs:
-    file: ./grafana/envoy-logs.json
+    environment: ENVOY_GRAFANA_CONFIG_LOGS
   grafana-envoy-caila:
-    file: ./grafana/envoy-caila.json
+    environment: ENVOY_GRAFANA_CONFIG_CAILA
   grafana-envoy-redis:
-    file: ./grafana/envoy-redis.json
+    environment: ENVOY_GRAFANA_CONFIG_REDIS
   grafana-envoy-postgres:
-    file: ./grafana/envoy-postgres.json
+    environment: ENVOY_GRAFANA_CONFIG_POSTGRES
   prometheus:
     content: |
       global:

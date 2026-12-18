@@ -5,6 +5,7 @@ import tomllib
 from importlib.metadata import version
 from stat import S_IMODE
 
+import pytest
 from dotenv import dotenv_values
 from sqlalchemy import make_url
 from typer.testing import CliRunner
@@ -526,6 +527,32 @@ def test_grafana_lifecycle_uses_installation_logs_and_metrics(tmp_path, monkeypa
         (grafana, ["up", "--wait", "--wait-timeout", "90"]),
         (grafana, ["down", "--volumes"]),
     ]
+
+
+@pytest.mark.parametrize("logs_available", [True, False])
+def test_grafana_restart_reports_startup_failure(tmp_path, monkeypatch, logs_available):
+    monkeypatch.chdir(tmp_path)
+    password = "example-grafana-password"
+    monkeypatch.setenv("GRAFANA_ADMIN_PASSWORD", password)
+
+    def docker(command, **kwargs):
+        action = command[8:]
+        if action[:2] == ["up", "--wait"]:
+            raise subprocess.CalledProcessError(1, command, stderr="container grafana is unhealthy")
+        if action[0] == "logs":
+            assert action == ["logs", "--no-color", "--tail", "100", "grafana"]
+            if not logs_available:
+                raise subprocess.CalledProcessError(1, command, stderr="no container")
+            return subprocess.CompletedProcess(command, 0, stdout=f"startup error {password}\n")
+        return subprocess.CompletedProcess(command, 0, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    result = CliRunner().invoke(app, ["restart", "grafana"])
+
+    assert result.exit_code == 1, result.output
+    assert "container grafana is unhealthy" in result.output
+    assert ("Grafana logs:\nstartup error ***" in result.output) == logs_available
+    assert password not in result.output
 
 
 def test_cli_manages_local_redis(tmp_path, monkeypatch):
