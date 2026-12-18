@@ -219,6 +219,7 @@ class SessionFlow:
                     now=now,
                     bookings=self._meeting_bookings,
                     session=identity,
+                    use_snapshot=True,
                 )
             except CalendarUnavailable:
                 await steps.sender.send_message(

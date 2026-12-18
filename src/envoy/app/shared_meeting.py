@@ -375,6 +375,7 @@ class SharedMeetingFlow:
             now=now,
             bookings=self._bookings,
             session=session,
+            use_snapshot=session is None,
         )
 
     async def _select(

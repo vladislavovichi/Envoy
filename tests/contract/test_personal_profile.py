@@ -8,7 +8,7 @@ import aiohttp
 from envoy.app.meeting_preferences import InMemoryMeetingPreferences
 from envoy.app.miniapp import OwnerApi, b64, sign_init_data, unb64
 from envoy.app.owner_signing import InMemoryOwnerSigningStore
-from envoy.app.personal_calendar import InMemoryCalendarLinks, YandexCalendar
+from envoy.app.personal_calendar import CalendarSync, InMemoryCalendarLinks, YandexCalendar
 from envoy.app.personal_plan import InMemorySubscriptions, PersonalAccess
 from envoy.crypto.aead import ContentCipher
 from envoy.crypto.keys import SigningKey
@@ -56,9 +56,13 @@ async def test_calendar_api_is_private_and_requires_a_subscription(aiohttp_serve
         agent_id=AgentId(UUID(int=9)),
         bot_id=501,
         access=access,
-        calendar_links=links,
+        calendar_links=CalendarSync(links, mandates, access.clock),
     )
-    mocker.patch.object(YandexCalendar, "busy", return_value=frozenset())
+    mocker.patch.object(
+        YandexCalendar,
+        "_report",
+        return_value=(200, "BEGIN:VCALENDAR\nBEGIN:VFREEBUSY\nEND:VFREEBUSY\nEND:VCALENDAR"),
+    )
     server = await aiohttp_server(api.app())
     path = server + "/miniapp/profile/calendar"
     async with aiohttp.ClientSession() as client:
@@ -76,6 +80,12 @@ async def test_calendar_api_is_private_and_requires_a_subscription(aiohttp_serve
             assert await response.json() == {"connected": True}
         async with client.get(path, headers=headers(1)) as response:
             assert await response.json() == {"connected": False}
+        async with client.post(path + "/sync", headers=headers(1)) as response:
+            assert response.status == 409
+        async with client.post(path + "/sync", headers=headers(2)) as response:
+            assert await response.json() == {"connected": True, "checked_at": NOW.isoformat()}
+        async with client.get(path, headers=headers(2)) as response:
+            assert await response.json() == {"connected": True, "checked_at": NOW.isoformat()}
         async with client.delete(path, headers=headers(2)) as response:
             assert await response.json() == {"connected": False}
     assert await links.get(owner_for_user(2)) is None

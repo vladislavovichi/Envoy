@@ -1,6 +1,6 @@
 import json
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -18,6 +18,11 @@ class PgCalendarLinks:
         self._sessions = sessions
         self._cipher = cipher
         self._key = key
+
+    async def owners(self) -> tuple[OwnerId, ...]:
+        async with self._sessions() as session:
+            owners = await session.scalars(select(CalendarLinkRow.owner_id))
+            return tuple(OwnerId(owner) for owner in owners)
 
     async def get(self, owner: OwnerId) -> YandexCalendar | None:
         async with self._sessions() as session:

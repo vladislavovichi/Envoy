@@ -25,6 +25,7 @@ from envoy.app.managed_bot_flow import (
 from envoy.app.miniapp import OwnerApi, miniapp_static_path
 from envoy.app.owner_view import OwnerView, TextOwnerView
 from envoy.app.payment_updates import PaymentUpdates
+from envoy.app.personal_calendar import CalendarSync
 from envoy.app.personal_plan import PersonalAccess
 from envoy.app.pipeline import (
     AgentWiring,
@@ -409,6 +410,7 @@ def _miniapp(
     rng: Rng,
     resources: Resources,
     summary_settings: SummarySettings,
+    calendar: CalendarSync,
 ) -> list[Callable[[], Awaitable[None]]]:
     if settings.miniapp_port is None or settings.bot_token is None:
         return []
@@ -430,7 +432,7 @@ def _miniapp(
         access=PersonalAccess(
             storage.subscriptions, settings.owner_ids, clock, storage.admin_invites
         ),
-        calendar_links=storage.calendar_links,
+        calendar_links=calendar,
         meeting_preferences=storage.meeting_preferences,
         summary_settings=summary_settings,
         summary_timezone=settings.default_timezone,
@@ -575,6 +577,8 @@ def build_application(
     )
     if redis_state is not None:
         resources.append(redis_state.close)
+    calendar = CalendarSync(storage.calendar_links, storage.mandates, clock)
+    resources.append(calendar.close)
     pipeline = assemble_pipeline(
         PipelineConfig(
             owner_ids=settings.owner_ids,
@@ -588,7 +592,7 @@ def build_application(
             meetings_url=_miniapp_view_url(settings, "meetings"),
             miniapp_url=settings.miniapp_url,
             subscriptions=storage.subscriptions,
-            calendar_links=storage.calendar_links,
+            calendar_links=calendar,
             calendar_url=(
                 f"{settings.miniapp_url}#calendar"
                 if settings.miniapp_port is not None
@@ -614,7 +618,7 @@ def build_application(
     if wiring is not None:
         pipeline.processor.disputes = wiring.disputes
     ticks: list[Callable[[datetime], Awaitable[None]]] = []
-    startup: list[Callable[[], Awaitable[None]]] = []
+    startup: list[Callable[[], Awaitable[None]]] = [calendar.start]
     if wiring is not None and wiring.deposits is not None:
         ticks.append(_deposit_tick(wiring.deposits))
         provider = wiring.deposits.provider
@@ -648,6 +652,7 @@ def build_application(
                 rng,
                 resources,
                 summary_settings,
+                calendar,
             ),
             *_telegram_startup(settings, pipeline, surface, raw_sender, signing_key),
             *startup,
