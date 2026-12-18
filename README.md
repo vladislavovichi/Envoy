@@ -23,7 +23,7 @@
 
 ## Быстрый старт
 
-Для CLI понадобятся Bash, `uv`, `curl`, `jq` и Docker с Compose v2. Для запуска бота подготовьте его токен, ваш числовой Telegram ID и API-ключ Caila.
+Envoy по умолчанию использует Docker Compose. Для CLI понадобятся Bash, `uv`, `curl`, `jq` и Docker с Compose v2. Для запуска бота подготовьте его токен, ваш числовой Telegram ID и API-ключ Caila.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/install.sh | bash
@@ -42,7 +42,7 @@ envoy status all
 | Раздел | Содержание |
 | --- | --- |
 | [Установка и обновление](docs/installation.md) | CLI, конфигурация, HTTPS и миграции |
-| [Kubernetes](docs/kubernetes.md) | Minikube, перенос данных, мониторинг и диагностика |
+| [Kubernetes](docs/kubernetes.md) | Дополнительный вариант установки, перенос данных и эксплуатация |
 | [Сценарии Telegram](docs/telegram.md) | Встречи, календарь, доступ, ключи и сделки между агентами |
 | [Эксплуатация](docs/operations.md) | Диагностика, восстановление подключения, логи и метрики |
 | [Архитектура](docs/architecture.md) | Поток обработки, границы ответственности, протокол и хранилища |
