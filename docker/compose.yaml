@@ -83,6 +83,7 @@ services:
     volumes:
       - postgres-password:/run/envoy-postgres:ro
       - caila-socket:/app/.envoy/caila:ro
+      - container-status:/run/envoy-status:ro
     command: [envoy, up, bot, --foreground]
     depends_on:
       migrate:
@@ -91,6 +92,24 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      container-status:
+        condition: service_started
+    restart: unless-stopped
+  container-status:
+    image: python:3.15.2-slim
+    command: [python, /run/collect_status.py]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - container-status:/run/envoy-status
+    configs:
+      - source: collect-status
+        target: /run/collect_status.py
     restart: unless-stopped
   prometheus:
     image: prom/prometheus:v3.13.7
@@ -137,6 +156,7 @@ volumes:
   postgres-password:
   caila-data:
   caila-socket:
+  container-status:
 configs:
   prometheus-config:
     file: docker/prometheus.yml
@@ -150,3 +170,5 @@ configs:
     file: docker/start-postgres.sh
   connect-postgres:
     file: docker/connect_postgres.py
+  collect-status:
+    file: docker/collect_status.py

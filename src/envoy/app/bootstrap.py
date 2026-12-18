@@ -47,6 +47,7 @@ from envoy.app.runtime import Runtime
 from envoy.app.settings import Settings
 from envoy.app.storage import Resources, Storage, stores_registry
 from envoy.app.summary_settings import SummarySettings
+from envoy.app.system_status import SystemStatus
 from envoy.crypto.aead import ContentCipher
 from envoy.crypto.keys import SigningKey
 from envoy.domain.ids import AgentId, SessionId
@@ -411,6 +412,7 @@ def _miniapp(
     resources: Resources,
     summary_settings: SummarySettings,
     calendar: CalendarSync,
+    system_status: SystemStatus,
 ) -> list[Callable[[], Awaitable[None]]]:
     if settings.miniapp_port is None or settings.bot_token is None:
         return []
@@ -437,6 +439,7 @@ def _miniapp(
         summary_settings=summary_settings,
         summary_timezone=settings.default_timezone,
         grafana_url=None if settings.grafana_url is None else str(settings.grafana_url),
+        system_status=system_status,
     )
     host, port = settings.miniapp_host, settings.miniapp_port
     static = miniapp_static_path(settings.miniapp_static)
@@ -653,6 +656,12 @@ def build_application(
                 resources,
                 summary_settings,
                 calendar,
+                SystemStatus(
+                    telegram=raw_sender.ping if isinstance(raw_sender, AiogramAdapter) else None,
+                    postgres=storage.check_database,
+                    redis=None if redis_state is None else redis_state.ping,
+                    containers=settings.docker_status_snapshot,
+                ),
             ),
             *_telegram_startup(settings, pipeline, surface, raw_sender, signing_key),
             *startup,

@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Awaitable
 from hashlib import sha256
 from typing import cast
 
@@ -84,6 +85,9 @@ class RedisDialogState:
 
     async def clear_input(self, owner: int) -> None:
         await self._redis.delete(self._meeting_input_key(owner))
+
+    async def ping(self) -> bool:
+        return await cast(Awaitable[bool], self._redis.ping())
 
     async def collect_metrics(self) -> None:
         try:

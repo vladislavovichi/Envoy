@@ -1,6 +1,7 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from envoy.app.admin_invites import AdminInvites, InMemoryAdminInvites
@@ -111,6 +112,7 @@ class Storage:
     admin_invites: AdminInvites
     meeting_preferences: MeetingPreferenceStore
     summary_settings: SummarySettingsStore
+    check_database: Callable[[], Awaitable[bool]] | None = None
 
 
 def stores_registry() -> Registry[Storage]:
@@ -163,6 +165,12 @@ def stores_registry() -> Registry[Storage]:
         observe_postgres(engine)
         resources.append(engine.dispose)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+        async def check_database() -> bool:
+            async with engine.connect() as connection:
+                result: object = await connection.scalar(text("SELECT 1"))
+                return result == 1
+
         master_key = bytes.fromhex(settings.master_key.get_secret_value())
         vault = PgKeyVault(sessions, master_key, cipher)
         store = PgJournalStore(sessions, vault)
@@ -195,6 +203,7 @@ def stores_registry() -> Registry[Storage]:
             admin_invites=PgAdminInvites(sessions),
             meeting_preferences=PgMeetingPreferences(sessions),
             summary_settings=PgSummarySettings(sessions),
+            check_database=check_database,
         )
 
     stores.register("memory", memory)

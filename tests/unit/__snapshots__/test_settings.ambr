@@ -19,6 +19,7 @@
     'caila_model',
     'database_url',
     'default_timezone',
+    'docker_status_snapshot',
     'global_rate',
     'grafana_url',
     'inbound_max_text_length',

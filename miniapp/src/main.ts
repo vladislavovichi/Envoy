@@ -1,5 +1,5 @@
 import { ApiClient, ApiError, type ActiveStatus, type MeetingPreferences } from "./api";
-import { adminDeviceReset, adminPanels } from "./admin";
+import { adminConfiguration, adminDeviceReset } from "./admin";
 import { adminAccess } from "./admin-access";
 import { MiniApp, SIGNING_UNAVAILABLE, type PendingConfirmation } from "./app";
 import { icon } from "./icons";
@@ -11,6 +11,7 @@ import { button, disclosure, element, meetingEditor } from "./editor";
 import { buildMandate, readMeetingMandate, type MeetingState } from "./mandate";
 import { StorageUnavailable } from "./storage";
 import { stores, webApp } from "./telegram";
+import { systemStatusPanel } from "./system-status";
 
 const DEFAULTS: MeetingState = {
   slots: [],
@@ -257,6 +258,7 @@ async function start(root: HTMLElement): Promise<void> {
   const meetings = meetingsPanel(api, () => select(editor));
   const views: { label: string; panel: HTMLElement; tab: HTMLButtonElement }[] = [];
   let selected: HTMLElement | undefined;
+  let openAdmin: (() => void) | undefined;
 
   function addView(label: string, panel: HTMLElement, symbol: Parameters<typeof icon>[0]): void {
     const tab = button(label, "text-button");
@@ -280,6 +282,7 @@ async function start(root: HTMLElement): Promise<void> {
     viewport.scrollTop = 0;
     if (panel === editor) void openEditor();
     if (panel === meetings.panel) void meetings.load();
+    if (panel === adminPanel) openAdmin?.();
   }
 
   root.replaceChildren(viewport, tabs);
@@ -295,19 +298,24 @@ async function start(root: HTMLElement): Promise<void> {
     views.splice(index, 1)[0]?.tab.remove();
     adminPanel.remove();
     adminPanel.replaceChildren();
+    openAdmin = undefined;
     if (selected === adminPanel) select(meetings.panel);
   }
 
   async function checkAdmin(): Promise<void> {
     const current = ++revision;
     try {
-      const admin = await api.adminSettings();
+      await api.checkAdmin();
       if (revision !== current || adminPanel.isConnected) return;
-      const panels = adminPanels(api, admin, accessLost);
+      const system = systemStatusPanel(api, accessLost);
+      const configuration = adminConfiguration(api, accessLost);
       const access = adminAccess(api, accessLost);
-      access.open = true;
+      openAdmin = () => {
+        system.open();
+        void configuration.load();
+      };
       adminPanel.append(element("h1", "Админ-панель", { class: "page-header" }),
-        access, panels.settings, panels.metrics, adminDeviceReset(secure, device, drafts));
+        system.panel, access, configuration.placeholder, adminDeviceReset(secure, device, drafts));
       addView("Админ", adminPanel, "shield");
       if (!selected && entry === "admin") select(adminPanel);
     } catch (error) {
