@@ -41,6 +41,17 @@ envoy status all
 | Mini App | `miniapp_host`, `miniapp_port`, `miniapp_url` | |
 | Агентский протокол и платежи | `agent_protocol = false` и `payment_provider = "disabled"` по умолчанию | |
 
+Администратор может сменить модель в Mini App через **Админ-панель → Настройки бота → Модель Caila**. Выбор действует для новых запросов сразу и сохраняется в PostgreSQL. Модель из `caila_model` всегда доступна и используется, если сохранённая модель удалена из списка.
+
+Список моделей задаётся в `envoy.toml`. Если `caila_models` отсутствует, доступны Claude Haiku 5.5, GPT-6.1 Terra, DeepSeek Flash и Qwen 4 35B A3B. Поле `provider` задаёт заголовок `X-Mlp-Provider` и авторизацию Bearer для выбранной модели. Для всех моделей используется один `ENVOY_CAILA_API_KEY`. После редактирования списка перезапустите бота.
+
+```toml
+caila_models."claude-haiku-5-5" = { provider = "anthropic" }
+caila_models."gpt-6.1-terra" = { provider = "openai" }
+caila_models."deepseek-flash" = { provider = "deepseek" }
+caila_models."qwen/qwen4-35b-a3b" = { provider = "openrouter" }
+```
+
 Храните резервную копию `.env` с резервной копией базы. В `.env` находятся ключи экземпляра и пароль локального PostgreSQL. Для шаблонных конфигураций с некорректными ключами есть `envoy init bot --replace-invalid-keys`. Если экземпляр уже использовался, восстановите прежние ключи из резервной копии.
 
 ## Публикация Mini App по HTTPS

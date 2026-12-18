@@ -17,6 +17,7 @@
     'caila_endpoint',
     'caila_metrics_port',
     'caila_model',
+    'caila_models',
     'database_url',
     'default_timezone',
     'docker_status_snapshot',

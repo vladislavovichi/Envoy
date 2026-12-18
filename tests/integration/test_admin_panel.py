@@ -4,13 +4,20 @@ from datetime import UTC, datetime, timedelta
 
 import aiohttp
 import pytest
+from aiohttp import web
 
 from envoy.app.bootstrap import build_application
+from envoy.app.caila_models import CailaModels
 from envoy.app.miniapp import sign_init_data
 from envoy.app.settings import Settings
 from envoy.app.system_status import SystemStatus
+from envoy.caila_service import create_caila_app
+from envoy.domain.ids import owner_for_user
 from envoy.domain.telegram import CallbackUpdate, MessageUpdate
+from envoy.llm.caila_traffic import CailaTraffic
+from envoy.persistence.caila_model import PgCailaModelStore
 from envoy.persistence.summary_settings import PgSummarySettings
+from tests.support.caila import tool_response
 
 
 def settings(**kwargs):
@@ -201,6 +208,96 @@ async def test_postgres_summary_overrides_survive_restart_and_concurrent_updates
     )
     reopened = PgSummarySettings(pg_session_factory)
     assert await reopened.get() == {"summary_enabled": False, "summary_hour": 7}
+
+
+async def test_caila_selection_survives_restart_and_falls_back_when_removed(pg_session_factory):
+    models = CailaModels(PgCailaModelStore(pg_session_factory), "first", ("first", "second"))
+    assert await models.current() == "first"
+    await models.store.set("second")
+    reopened = PgCailaModelStore(pg_session_factory)
+    assert await CailaModels(reopened, "first", ("first", "second")).current() == "second"
+    assert await CailaModels(reopened, "first", ("first", "third")).current() == "first"
+
+
+@pytest.mark.parametrize("use_socket", [False, True])
+async def test_admin_model_switch(
+    use_socket, tmp_path, unused_tcp_port, monkeypatch, aiohttp_server
+) -> None:
+    default, terra, deepseek = "claude-haiku-5-5", "gpt-6.1-terra", "deepseek-flash"
+    qwen = "qwen/qwen4-35b-a3b"
+    observed = []
+
+    async def upstream(request):
+        body = await request.json()
+        observed.append(
+            (body["model"], request.headers["Authorization"], request.headers.get("X-Mlp-Provider"))
+        )
+        assert body["tool_choice"]["function"]["name"] == "parse"
+        return web.json_response(tool_response('{"template":"meeting"}'))
+
+    upstream_app = web.Application()
+    upstream_app.router.add_post("/complete", upstream)
+    endpoint = f"{await aiohttp_server(upstream_app)}/complete"
+    socket = str(tmp_path / "caila.sock") if use_socket else None
+    proxy = None
+    if socket is not None:
+        traffic = CailaTraffic(tmp_path / "traffic.sqlite3")
+        traffic.initialize()
+        proxy = web.AppRunner(create_caila_app(endpoint, "test-key", traffic))
+        await proxy.setup()
+        await web.UnixSite(proxy, socket).start()
+
+    app = build_application(
+        settings(
+            owner_ids={42},
+            bot_token=TOKEN,
+            miniapp_port=unused_tcp_port,
+            caila_endpoint=endpoint,
+            caila_model=default,
+        ),
+        caila_socket=socket,
+    )
+    task = await start_ready(app, monkeypatch)
+    base = f"http://127.0.0.1:{unused_tcp_port}/miniapp/admin/settings"
+    try:
+        async with aiohttp.ClientSession() as client:
+
+            async def select(body, user=None):
+                headers = None if user is None else authorization(user)
+                async with client.patch(f"{base}/model", json=body, headers=headers) as res:
+                    return res.status
+
+            async def complete():
+                await app.pipeline.owner_flow.on_text(owner_for_user(42), 42, "Встреча в среду")
+
+            async with client.get(base, headers=authorization(42)) as res:
+                assert (await res.json())["caila"] == {
+                    "model": default,
+                    "available": [default, terra, deepseek, qwen],
+                }
+            await complete()
+            assert await select({"model": terra}) == 401
+            assert await select({"model": terra}, 99) == 403
+            assert await select({"model": "unlisted"}, 42) == 400
+            assert await select({"model": terra, "provider": "other"}, 42) == 400
+            for model in (terra, deepseek, qwen, default):
+                assert await select({"model": model}, 42) == 200
+                async with client.get(base, headers=authorization(42)) as res:
+                    assert (await res.json())["caila"]["model"] == model
+                await complete()
+        assert observed == [
+            (default, "Bearer test-key", "anthropic"),
+            (terra, "Bearer test-key", "openai"),
+            (deepseek, "Bearer test-key", "deepseek"),
+            (qwen, "Bearer test-key", "openrouter"),
+            (default, "Bearer test-key", "anthropic"),
+        ]
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await app.close()
+        if proxy is not None:
+            await proxy.cleanup()
 
 
 async def test_admin_picker_grants_and_revokes_without_a_mandate(unused_tcp_port) -> None:

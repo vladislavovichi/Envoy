@@ -22,7 +22,7 @@ ALL_TABLES = (
     "stars_charges, stars_gifts, disputes, reputation_events, "
     "personal_subscriptions, personal_calendars, personal_admins, admin_invites, summary_settings, "
     "meeting_preferences, personal_users, meeting_bookings, mandate_widget_slots, "
-    "managed_bot_trusted_users"
+    "managed_bot_trusted_users, caila_model_selection"
 )
 
 

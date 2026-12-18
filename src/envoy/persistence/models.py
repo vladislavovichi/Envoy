@@ -14,6 +14,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
+    Text,
     UniqueConstraint,
     Uuid,
     text,
@@ -428,6 +429,13 @@ class PersonalUserRow(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     name: Mapped[str | None] = mapped_column(String(160))
     username: Mapped[str | None] = mapped_column(String(64))
+
+
+class CailaModelRow(Base):
+    __tablename__ = "caila_model_selection"
+    __table_args__ = (CheckConstraint("id = 1", name="caila_model_selection_singleton"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    model: Mapped[str] = mapped_column(Text)
 
 
 class SummarySettingsRow(Base):

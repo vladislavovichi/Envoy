@@ -13,7 +13,13 @@ import structlog
 from aiohttp import web
 
 from envoy.app.settings import CailaSettings
-from envoy.llm.caila import CAILA_ERROR_HEADER, CAILA_ROUTE, token_counts
+from envoy.llm.caila import (
+    CAILA_ERROR_HEADER,
+    CAILA_PROVIDER_HEADER,
+    CAILA_ROUTE,
+    caila_headers,
+    token_counts,
+)
 from envoy.llm.caila_traffic import CailaTraffic
 from envoy.observability.logging import configure_logging
 from envoy.observability.metrics import (
@@ -43,7 +49,6 @@ def create_caila_app(
 
     async def upstream_session(app: web.Application) -> AsyncIterator[None]:
         async with aiohttp.ClientSession(
-            headers={"Authorization": api_key},
             timeout=aiohttp.ClientTimeout(total=timeout),
             cookie_jar=aiohttp.DummyCookieJar(),
         ) as client:
@@ -92,10 +97,12 @@ def create_caila_app(
         response = None
         error = None
         try:
+            headers = caila_headers(api_key, request.headers.get(CAILA_PROVIDER_HEADER))
+            headers["Content-Type"] = "application/json"
             async with request.app[upstream_key].post(
                 endpoint,
                 data=payload,
-                headers={"Content-Type": "application/json"},
+                headers=headers,
                 allow_redirects=False,
             ) as upstream:
                 status = upstream.status
