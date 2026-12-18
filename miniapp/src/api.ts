@@ -41,6 +41,7 @@ export interface SummarySettings {
 export interface AdminSettings extends SummarySettings {
   summary_timezone: string;
   grafana_url: string | null;
+  caila?: { model: string; available: string[] } | null;
 }
 
 export type Availability = "up" | "down" | "disabled";
@@ -183,6 +184,12 @@ export class ApiClient {
 
   updateAdminSettings(changes: Partial<SummarySettings>): Promise<AdminSettings> {
     return this.request("/miniapp/admin/settings", { method: "PATCH", body: JSON.stringify(changes) });
+  }
+
+  updateCailaModel(model: string): Promise<{ model: string }> {
+    return this.request("/miniapp/admin/settings/model", {
+      method: "PATCH", body: JSON.stringify({ model }),
+    });
   }
 
   calendar(): Promise<CalendarStatus> {

@@ -22,6 +22,7 @@ summary_hour = 20
 # Language model
 caila_endpoint = "https://caila.io/api/openai/v1/chat/completions"
 caila_model = "claude-haiku-5-5"
+caila_models = { "claude-haiku-5-5" = {}, "gpt-6.1-terra" = { provider = "openai" } }
 
 # Agent protocol
 agent_protocol = false

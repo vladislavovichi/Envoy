@@ -52,6 +52,7 @@ function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => v
     element("h2", "Ежедневная сводка"), toggle, field("Время отправки", schedule), timezone, save, status,
   );
   settings.append(form);
+  if (initial.caila) settings.append(cailaModelForm(api, initial.caila, accessLost));
   let current = initial;
 
   function changes(): Partial<SummarySettings> {
@@ -107,6 +108,47 @@ function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => v
   };
   render(initial);
   return { settings, metrics };
+}
+
+function cailaModelForm(api: ApiClient, initial: NonNullable<AdminSettings["caila"]>, accessLost: () => void) {
+  const form = element("form", undefined, { class: "admin-form" });
+  const select = element("select", undefined, { id: "caila-model" });
+  for (const model of initial.available) {
+    select.append(element("option", model, { value: model }));
+  }
+  let current = initial.model;
+  select.value = current;
+  select.disabled = initial.available.length < 2;
+  const save = button("Сохранить модель", "primary");
+  save.type = "submit";
+  save.disabled = true;
+  const status = element("p", undefined, { class: "notice", role: "status" });
+  form.append(field("Модель Caila", select), save, status);
+  select.onchange = () => {
+    status.textContent = "";
+    save.disabled = select.value === current;
+  };
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (save.disabled) return;
+    select.disabled = save.disabled = true;
+    status.textContent = "Сохраняем модель…";
+    try {
+      current = (await api.updateCailaModel(select.value)).model;
+      select.value = current;
+      status.textContent = "Модель сохранена для новых запросов.";
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        accessLost();
+      } else {
+        status.textContent = "Не удалось сохранить модель. Попробуйте ещё раз.";
+      }
+    } finally {
+      select.disabled = false;
+      save.disabled = select.value === current;
+    }
+  };
+  return form;
 }
 
 export function adminDeviceReset(secure: TelegramStore, device: TelegramStore, drafts: DraftStore): HTMLElement {
