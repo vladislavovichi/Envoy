@@ -10,6 +10,7 @@ async def test_incident_confirms_failure_and_sends_only_allowlisted_evidence() -
     sampled = asyncio.Event()
     available = asyncio.Queue()
     requested = asyncio.Queue()
+    container_unhealthy = False
 
     class Model:
         async def complete(self, request):
@@ -30,6 +31,7 @@ async def test_incident_confirms_failure_and_sends_only_allowlisted_evidence() -
 
     async def sample():
         checks = await system.sample()
+        checks["postgres", "container"] = not container_unhealthy
         sampled.set()
         return checks
 
@@ -54,8 +56,14 @@ async def test_incident_confirms_failure_and_sends_only_allowlisted_evidence() -
             assert diagnostics.incident["active"]
             assert diagnostics.incident["state"] == "ready"
 
+            container_unhealthy = True
+            await next_sample(False)
             await next_sample(False)
             assert requested.empty()
+            assert diagnostics.incident["state"] == "ready"
+            assert len(diagnostics.incident["events"]) == 2
+
+            container_unhealthy = False
             await next_sample(True)
             assert not diagnostics.incident["active"]
             assert diagnostics.incident["diagnosis"]["summary"] == "PostgreSQL не отвечает"

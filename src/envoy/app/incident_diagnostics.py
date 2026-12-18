@@ -24,7 +24,6 @@ class Diagnosis(BaseModel):
 class IncidentDiagnostics:
     def __init__(self, model: LanguageModel | None) -> None:
         self._model = model
-        self._evidence: frozenset[Evidence] = frozenset()
         self._incident: dict[str, object] | None = None
         self._next_attempt = 0.0
 
@@ -36,6 +35,7 @@ class IncidentDiagnostics:
         self, sample: Callable[[], Awaitable[dict[Evidence, bool]]], *, interval: float = 15
     ) -> None:
         previous: frozenset[Evidence] = frozenset()
+        active: frozenset[Evidence] = frozenset()
         pending: asyncio.Task[None] | None = None
         async with asyncio.TaskGroup() as tasks:
             while True:
@@ -45,23 +45,26 @@ class IncidentDiagnostics:
                 failed = frozenset(key for key, healthy in checks.items() if not healthy)
                 sustained = failed & previous
                 previous = failed
-                if sustained != self._evidence:
-                    self._evidence = sustained
+                if sustained != active:
                     if sustained:
                         events = [
                             {"service": service, "check": check}
                             for service, check in sorted(sustained)
                         ]
-                        self._incident = {
-                            "started_at": datetime.now(UTC).isoformat(),
-                            "events": events,
-                            "active": True,
-                            "state": "pending" if self._model is not None else "disabled",
-                        }
-                        logger.warning("system_incident_detected", events=events)
+                        if self._incident is not None and sustained & active:
+                            self._incident["events"] = events
+                        else:
+                            self._incident = {
+                                "started_at": datetime.now(UTC).isoformat(),
+                                "events": events,
+                                "active": True,
+                                "state": "pending" if self._model is not None else "disabled",
+                            }
+                            logger.warning("system_incident_detected", events=events)
                     elif self._incident is not None:
                         self._incident["active"] = False
                         logger.info("system_incident_recovered")
+                    active = sustained
                 incident = self._incident
                 if (
                     self._model is not None
