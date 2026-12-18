@@ -75,9 +75,10 @@ class CailaConfig(BaseModel):
     caila_model: str = Field(default=DEFAULT_CAILA_MODEL, min_length=1)
     caila_models: dict[Annotated[str, Field(min_length=1)], CailaModelConfig] = Field(
         default_factory=lambda: {
-            "claude-haiku-5-5": CailaModelConfig(),
+            "claude-haiku-5-5": CailaModelConfig(provider="anthropic"),
             "gpt-6.1-terra": CailaModelConfig(provider="openai"),
             "deepseek-flash": CailaModelConfig(provider="deepseek"),
+            "qwen/qwen4-35b-a3b": CailaModelConfig(provider="openrouter"),
         }
     )
 

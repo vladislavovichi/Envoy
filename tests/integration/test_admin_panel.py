@@ -224,6 +224,7 @@ async def test_admin_model_switch(
     use_socket, tmp_path, unused_tcp_port, monkeypatch, aiohttp_server
 ) -> None:
     default, terra, deepseek = "claude-haiku-5-5", "gpt-6.1-terra", "deepseek-flash"
+    qwen = "qwen/qwen4-35b-a3b"
     observed = []
 
     async def upstream(request):
@@ -272,23 +273,24 @@ async def test_admin_model_switch(
             async with client.get(base, headers=authorization(42)) as res:
                 assert (await res.json())["caila"] == {
                     "model": default,
-                    "available": [default, terra, deepseek],
+                    "available": [default, terra, deepseek, qwen],
                 }
             await complete()
             assert await select({"model": terra}) == 401
             assert await select({"model": terra}, 99) == 403
             assert await select({"model": "unlisted"}, 42) == 400
             assert await select({"model": terra, "provider": "other"}, 42) == 400
-            for model in (terra, deepseek, default):
+            for model in (terra, deepseek, qwen, default):
                 assert await select({"model": model}, 42) == 200
                 async with client.get(base, headers=authorization(42)) as res:
                     assert (await res.json())["caila"]["model"] == model
                 await complete()
         assert observed == [
-            (default, "test-key", None),
+            (default, "Bearer test-key", "anthropic"),
             (terra, "Bearer test-key", "openai"),
             (deepseek, "Bearer test-key", "deepseek"),
-            (default, "test-key", None),
+            (qwen, "Bearer test-key", "openrouter"),
+            (default, "Bearer test-key", "anthropic"),
         ]
     finally:
         task.cancel()
