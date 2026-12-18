@@ -1,7 +1,14 @@
 from dataclasses import replace
 from datetime import date, datetime
 
-from envoy.app.ports import Job, LedgerStatus, SessionRecord, SummaryWidgetRef, WidgetRef
+from envoy.app.ports import (
+    BusinessChatProfile,
+    Job,
+    LedgerStatus,
+    SessionRecord,
+    SummaryWidgetRef,
+    WidgetRef,
+)
 from envoy.domain.ids import OwnerId, SessionId
 from envoy.domain.telegram import BusinessConnection
 
@@ -67,7 +74,7 @@ class InMemorySessionRepository:
 class InMemoryBusinessConnectionRepository:
     def __init__(self) -> None:
         self._connections: dict[str, BusinessConnection] = {}
-        self._chats: dict[tuple[str, int], tuple[datetime | None, str | None]] = {}
+        self._chats: dict[tuple[str, int], tuple[datetime | None, BusinessChatProfile]] = {}
 
     async def upsert(self, connection: BusinessConnection) -> None:
         self._connections[connection.id] = connection
@@ -94,24 +101,39 @@ class InMemoryBusinessConnectionRepository:
             for connection in self._connections.values()
             if connection.owner_user_id == owner
             and connection.can_reply
-            and (at := self._chats.get((connection.id, chat_id), (None, None))[0]) is not None
+            and (at := self._chats.get((connection.id, chat_id), (None, BusinessChatProfile()))[0])
+            is not None
             and at >= since
         ]
         return max(candidates)[2] if candidates else None
 
     async def touch_chat(
-        self, connection_id: str, chat_id: int, at: datetime | None, *, username: str | None = None
+        self,
+        connection_id: str,
+        chat_id: int,
+        at: datetime | None,
+        *,
+        username: str | None = None,
+        first_name: str | None = None,
     ) -> None:
         key = (connection_id, chat_id)
-        previous, _ = self._chats.get(key, (None, None))
+        previous, profile = self._chats.get(key, (None, BusinessChatProfile()))
         if at is None or previous is None or at >= previous:
-            self._chats[key] = (previous if at is None else at, username)
+            self._chats[key] = (
+                previous if at is None else at,
+                BusinessChatProfile(username, first_name or profile.first_name),
+            )
 
     async def last_incoming_at(self, connection_id: str, chat_id: int) -> datetime | None:
-        return self._chats.get((connection_id, chat_id), (None, None))[0]
+        entry = self._chats.get((connection_id, chat_id))
+        return entry[0] if entry else None
 
     async def chat_username(self, connection_id: str, chat_id: int) -> str | None:
-        return self._chats.get((connection_id, chat_id), (None, None))[1]
+        return (await self.chat_profile(connection_id, chat_id)).username
+
+    async def chat_profile(self, connection_id: str, chat_id: int) -> BusinessChatProfile:
+        entry = self._chats.get((connection_id, chat_id))
+        return entry[1] if entry else BusinessChatProfile()
 
 
 class InMemoryUpdateLedger:

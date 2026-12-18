@@ -244,11 +244,13 @@ async def test_connection_upsert_and_get(connections) -> None:
 
 async def test_touch_chat_keeps_latest(connections) -> None:
     assert await connections.last_incoming_at("conn", 7) is None
-    await connections.touch_chat("conn", 7, None, username="before_reply")
+    await connections.touch_chat("conn", 7, None, username="before_reply", first_name="Аня")
     assert await connections.last_incoming_at("conn", 7) is None
     assert await connections.chat_username("conn", 7) == "before_reply"
-    await connections.touch_chat("conn", 7, T0 + timedelta(hours=2), username="meeting_peer")
-    await connections.touch_chat("conn", 7, T0, username="outdated")
+    await connections.touch_chat(
+        "conn", 7, T0 + timedelta(hours=2), username="meeting_peer", first_name="Анна"
+    )
+    await connections.touch_chat("conn", 7, T0, username="outdated", first_name="Аня")
     assert await connections.last_incoming_at("conn", 7) == T0 + timedelta(hours=2)
     assert await connections.chat_username("conn", 7) == "meeting_peer"
     await connections.touch_chat("conn", 7, None, username="renamed_peer")
@@ -257,6 +259,7 @@ async def test_touch_chat_keeps_latest(connections) -> None:
     await connections.touch_chat("conn", 7, T0 + timedelta(hours=3))
     assert await connections.last_incoming_at("conn", 7) == T0 + timedelta(hours=3)
     assert await connections.chat_username("conn", 7) is None
+    assert (await connections.chat_profile("conn", 7)).first_name == "Анна"
 
 
 async def test_ledger_in_progress_then_done(ledger) -> None:

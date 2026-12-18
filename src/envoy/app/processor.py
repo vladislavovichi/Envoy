@@ -762,7 +762,10 @@ class UpdateProcessor:
         async with self._dialogs.work(key, admission):
             if sender == "counterpart":
                 await self._window.record_incoming(
-                    update.connection_id, update.chat_id, username=update.chat_username
+                    update.connection_id,
+                    update.chat_id,
+                    username=update.chat_username,
+                    first_name=update.chat_first_name,
                 )
                 if (update.text or "").lower().split(maxsplit=1)[:1] == ["/envoy"]:
                     return
@@ -805,7 +808,11 @@ class UpdateProcessor:
 
     async def _start_meeting(self, update: BusinessMessageUpdate, limited: bool) -> None:
         await self._connections.touch_chat(
-            update.connection_id, update.chat_id, None, username=update.chat_username
+            update.connection_id,
+            update.chat_id,
+            None,
+            username=update.chat_username,
+            first_name=update.chat_first_name,
         )
         async with self._locks.for_key(("personal-meetings", update.user_id)):
             limit = (

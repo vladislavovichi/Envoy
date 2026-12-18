@@ -8,7 +8,14 @@ from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from envoy.app.ports import Job, JobKind, LedgerStatus, SessionRecord, WidgetRef
+from envoy.app.ports import (
+    BusinessChatProfile,
+    Job,
+    JobKind,
+    LedgerStatus,
+    SessionRecord,
+    WidgetRef,
+)
 from envoy.crypto.aead import ContentCipher
 from envoy.domain.ids import MandateId, OwnerId, SessionId
 from envoy.domain.telegram import BusinessConnection
@@ -407,10 +414,20 @@ class PgBusinessConnectionRepository:
             )
 
     async def touch_chat(
-        self, connection_id: str, chat_id: int, at: datetime | None, *, username: str | None = None
+        self,
+        connection_id: str,
+        chat_id: int,
+        at: datetime | None,
+        *,
+        username: str | None = None,
+        first_name: str | None = None,
     ) -> None:
         statement = insert(BusinessChatRow).values(
-            connection_id=connection_id, chat_id=chat_id, last_incoming_at=at, username=username
+            connection_id=connection_id,
+            chat_id=chat_id,
+            last_incoming_at=at,
+            username=username,
+            first_name=first_name,
         )
         incoming = statement.excluded.last_incoming_at
         async with self._sessions.begin() as db:
@@ -422,6 +439,9 @@ class PgBusinessConnectionRepository:
                             incoming, BusinessChatRow.last_incoming_at
                         ),
                         "username": statement.excluded.username,
+                        "first_name": func.coalesce(
+                            statement.excluded.first_name, BusinessChatRow.first_name
+                        ),
                     },
                     where=or_(
                         incoming.is_(None),
@@ -437,9 +457,16 @@ class PgBusinessConnectionRepository:
             return None if row is None else row.last_incoming_at
 
     async def chat_username(self, connection_id: str, chat_id: int) -> str | None:
+        return (await self.chat_profile(connection_id, chat_id)).username
+
+    async def chat_profile(self, connection_id: str, chat_id: int) -> BusinessChatProfile:
         async with self._sessions() as db:
             row = await db.get(BusinessChatRow, (connection_id, chat_id))
-            return None if row is None else row.username
+            return (
+                BusinessChatProfile()
+                if row is None
+                else BusinessChatProfile(row.username, row.first_name)
+            )
 
 
 class PgUpdateLedger:

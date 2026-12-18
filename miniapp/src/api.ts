@@ -8,6 +8,7 @@ export interface Meeting {
   place: string | null;
   chat_id: number;
   username?: string;
+  first_name?: string;
   reminder: string | null;
   reminder_available: boolean;
 }

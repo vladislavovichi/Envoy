@@ -876,7 +876,6 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .meeting-fact:has(a) { min-height: 44px; }
 .meeting-fact a { color: var(--focus); text-underline-offset: .18em; }
 .meeting-fact a::after { content: ""; position: absolute; inset: 0; }
-.meeting-chat-id { color: var(--muted); font-size: .76rem; font-weight: 450; }
 .meeting-options {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

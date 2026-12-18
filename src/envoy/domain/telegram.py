@@ -89,6 +89,7 @@ class BusinessMessageUpdate:
     edited: bool = False
     done_task_ids: tuple[int, ...] = ()
     chat_username: str | None = None
+    chat_first_name: str | None = None
 
 
 @dataclass(frozen=True)

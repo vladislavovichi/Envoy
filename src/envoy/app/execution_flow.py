@@ -243,7 +243,9 @@ class ExecutionFlow:
             finish = end if isinstance(end, datetime) else None
             if start is None or (finish or start) <= now:
                 continue
-            username = await self._counterpart_username(record)
+            profile = await self._connections.chat_profile(
+                record.connection_id, record.counterpart_chat_id
+            )
             reminder = await self._reminder(record.id, now)
             meetings.append(
                 (
@@ -255,7 +257,8 @@ class ExecutionFlow:
                         "place": offer.values.get("place"),
                         **({"title": view.title} if view.title else {}),
                         "chat_id": record.counterpart_chat_id,
-                        **({"username": username} if username else {}),
+                        **({"username": profile.username} if profile.username else {}),
+                        **({"first_name": profile.first_name} if profile.first_name else {}),
                         "reminder": (
                             reminder.run_at.isoformat()
                             if reminder is not None and not reminder.paused

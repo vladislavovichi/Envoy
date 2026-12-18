@@ -61,6 +61,7 @@ function card(
   copy.append(element(featured ? "h2" : "h3", title), meta);
 
   const contact: Node[] = [];
+  if (event.first_name) contact.push(element("span", event.first_name));
   if (event.username) {
     const url = `https://t.me/${encodeURIComponent(event.username)}`;
     const link = element("a", `@${event.username}`, { href: url });
@@ -73,9 +74,6 @@ function card(
     };
     contact.push(link);
   }
-  contact.push(element("span", event.username ? `ID чата ${event.chat_id}` : String(event.chat_id), {
-    class: event.username ? "meeting-chat-id" : "",
-  }));
   const reminder = element("span");
   const bell = button("", "meeting-control meeting-bell");
   bell.append(icon("bell", 20));
@@ -104,7 +102,7 @@ function card(
 
   facts.append(fact("Время", "clock", meetingTimes(event.start, event.end, zone)));
   if (event.title && event.place) facts.append(fact("Место", "pin", event.place));
-  facts.append(fact(event.username ? "Участник" : "ID чата", "person", ...contact));
+  if (contact.length) facts.append(fact("Участник", "person", ...contact));
   const options = element("div", undefined, { class: "meeting-options" });
   const notifications = element("dl", undefined, { class: "meeting-facts" });
   notifications.append(fact("Напоминание в боте", "bell", reminder));
