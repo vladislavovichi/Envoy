@@ -241,6 +241,7 @@ def assemble_pipeline(
         config.timezone,
         config.agent_name,
         calendar_links=config.calendar_links,
+        meeting_preferences=stores.meeting_preferences,
         meeting_bookings=stores.meeting_bookings,
         miniapp_url=miniapp_url,
     )

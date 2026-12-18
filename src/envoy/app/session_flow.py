@@ -9,7 +9,13 @@ import structlog
 from envoy.app.escalation import Choice, EscalationResolver, parse_cause
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.meeting_bookings import MeetingBookings, meeting_interval
-from envoy.app.meeting_details import offer_minutes, with_meeting_duration, with_offer_duration
+from envoy.app.meeting_details import (
+    offer_minutes,
+    suggested_meeting_title,
+    with_meeting_duration,
+    with_offer_duration,
+)
+from envoy.app.meeting_preferences import MeetingPreferenceStore
 from envoy.app.owner_view import OwnerPresenter
 from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
 from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
@@ -114,6 +120,7 @@ class SessionFlow:
         calendar_links: CalendarLinks | None = None,
         meeting_bookings: MeetingBookings | None = None,
         miniapp_url: str | None = None,
+        meeting_preferences: MeetingPreferenceStore | None = None,
     ) -> None:
         self._steps = steps
         self._connections = connections
@@ -131,6 +138,7 @@ class SessionFlow:
         self._calendar_links = calendar_links
         self._meeting_bookings = meeting_bookings
         self._miniapp_url = miniapp_url
+        self._meeting_preferences = meeting_preferences
 
     async def open(
         self,
@@ -713,6 +721,24 @@ class SessionFlow:
         ) and not await self._refresh_calendar(ctx, minutes):
             return
         if parsed is None:
+            candidate = (
+                intent.offer
+                if isinstance(intent, Propose)
+                else (conversation.active_offer if isinstance(intent, AcceptIntent) else None)
+            )
+            if (
+                title is None
+                and ctx.view.title is None
+                and ctx.compiled.template == "meeting"
+                and candidate is not None
+                and ctx.compiled.constraints.is_feasible(candidate)
+                and ctx.compiled.utility.value(candidate) >= ctx.compiled.reservation
+                and self._meeting_preferences is not None
+                and (await self._meeting_preferences.get(ctx.record.owner_id)).get(
+                    "auto_meeting_title"
+                )
+            ):
+                title = suggested_meeting_title(candidate)
             parsed = IntentParsed(
                 cause=cause,
                 intent=validate_intent(intent, ctx.compiled.grid),

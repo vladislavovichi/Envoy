@@ -5,6 +5,7 @@ from envoy.domain.meeting import MeetingMinutes
 
 
 class MeetingPreferenceOverrides(TypedDict, total=False):
+    auto_meeting_title: bool
     confirm_before_agreeing: bool
     private_calendar: bool
     keep_across_weeks: bool

@@ -652,6 +652,7 @@ class OwnerApi:
 
         overrides = await preferences.get(owner)
         defaults = {
+            "auto_meeting_title": False,
             "confirm_before_agreeing": True,
             "private_calendar": False,
             "keep_across_weeks": False,
@@ -662,6 +663,7 @@ class OwnerApi:
             if stored is not None and stored.mandate.template == "meeting":
                 mandate = stored.mandate
                 defaults = {
+                    **defaults,
                     "confirm_before_agreeing": "accept_deal" in mandate.escalation.always,
                     "private_calendar": mandate.privacy is not None and mandate.privacy.psi_slots,
                     "keep_across_weeks": mandate.keep_across_weeks,

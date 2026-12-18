@@ -2,6 +2,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import ceil
+from typing import Literal
 from uuid import UUID
 
 import structlog
@@ -9,7 +10,7 @@ from pydantic import BaseModel
 
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.meeting_bookings import Booking, MeetingBookings, meeting_interval
-from envoy.app.meeting_details import offer_minutes, with_meeting_duration
+from envoy.app.meeting_details import offer_minutes, suggested_meeting_title, with_meeting_duration
 from envoy.app.meeting_input import MeetingInput, MeetingInputStore
 from envoy.app.meeting_preferences import MeetingPreferenceStore
 from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
@@ -29,7 +30,7 @@ from envoy.domain.events import (
     SessionOpened,
 )
 from envoy.domain.ids import MandateId, SessionId, owner_for_user
-from envoy.domain.meeting import DEFAULT_MEETING_MINUTES, meeting_minutes, meeting_title
+from envoy.domain.meeting import DEFAULT_MEETING_MINUTES, meeting_minutes, meeting_title, place_key
 from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState, SessionView
 from envoy.domain.telegram import (
@@ -48,6 +49,7 @@ from envoy.telegram.ports import CallbackAnswerer, SendRejected
 
 logger = structlog.get_logger()
 MIRROR_WAIT = timedelta(seconds=3)
+type MeetingTerm = Literal["time", "place"]
 
 
 class MeetingRequest(BaseModel):
@@ -70,6 +72,9 @@ class MeetingAgreement(MeetingRequest):
     required: tuple[int, ...] = ()
     approved: tuple[int, ...] = ()
     revision: int | None = None
+    rejected_times: tuple[datetime, ...] = ()
+    rejected_places: tuple[str, ...] = ()
+    automatic_title: bool = False
 
     @property
     def ready(self) -> bool:
@@ -89,24 +94,44 @@ def pair_id(user_id: int, chat_id: int) -> SessionId:
 
 
 def _common_offer(
-    left: AuthContext, right: AuthContext, authorizer: Authorizer
+    left: AuthContext,
+    right: AuthContext,
+    authorizer: Authorizer,
+    *,
+    agreement: MeetingAgreement | None = None,
+    preserve: tuple[MeetingTerm, ...] = (),
 ) -> SharedOption | None:
     own, peer = left.mandate, right.mandate
     own_values, peer_values = own.utility.table(), peer.utility.table()
     own_mask, peer_mask = own.constraints.mask().ravel(), peer.constraints.mask()
     best: SharedOption | None = None
-    best_score = (-1.0, -1.0)
+    best_score = (0, -1.0, -1.0)
+    reference = Offer(values=decode(bytes.fromhex(agreement.offer))) if agreement else None
+    rejected_times = set(agreement.rejected_times) if agreement else set()
+    rejected_places = set(agreement.rejected_places) if agreement else set()
     for i, feasible in enumerate(own_mask):
         if not feasible:
             continue
         offer = own.grid.offer_at_flat(i)
+        start, place = offer.values.get("time"), offer.values.get("place")
+        if (
+            start in rejected_times
+            or isinstance(place, str)
+            and place_key(place) in rejected_places
+        ):
+            continue
         index = peer.grid.index_of(offer)
         if index is None or not peer_mask[index]:
             continue
         own_gain = float(own_values.flat[i]) - own.reservation
         peer_gain = float(peer_values[index]) - peer.reservation
-        score = (min(own_gain, peer_gain), own_gain + peer_gain)
-        if score[0] < 0 or score <= best_score:
+        preserved = (
+            sum(offer.values.get(term) == reference.values.get(term) for term in preserve)
+            if reference is not None
+            else 0
+        )
+        score = (preserved, min(own_gain, peer_gain), own_gain + peer_gain)
+        if score[1] < 0 or score <= best_score:
             continue
         action = Action("accept_offer", offer=offer)
         verdicts = tuple(authorizer.authorize(action, side) for side in (left, right))
@@ -313,8 +338,12 @@ class SharedMeetingFlow:
                 "Нет общего варианта с учётом времени, места и условий обоих участников.",
             )
             return
+        preferences = await self._preferences.get(left.owner)
+        automatic_title = request.title is None and preferences.get("auto_meeting_title", False)
         agreement = MeetingAgreement(
-            **request.model_dump(),
+            **request.model_dump(exclude={"title"}),
+            title=suggested_meeting_title(option.offer) if automatic_title else request.title,
+            automatic_title=automatic_title,
             peer_connection=peer.id,
             left_mandate=left.id,
             right_mandate=right.id,
@@ -355,6 +384,7 @@ class SharedMeetingFlow:
         right: StoredMandate,
         now: datetime,
         minutes: int | None = None,
+        preserve: tuple[MeetingTerm, ...] = (),
     ) -> SharedOption | None:
         preferences = [await self._preferences.get(side.owner) for side in (left, right)]
         preferred = [
@@ -398,6 +428,8 @@ class SharedMeetingFlow:
                 AuthContext(view, own, request.counterpart, now, True),
                 AuthContext(view, peer, request.initiator, now, True),
                 self._steps.authorizer,
+                agreement=request if isinstance(request, MeetingAgreement) else None,
+                preserve=preserve,
             )
             if option is not None:
                 options.append(
@@ -494,6 +526,12 @@ class SharedMeetingFlow:
                         InlineButton("Изменить длительность", f"{callback}:edit"),
                     )
                 )
+                buttons.append(
+                    (
+                        InlineButton("Другое время", f"{callback}:time"),
+                        InlineButton("Другое место", f"{callback}:place"),
+                    )
+                )
             if buttons:
                 buttons.append((InlineButton("Отменить встречу", f"{callback}:cancel", "danger"),))
                 await self._notice(
@@ -566,9 +604,13 @@ class SharedMeetingFlow:
             agreement.title = title
         elif command == "keep" and owner in agreement.required and not argument:
             agreement.approved = tuple(sorted(set(agreement.approved) | {owner}))
-        elif command == "duration" and owner in agreement.required:
-            minutes = meeting_minutes(argument)
-            if minutes is None:
+        elif owner in agreement.required and (
+            command == "duration" or command in {"time", "place"} and not argument
+        ):
+            minutes = (
+                meeting_minutes(argument) if command == "duration" else agreement.duration_minutes
+            )
+            if command == "duration" and minutes is None:
                 await steps.sender.send_message(owner, "Укажите длительность от 1 до 720 минут.")
                 return False
             left = await steps.mandates.active(owner_for_user(agreement.initiator))
@@ -583,19 +625,36 @@ class SharedMeetingFlow:
                     owner, "Условия встречи изменились. Повторите /envoy."
                 )
                 return True
+            current = Offer(values=decode(bytes.fromhex(agreement.offer)))
+            preserve: tuple[MeetingTerm, ...] = ("time", "place")
+            if command == "time" and isinstance(start := current.values.get("time"), datetime):
+                agreement.rejected_times += (start,)
+                preserve = ("place",)
+            elif command == "place" and isinstance(place := current.values.get("place"), str):
+                agreement.rejected_places += (place_key(place),)
+                preserve = ("time",)
             try:
-                option = await self._select(agreement, left, right, steps.clock.now(), minutes)
+                option = await self._select(
+                    agreement, left, right, steps.clock.now(), minutes, preserve
+                )
             except CalendarUnavailable:
                 await steps.sender.send_message(
                     owner, "Не удалось проверить доступность участников."
                 )
                 return False
             if option is None:
-                await steps.sender.send_message(owner, "Общего окна на такую длительность нет.")
-                return False
+                message = {
+                    "duration": "Общего окна на такую длительность нет.",
+                    "time": "Другого общего времени пока нет.",
+                    "place": "Другого общего места пока нет.",
+                }[command]
+                await steps.sender.send_message(owner, message)
+                return command != "duration"
             agreement.offer = option.offer.canonical_bytes().hex()
-            agreement.duration_minutes = minutes
-            agreement.required = option.required
+            agreement.duration_minutes = offer_minutes(option.offer)
+            if agreement.automatic_title:
+                agreement.title = suggested_meeting_title(option.offer)
+            agreement.required = tuple(sorted(set(option.required) | {owner}))
             agreement.approved = ()
             agreement.revision = trigger
         else:

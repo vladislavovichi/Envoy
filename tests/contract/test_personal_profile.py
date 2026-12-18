@@ -294,6 +294,7 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
             assert response.status == 200
             assert response.headers["Cache-Control"] == "no-store"
             assert await response.json() == {
+                "auto_meeting_title": False,
                 "confirm_before_agreeing": False,
                 "private_calendar": False,
                 "keep_across_weeks": True,
@@ -302,6 +303,7 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
         for invalid in [
             {"private_calendar": "false"},
             {"private_calendar": 1},
+            {"auto_meeting_title": 1},
             {"owner_id": 1},
             {"default_duration_minutes": 0},
             {"default_duration_minutes": 721},
@@ -312,7 +314,11 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
         async with client.patch(
             path,
             headers=headers(2),
-            json={"keep_across_weeks": False, "default_duration_minutes": 45},
+            json={
+                "keep_across_weeks": False,
+                "default_duration_minutes": 45,
+                "auto_meeting_title": True,
+            },
         ) as response:
             assert response.status == 200
             assert (await response.json())["keep_across_weeks"] is False
@@ -322,6 +328,7 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
             assert response.status == 200
         async with client.get(path, headers=headers(1)) as response:
             assert await response.json() == {
+                "auto_meeting_title": False,
                 "confirm_before_agreeing": True,
                 "private_calendar": False,
                 "keep_across_weeks": False,
@@ -333,6 +340,7 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
         reopened.get(path, headers=headers(2)) as response,
     ):
         assert await response.json() == {
+            "auto_meeting_title": True,
             "confirm_before_agreeing": False,
             "private_calendar": True,
             "keep_across_weeks": False,
