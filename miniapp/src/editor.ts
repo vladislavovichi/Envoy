@@ -131,6 +131,7 @@ export function meetingEditor(
       : "Агент сможет подтвердить встречу сам.";
   };
   describeConfirmation();
+  const autoTitle = toggle("Назвать встречу автоматически", "Если тема не указана, Envoy подберёт название по месту или формату.", false);
   const privacy = toggle("Скрыть расписание", "Оператору Envoy расписание доступно.", state.private_calendar ?? false);
   const keep = toggle("Сохранять условия между неделями", "", state.keep_across_weeks ?? false);
   const describeKeep = () => {
@@ -145,6 +146,7 @@ export function meetingEditor(
   advanced.append(advancedContent);
   describeKeep();
   const switches = {
+    auto_meeting_title: autoTitle.input,
     confirm_before_agreeing: confirm.input,
     private_calendar: privacy.input,
     keep_across_weeks: keep.input,
@@ -164,7 +166,7 @@ export function meetingEditor(
       onPreferenceChange({ default_duration_minutes: duration.valueAsNumber });
     }
   });
-  rules.append(confirm.node, keep.node, field(
+  rules.append(confirm.node, autoTitle.node, keep.node, field(
     "Стандартная длительность, мин",
     duration,
     "Предпочтение для встреч, которые согласовывают два агента.",

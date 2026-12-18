@@ -1,3 +1,4 @@
+import type { CalendarStatus } from "./api";
 import { ApiClient, ApiError } from "./api";
 import { button, element, field } from "./editor";
 
@@ -97,4 +98,36 @@ export async function showCalendar(content: HTMLElement, status: HTMLElement, ap
   };
   retry.onclick = load;
   await load();
+}
+
+export function calendarSyncControl(api: ApiClient): HTMLElement {
+  const row = element("div", undefined, { class: "calendar-sync" });
+  const sync = button("Синхронизировать", "text-button");
+  const status = element("p", undefined, { class: "muted", role: "status" });
+  row.hidden = true;
+  row.append(status, sync);
+
+  function render(calendar: CalendarStatus): void {
+    row.hidden = !calendar.connected;
+    const time = calendar.checked_at
+      ? new Date(calendar.checked_at).toLocaleString("ru", { dateStyle: "short", timeStyle: "short" })
+      : null;
+    status.textContent = time ? `Яндекс Календарь · обновлён ${time}` : "Яндекс Календарь подключён";
+  }
+
+  void api.calendar().then(render, () => undefined);
+  sync.onclick = async () => {
+    sync.disabled = true;
+    status.textContent = "Синхронизируем Яндекс Календарь…";
+    try {
+      render(await api.syncCalendar());
+    } catch (error) {
+      status.textContent = error instanceof ApiError && error.reason === "calendar_not_connected"
+        ? "Яндекс Календарь отключён."
+        : "Не удалось обновить Яндекс Календарь. Попробуйте ещё раз.";
+    } finally {
+      sync.disabled = false;
+    }
+  };
+  return row;
 }
