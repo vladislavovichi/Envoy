@@ -47,6 +47,7 @@ metrics_host = "127.0.0.1"
 # metrics_port = 9108
 # caila_metrics_port = 9109
 # grafana_url = "https://grafana.example.org/d/envoy"
+# grafana_auth_proxy = true
 
 # Payments and arbitration
 payment_provider = "disabled"

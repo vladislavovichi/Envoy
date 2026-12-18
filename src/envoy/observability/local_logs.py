@@ -18,6 +18,7 @@ class LocalLogs:
         settings = dotenv_values(directory / ".env", interpolate=False) | os.environ
         self._loki_port = settings.get("ENVOY_LOKI_PORT") or "3100"
         self._grafana_port = settings.get("GRAFANA_PORT") or "8081"
+        self._grafana_auth_proxy = settings.get("GRAFANA_AUTH_PROXY_ENABLED") or "false"
         self._grafana_password = settings.get("GRAFANA_ADMIN_PASSWORD") or ""
         self._prometheus_port = settings.get("ENVOY_PROMETHEUS_PORT") or "9091"
         self._grafana_url = (
@@ -51,6 +52,7 @@ class LocalLogs:
         if grafana:
             env |= {
                 "ENVOY_PROMETHEUS_PORT": self._prometheus_port,
+                "GRAFANA_AUTH_PROXY_ENABLED": self._grafana_auth_proxy,
                 "GRAFANA_ADMIN_PASSWORD": self._grafana_password,
                 "GRAFANA_PORT": self._grafana_port,
                 "GRAFANA_ROOT_URL": self._grafana_url,

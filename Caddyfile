@@ -1,6 +1,37 @@
 envoy.77-83-87-131.sslip.io {
+	respond /miniapp/admin/grafana/redeem 404
 	reverse_proxy 127.0.0.1:8080
 }
 grafana.77-83-87-131.sslip.io {
-    reverse_proxy 127.0.0.1:8081
+	request_header -X-Webauth-User
+	request_header -X-Envoy-Grafana-Dashboard
+
+	handle /envoy-login {
+		route {
+			log_skip
+			@notGet not method GET
+			respond @notGet 405
+			header {
+				Cache-Control "no-store"
+				Referrer-Policy "no-referrer"
+			}
+			forward_auth 127.0.0.1:8080 {
+				uri /miniapp/admin/grafana/redeem?
+				header_up -X-Forwarded-Uri
+				header_up X-Envoy-Grafana-Ticket {query.ticket}
+				copy_headers X-Webauth-User X-Envoy-Grafana-Dashboard
+			}
+			reverse_proxy 127.0.0.1:8081 {
+				rewrite /login?
+				header_up -Authorization
+				header_up -Cookie
+				header_up -Referer
+				header_up -X-Envoy-Grafana-Dashboard
+				header_down Location {http.request.header.X-Envoy-Grafana-Dashboard}
+			}
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8081
+	}
 }

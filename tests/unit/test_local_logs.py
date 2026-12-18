@@ -27,12 +27,14 @@ def test_local_logs_reports_compose_failure(tmp_path: Path) -> None:
 
 def test_grafana_passes_provisioning_contents_to_compose(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("GRAFANA_ADMIN_PASSWORD", "example-password")
+    monkeypatch.setenv("GRAFANA_AUTH_PROXY_ENABLED", "true")
     with patch("envoy.observability.local_logs.subprocess.run") as run:
         LocalLogs(tmp_path).start_grafana()
 
     start = run.call_args_list[-1]
     command = start.args[0]
     env = start.kwargs["env"]
+    assert env["GRAFANA_AUTH_PROXY_ENABLED"] == "true"
     compose_path = Path(command[7])
     compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
     assets = compose_path.with_name("grafana")
