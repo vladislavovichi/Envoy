@@ -878,20 +878,17 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .meeting-fact a::after { content: ""; position: absolute; inset: 0; }
 .meeting-chat-id { color: var(--muted); font-size: .76rem; font-weight: 450; }
 .meeting-options {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
 .meeting-cancel {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  max-width: 100%;
-  margin-inline-start: auto;
   border-color: color-mix(in srgb, var(--error) 30%, var(--line));
   background: transparent;
   font-size: .8rem;
