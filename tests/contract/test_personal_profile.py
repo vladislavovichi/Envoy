@@ -309,6 +309,8 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
                 "private_calendar": False,
                 "keep_across_weeks": True,
                 "default_duration_minutes": 30,
+                "minimum_duration_minutes": 15,
+                "confirmation_timeout_minutes": 2880,
             }
         for invalid in [
             {"private_calendar": "false"},
@@ -318,6 +320,11 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
             {"default_duration_minutes": 0},
             {"default_duration_minutes": 721},
             {"default_duration_minutes": "45"},
+            {"minimum_duration_minutes": 31},
+            {"minimum_duration_minutes": 0},
+            {"confirmation_timeout_minutes": 0},
+            {"confirmation_timeout_minutes": 10081},
+            {"confirmation_timeout_minutes": "60"},
         ]:
             async with client.patch(path, headers=headers(2), json=invalid) as response:
                 assert response.status == 400
@@ -327,6 +334,8 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
             json={
                 "keep_across_weeks": False,
                 "default_duration_minutes": 45,
+                "minimum_duration_minutes": 30,
+                "confirmation_timeout_minutes": 60,
                 "auto_meeting_title": True,
             },
         ) as response:
@@ -343,6 +352,8 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
                 "private_calendar": False,
                 "keep_across_weeks": False,
                 "default_duration_minutes": 30,
+                "minimum_duration_minutes": 15,
+                "confirmation_timeout_minutes": 2880,
             }
 
     async with (
@@ -355,6 +366,8 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
             "private_calendar": True,
             "keep_across_weeks": False,
             "default_duration_minutes": 45,
+            "minimum_duration_minutes": 30,
+            "confirmation_timeout_minutes": 60,
         }
     active = await mandates.active(owner)
     assert active is not None

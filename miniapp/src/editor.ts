@@ -161,16 +161,46 @@ export function meetingEditor(
     });
   }
   const duration = numberInput("default-duration", 30, 1, 720);
-  duration.addEventListener("change", () => {
-    if (duration.reportValidity() && Number.isInteger(duration.valueAsNumber)) {
-      onPreferenceChange({ default_duration_minutes: duration.valueAsNumber });
-    }
-  });
-  rules.append(confirm.node, autoTitle.node, keep.node, field(
-    "Стандартная длительность, мин",
-    duration,
-    "Предпочтение для встреч, которые согласовывают два агента.",
-  ), advanced);
+  const minimum = numberInput("minimum-duration", 15, 1, 720);
+  const timeout = numberInput("confirmation-timeout", 2880, 1, 10080);
+  const numbers = {
+    default_duration_minutes: duration,
+    minimum_duration_minutes: minimum,
+    confirmation_timeout_minutes: timeout,
+  };
+  const numberKeys = Object.keys(numbers) as (keyof typeof numbers)[];
+  for (const key of numberKeys) {
+    const input = numbers[key];
+    input.addEventListener("change", () => {
+      if (key === "confirmation_timeout_minutes") {
+        if (input.reportValidity() && Number.isInteger(input.valueAsNumber)) {
+          onPreferenceChange({ [key]: input.valueAsNumber });
+        }
+        return;
+      }
+      input.setCustomValidity(duration.valueAsNumber < minimum.valueAsNumber
+        ? "Минимальная длительность должна быть не больше стандартной."
+        : "");
+      const valid = input.reportValidity();
+      input.setCustomValidity("");
+      if (valid && [duration, minimum].every(value =>
+        value.validity.valid && Number.isInteger(value.valueAsNumber))) {
+        onPreferenceChange({
+          default_duration_minutes: duration.valueAsNumber,
+          minimum_duration_minutes: minimum.valueAsNumber,
+        });
+      }
+    });
+  }
+  rules.append(
+    confirm.node,
+    autoTitle.node,
+    keep.node,
+    field("Стандартная длительность, мин", duration),
+    field("Минимальная длительность, мин", minimum, "При согласовании двух агентов встреча может быть короче стандартной, до этого минимума."),
+    field("Время на подтверждение, мин", timeout, "Envoy учитывает более ранний срок у двух участников."),
+    advanced,
+  );
 
   const bounds = formBounds(saved?.max_rounds);
   const preferences = disclosure("Приоритеты и ограничения");
@@ -220,15 +250,16 @@ export function meetingEditor(
         const value = preferences[key];
         if (value !== undefined) switches[key].checked = value;
       }
-      if (preferences.default_duration_minutes !== undefined) {
-        duration.valueAsNumber = preferences.default_duration_minutes;
+      for (const key of numberKeys) {
+        const value = preferences[key];
+        if (value !== undefined) numbers[key].valueAsNumber = value;
       }
       describeConfirmation();
       describeKeep();
     },
     setPreferencesDisabled: (disabled: boolean) => {
       for (const input of Object.values(switches)) input.disabled = disabled;
-      duration.disabled = disabled;
+      for (const input of Object.values(numbers)) input.disabled = disabled;
     },
     check: () => {
       try {
