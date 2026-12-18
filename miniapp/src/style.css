@@ -777,15 +777,6 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 }
 .meeting-meta:empty { display: none; }
 .hero .meeting-meta { font-size: 1rem; }
-.meeting-meta a {
-  display: inline-grid;
-  align-items: center;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 44px;
-  color: var(--focus);
-  text-underline-offset: .15em;
-}
 .meeting-card .meeting-meta time + span::before { content: "·"; margin-right: 9px; }
 .meeting-controls { display: flex; gap: 6px; justify-self: end; }
 .meeting-control {
@@ -804,6 +795,7 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .meeting-expand::before { content: ""; position: absolute; inset: 0; }
 .meeting-bell { position: relative; z-index: 1; }
 .meeting-expand svg { transform: rotate(-90deg); transition: transform 240ms ease; }
+.meeting-expand[aria-expanded="true"] { border-color: var(--glass-line); background: var(--tint); }
 .meeting-expand[aria-expanded="true"] svg { transform: none; }
 .agenda-list > h2 {
   display: flex;
@@ -837,20 +829,78 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .meeting-details-clip { min-height: 0; overflow: hidden; }
 .meeting-details-content {
   display: grid;
-  gap: 7px;
-  padding-block: 12px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: clamp(12px, 2vw, 16px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface) 62%, var(--field));
   font-size: .875rem;
 }
-.meeting-details-content button {
-  justify-self: start;
+.hero .meeting-details-content {
+  margin-bottom: var(--hero-padding);
+  background: color-mix(in srgb, var(--field) 52%, transparent);
+}
+.meeting-facts { display: grid; gap: 10px; min-width: 0; }
+.meeting-fact {
+  --fact-icon: 30px;
+  position: relative;
+  min-width: 0;
+  min-height: 38px;
+  padding-inline-start: calc(var(--fact-icon) + 10px);
+}
+.meeting-fact dt {
+  color: var(--muted);
+  font-size: .74rem;
+  font-weight: 580;
+}
+.meeting-fact-icon {
+  position: absolute;
+  inset: 3px auto auto 0;
+  display: grid;
+  place-items: center;
+  width: var(--fact-icon);
+  height: var(--fact-icon);
+  border-radius: 9px;
+  background: var(--tint);
+  color: var(--focus);
+}
+.meeting-fact dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  margin-top: 2px;
+  font-weight: 550;
+}
+.meeting-fact:has(a) { min-height: 44px; }
+.meeting-fact a { color: var(--focus); text-underline-offset: .18em; }
+.meeting-fact a::after { content: ""; position: absolute; inset: 0; }
+.meeting-chat-id { color: var(--muted); font-size: .76rem; font-weight: 450; }
+.meeting-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.meeting-cancel {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  gap: 7px;
+  max-width: 100%;
+  margin-inline-start: auto;
+  border-color: color-mix(in srgb, var(--error) 30%, var(--line));
+  background: transparent;
+  font-size: .8rem;
 }
-.meeting-details-content :focus-visible { outline-offset: -2px; }
-.meeting-details-content button svg { flex: none; }
+.meeting-cancel svg { flex: none; }
+@media (hover: hover) {
+  .meeting-cancel:not(:disabled):hover { background: color-mix(in srgb, var(--error) 10%, transparent); }
+}
+.meeting-details-content :focus-visible { outline-offset: 2px; }
 .hero :is(.meeting-details, .meeting-feedback) { margin-inline: var(--hero-padding); }
 .meeting-feedback:not(:empty) { padding-block: 0 10px; margin-bottom: 0; }
 .edge-glint::after {

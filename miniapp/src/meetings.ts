@@ -60,7 +60,7 @@ function card(
   }
   copy.append(element(featured ? "h2" : "h3", title), meta);
 
-  const info = element("p", undefined, { class: "meeting-meta" });
+  const contact: Node[] = [];
   if (event.username) {
     const url = `https://t.me/${encodeURIComponent(event.username)}`;
     const link = element("a", `@${event.username}`, { href: url });
@@ -71,14 +71,16 @@ function card(
         app.openTelegramLink(url);
       }
     };
-    info.append(link);
+    contact.push(link);
   }
-  info.append(element("span", `ID чата ${event.chat_id}`));
-  const reminder = element("p");
+  contact.push(element("span", event.username ? `ID чата ${event.chat_id}` : String(event.chat_id), {
+    class: event.username ? "meeting-chat-id" : "",
+  }));
+  const reminder = element("span");
   const bell = button("", "meeting-control meeting-bell");
   bell.append(icon("bell", 20));
   bell.setAttribute("aria-label", "Напоминание о встрече");
-  const cancelButton = button("Отменить встречу", "text-button error");
+  const cancelButton = button("Отменить встречу", "secondary error meeting-cancel");
   cancelButton.prepend(icon("calendarCancel", 19));
   cancelButton.onclick = cancel;
 
@@ -86,9 +88,28 @@ function card(
   const detail = element("div", undefined, { id: detailId, class: "meeting-details", inert: "" });
   const clip = element("div", undefined, { class: "meeting-details-clip" });
   const details = element("div", undefined, { class: "meeting-details-content" });
-  details.append(element("p", meetingTimes(event.start, event.end, zone)));
-  if (event.title && event.place) details.append(element("p", event.place));
-  details.append(info, reminder, cancelButton);
+  const facts = element("dl", undefined, { class: "meeting-facts" });
+
+  function fact(label: string, symbol: Parameters<typeof icon>[0], ...value: (Node | string)[]): HTMLElement {
+    const row = element("div", undefined, { class: "meeting-fact" });
+    const badge = element("span", undefined, { class: "meeting-fact-icon", "aria-hidden": "true" });
+    badge.append(icon(symbol, 17));
+    const term = element("dt", label);
+    term.prepend(badge);
+    const description = element("dd");
+    description.append(...value);
+    row.append(term, description);
+    return row;
+  }
+
+  facts.append(fact("Время", "clock", meetingTimes(event.start, event.end, zone)));
+  if (event.title && event.place) facts.append(fact("Место", "pin", event.place));
+  facts.append(fact(event.username ? "Участник" : "ID чата", "person", ...contact));
+  const options = element("div", undefined, { class: "meeting-options" });
+  const notifications = element("dl", undefined, { class: "meeting-facts" });
+  notifications.append(fact("Напоминание в боте", "bell", reminder));
+  options.append(notifications, cancelButton);
+  details.append(facts, options);
   clip.append(details);
   detail.append(clip);
 
@@ -114,9 +135,11 @@ function card(
     bell.disabled = !event.reminder_available;
     bell.setAttribute("aria-pressed", String(Boolean(event.reminder)));
     reminder.textContent = event.reminder
-      ? `Напоминание в боте · ${day(event.reminder, zone)} ${time(event.reminder, zone)}`
+      ? `${day(event.reminder, zone)} · ${time(event.reminder, zone)}`
+      : event.reminder_available ? "Выключено" : "Недоступно";
+    bell.title = event.reminder
+      ? `Напоминание в боте · ${reminder.textContent}`
       : event.reminder_available ? "Напоминание выключено" : "Нет запланированного напоминания";
-    bell.title = reminder.textContent;
   }
 
   bell.onclick = async () => {
