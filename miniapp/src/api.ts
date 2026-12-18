@@ -21,10 +21,16 @@ export interface ActiveStatus {
 }
 
 export interface MeetingPreferences {
+  auto_meeting_title: boolean;
   confirm_before_agreeing: boolean;
   private_calendar: boolean;
   keep_across_weeks: boolean;
   default_duration_minutes: number;
+}
+
+export interface CalendarStatus {
+  connected: boolean;
+  checked_at?: string | null;
 }
 
 export interface SummarySettings {
@@ -137,8 +143,12 @@ export class ApiClient {
     return this.request("/miniapp/admin/settings", { method: "PATCH", body: JSON.stringify(changes) });
   }
 
-  calendar(): Promise<{ connected: boolean }> {
-    return this.request("/miniapp/profile/calendar");
+  calendar(): Promise<CalendarStatus> {
+    return this.request("/miniapp/profile/calendar", { cache: "no-store" });
+  }
+
+  syncCalendar(): Promise<CalendarStatus> {
+    return this.request("/miniapp/profile/calendar/sync", { method: "POST" });
   }
 
   subscription(): Promise<Subscription> {

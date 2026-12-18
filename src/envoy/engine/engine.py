@@ -198,7 +198,9 @@ class NegotiationEngine:
                 time_index = tuple(
                     position if axis == starts else 0 for axis in range(len(grid.ids))
                 )
-                same_end = grid.offer_at(time_index).values.get("end") == values.get("end")
+                same_end = "end" not in values or (
+                    grid.offer_at(time_index).values.get("end") == values["end"]
+                )
                 same_time = (distance == 0) & same_end
         place = values.get("place")
         place_position = grid.position(places, place) if place is not None else None
@@ -208,4 +210,9 @@ class NegotiationEngine:
         candidates = candidates[closest]
         utilities = own.ravel()[candidates]
         order = np.lexsort((candidates, -utilities, distance[closest]))
-        return [grid.offer_at_flat(int(candidates[index])) for index in order[:limit]]
+        ordered = candidates[order]
+        _, first_at_time = np.unique(positions[starts][closest][order], return_index=True)
+        first = np.zeros(ordered.size, dtype=np.bool_)
+        first[first_at_time] = True
+        ordered = np.concatenate((ordered[first], ordered[~first]))
+        return [grid.offer_at_flat(int(index)) for index in ordered[:limit]]

@@ -30,7 +30,12 @@ from envoy.app.owner_signing import (
     StoredChallenge,
     StoreDelegation,
 )
-from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, YandexCalendar
+from envoy.app.personal_calendar import (
+    CalendarLinks,
+    CalendarSync,
+    CalendarUnavailable,
+    YandexCalendar,
+)
 from envoy.app.personal_plan import SUBSCRIPTION_PRICE, PersonalAccess
 from envoy.app.summary_settings import SummaryOverrides, SummarySettings
 from envoy.crypto.keys import PublicKey
@@ -501,6 +506,8 @@ class OwnerApi:
             app.router.add_route("GET", "/miniapp/profile/calendar", self._http_calendar)
             app.router.add_route("PUT", "/miniapp/profile/calendar", self._http_calendar)
             app.router.add_route("DELETE", "/miniapp/profile/calendar", self._http_calendar)
+            if isinstance(self._calendar_links, CalendarSync):
+                app.router.add_post("/miniapp/profile/calendar/sync", self._http_calendar)
         if self._access is not None:
             app.router.add_get("/miniapp/profile/subscription", self._http_subscription)
             app.router.add_post("/miniapp/profile/subscription", self._http_subscription)
@@ -652,6 +659,7 @@ class OwnerApi:
 
         overrides = await preferences.get(owner)
         defaults = {
+            "auto_meeting_title": False,
             "confirm_before_agreeing": True,
             "private_calendar": False,
             "keep_across_weeks": False,
@@ -662,6 +670,7 @@ class OwnerApi:
             if stored is not None and stored.mandate.template == "meeting":
                 mandate = stored.mandate
                 defaults = {
+                    **defaults,
                     "confirm_before_agreeing": "accept_deal" in mandate.escalation.always,
                     "private_calendar": mandate.privacy is not None and mandate.privacy.psi_slots,
                     "keep_across_weeks": mandate.keep_across_weeks,
@@ -709,10 +718,33 @@ class OwnerApi:
             return web.json_response({"error": "subscription_required"}, status=403)
         if request.method == "GET":
             try:
-                connected = await links.get(owner) is not None
+                calendar = await links.get(owner)
             except CalendarUnavailable:
                 return web.json_response({"error": "calendar_unavailable"}, status=502)
-            return web.json_response({"connected": connected})
+            checked_at = (
+                links.checked_at(owner, calendar)
+                if isinstance(links, CalendarSync) and calendar is not None
+                else None
+            )
+            return web.json_response(
+                {
+                    "connected": calendar is not None,
+                    **({"checked_at": checked_at.isoformat()} if checked_at else {}),
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+        if request.method == "POST":
+            assert isinstance(links, CalendarSync)
+            try:
+                snapshot = await links.sync(owner)
+            except CalendarUnavailable:
+                return web.json_response({"error": "calendar_unavailable"}, status=502)
+            if snapshot is None:
+                return web.json_response({"error": "calendar_not_connected"}, status=409)
+            return web.json_response(
+                {"connected": True, "checked_at": snapshot.checked_at.isoformat()},
+                headers={"Cache-Control": "no-store"},
+            )
 
         body = await self._json(request)
         url, login, password = body.get("url"), body.get("login"), body.get("password")

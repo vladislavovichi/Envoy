@@ -8,7 +8,7 @@ import aiohttp
 from envoy.app.meeting_preferences import InMemoryMeetingPreferences
 from envoy.app.miniapp import OwnerApi, b64, sign_init_data, unb64
 from envoy.app.owner_signing import InMemoryOwnerSigningStore
-from envoy.app.personal_calendar import InMemoryCalendarLinks, YandexCalendar
+from envoy.app.personal_calendar import CalendarSync, InMemoryCalendarLinks, YandexCalendar
 from envoy.app.personal_plan import InMemorySubscriptions, PersonalAccess
 from envoy.crypto.aead import ContentCipher
 from envoy.crypto.keys import SigningKey
@@ -56,9 +56,13 @@ async def test_calendar_api_is_private_and_requires_a_subscription(aiohttp_serve
         agent_id=AgentId(UUID(int=9)),
         bot_id=501,
         access=access,
-        calendar_links=links,
+        calendar_links=CalendarSync(links, mandates, access.clock),
     )
-    mocker.patch.object(YandexCalendar, "busy", return_value=frozenset())
+    mocker.patch.object(
+        YandexCalendar,
+        "_report",
+        return_value=(200, "BEGIN:VCALENDAR\nBEGIN:VFREEBUSY\nEND:VFREEBUSY\nEND:VCALENDAR"),
+    )
     server = await aiohttp_server(api.app())
     path = server + "/miniapp/profile/calendar"
     async with aiohttp.ClientSession() as client:
@@ -76,6 +80,12 @@ async def test_calendar_api_is_private_and_requires_a_subscription(aiohttp_serve
             assert await response.json() == {"connected": True}
         async with client.get(path, headers=headers(1)) as response:
             assert await response.json() == {"connected": False}
+        async with client.post(path + "/sync", headers=headers(1)) as response:
+            assert response.status == 409
+        async with client.post(path + "/sync", headers=headers(2)) as response:
+            assert await response.json() == {"connected": True, "checked_at": NOW.isoformat()}
+        async with client.get(path, headers=headers(2)) as response:
+            assert await response.json() == {"connected": True, "checked_at": NOW.isoformat()}
         async with client.delete(path, headers=headers(2)) as response:
             assert await response.json() == {"connected": False}
     assert await links.get(owner_for_user(2)) is None
@@ -294,6 +304,7 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
             assert response.status == 200
             assert response.headers["Cache-Control"] == "no-store"
             assert await response.json() == {
+                "auto_meeting_title": False,
                 "confirm_before_agreeing": False,
                 "private_calendar": False,
                 "keep_across_weeks": True,
@@ -302,6 +313,7 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
         for invalid in [
             {"private_calendar": "false"},
             {"private_calendar": 1},
+            {"auto_meeting_title": 1},
             {"owner_id": 1},
             {"default_duration_minutes": 0},
             {"default_duration_minutes": 721},
@@ -312,7 +324,11 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
         async with client.patch(
             path,
             headers=headers(2),
-            json={"keep_across_weeks": False, "default_duration_minutes": 45},
+            json={
+                "keep_across_weeks": False,
+                "default_duration_minutes": 45,
+                "auto_meeting_title": True,
+            },
         ) as response:
             assert response.status == 200
             assert (await response.json())["keep_across_weeks"] is False
@@ -322,6 +338,7 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
             assert response.status == 200
         async with client.get(path, headers=headers(1)) as response:
             assert await response.json() == {
+                "auto_meeting_title": False,
                 "confirm_before_agreeing": True,
                 "private_calendar": False,
                 "keep_across_weeks": False,
@@ -333,6 +350,7 @@ async def test_meeting_preferences_follow_the_account_and_preserve_signed_terms(
         reopened.get(path, headers=headers(2)) as response,
     ):
         assert await response.json() == {
+            "auto_meeting_title": True,
             "confirm_before_agreeing": False,
             "private_calendar": True,
             "keep_across_weeks": False,

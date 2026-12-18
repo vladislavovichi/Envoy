@@ -1,8 +1,19 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from envoy.app.personal_calendar import CalendarUnavailable, YandexCalendar, parse_busy
+from envoy.app.personal_calendar import (
+    CalendarSync,
+    CalendarUnavailable,
+    InMemoryCalendarLinks,
+    YandexCalendar,
+    parse_busy,
+)
+from envoy.domain.ids import owner_for_user
+from envoy.llm.translator import MandateDraftWire, build_meeting_mandate
+from envoy.mandate.ports import InMemoryMandateStore
+from envoy.ports.clock import FixedClock
+from envoy.ports.ids import SequentialIdGenerator
 
 RAW_REPORT = """BEGIN:VCALENDAR
 VERSION:2.0
@@ -91,3 +102,50 @@ async def test_busy_event_after_meeting_start_blocks_whole_interval(mocker, fall
     start = datetime(2027, 1, 1, 5, tzinfo=UTC)
     assert await calendar.busy((start,), {start: start.replace(hour=7)}) == {start}
     assert await calendar.busy((start,), {start: start.replace(hour=6)}) == set()
+
+
+async def test_sync_refreshes_busy_intervals_and_expires_cached_availability(mocker) -> None:
+    start = datetime(2027, 1, 1, 5, tzinfo=UTC)
+    clock = FixedClock(start - timedelta(hours=1))
+    mandates = InMemoryMandateStore(SequentialIdGenerator(), clock)
+    sync = CalendarSync(InMemoryCalendarLinks(), mandates, clock)
+    owner = owner_for_user(1)
+    calendar = YandexCalendar(
+        "https://caldav.yandex.ru/calendars/user%40yandex.ru/events-default/",
+        "user@yandex.ru",
+        "app-password",
+    )
+    mandate = build_meeting_mandate(
+        MandateDraftWire(
+            template="meeting",
+            time_slots=[f"{start.isoformat()}/{start.replace(hour=9).isoformat()}"],
+            places=["office"],
+        ),
+        "UTC",
+    )
+    stored = await mandates.save_draft(owner, mandate, b"m" * 32)
+    await mandates.activate(stored.id, b"signature")
+    await sync.set(owner, calendar)
+    blank = "BEGIN:VCALENDAR\nBEGIN:VFREEBUSY\nEND:VFREEBUSY\nEND:VCALENDAR"
+    reports = mocker.patch.object(
+        YandexCalendar, "_report", side_effect=[(200, RAW_REPORT), (200, blank), (200, RAW_REPORT)]
+    )
+
+    await sync.refresh_all()
+    assert await sync.busy(owner, calendar, (start,), {start: start.replace(hour=6)}) == set()
+    assert await sync.busy(owner, calendar, (start,), {start: start.replace(hour=7)}) == {start}
+    assert reports.await_count == 1
+
+    clock.advance(timedelta(minutes=1))
+    await sync.sync(owner)
+    assert sync.checked_at(owner, calendar) == clock.now()
+    assert await sync.busy(owner, calendar, (start,), {start: start.replace(hour=7)}) == set()
+    assert reports.await_count == 2
+
+    clock.advance(timedelta(minutes=5))
+    assert await sync.busy(owner, calendar, (start,), {start: start.replace(hour=7)}) == {start}
+    assert reports.await_count == 3
+    await sync.set(owner, None)
+    await sync.refresh_all()
+    assert sync.checked_at(owner, calendar) is None
+    assert reports.await_count == 3

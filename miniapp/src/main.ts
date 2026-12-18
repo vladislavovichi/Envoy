@@ -4,7 +4,7 @@ import { adminAccess } from "./admin-access";
 import { MiniApp, SIGNING_UNAVAILABLE, type PendingConfirmation } from "./app";
 import { icon } from "./icons";
 import { meetingsPanel } from "./meetings";
-import { showCalendar } from "./calendar";
+import { calendarSyncControl, showCalendar } from "./calendar";
 import { createRecovery, OwnerKey } from "./crypto";
 import { DraftStore } from "./draft";
 import { button, disclosure, element, meetingEditor } from "./editor";
@@ -397,13 +397,17 @@ async function showEditor(
   const preferenceFeedback = element("p", undefined, { class: "feedback", role: "status" });
   let syncingPreferences = false;
   let editor = createEditor(saved);
+  const calendarSync = calendarSyncControl(api);
 
   function createEditor(mandate: MeetingState | null) {
     const form = meetingEditor(mandate ?? { ...state, ...preferences }, () => {
       if (feedback.textContent) announce("");
     }, changes => void syncPreferences(changes), mandate);
     form.setPreferences(mandate
-      ? { default_duration_minutes: preferences.default_duration_minutes }
+      ? {
+        auto_meeting_title: preferences.auto_meeting_title,
+        default_duration_minutes: preferences.default_duration_minutes,
+      }
       : preferences);
     form.node.append(preferenceFeedback);
     return form;
@@ -744,7 +748,7 @@ async function showEditor(
     });
   }
   renderStatus(initial);
-  header.after(editor.node, active, activeDetails, security, agent);
+  header.after(calendarSync, editor.node, active, activeDetails, security, agent);
   root.append(controls, dialog);
   return syncPreferences;
 }

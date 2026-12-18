@@ -7,21 +7,48 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 import aiohttp
+import structlog
 from pydantic import TypeAdapter
 
 from envoy.app.meeting_bookings import Interval, MeetingBookings, overlaps
 from envoy.domain.ids import OwnerId, SessionId
 from envoy.mandate.compiler import CompiledMandate, Constraints
+from envoy.mandate.ports import MandateStore
 from envoy.mandate.schema import Cmp, DatetimeIssue, Mandate
+from envoy.ports.clock import Clock
 
 _SECOND = timedelta(seconds=1)
 _ICAL_TIME = "%Y%m%dT%H%M%SZ"
 _DURATION = TypeAdapter(timedelta)
 _RESPONSE = "{DAV:}response"
+SYNC_INTERVAL = timedelta(minutes=5)
+logger = structlog.get_logger()
 
 
 class CalendarUnavailable(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class CalendarAvailability:
+    window: Interval
+    occupied: tuple[Interval, ...] | None = None
+    checked_ends: dict[datetime, datetime] = field(default_factory=dict)
+    busy_slots: frozenset[datetime] = frozenset()
+
+    def busy(self, ends: dict[datetime, datetime]) -> frozenset[datetime] | None:
+        occupied = self.occupied
+        if occupied is not None:
+            start, end = self.window
+            if all(start <= slot and finish <= end for slot, finish in ends.items()):
+                return frozenset(
+                    slot
+                    for slot, finish in ends.items()
+                    if any(overlaps((slot, finish), event) for event in occupied)
+                )
+        elif ends.items() <= self.checked_ends.items():
+            return self.busy_slots.intersection(ends)
+        return None
 
 
 @dataclass(frozen=True)
@@ -49,26 +76,28 @@ class YandexCalendar:
     ) -> frozenset[datetime]:
         if not slots:
             return frozenset()
-        intervals = {slot: (slot, (ends or {}).get(slot, slot + _SECOND)) for slot in slots}
-        start, end = min(slots), max(finish for _, finish in intervals.values())
+        checked = {slot: (ends or {}).get(slot, slot + _SECOND) for slot in slots}
+        result = (await self.availability(checked)).busy(checked)
+        assert result is not None
+        return result
+
+    async def availability(self, ends: dict[datetime, datetime]) -> CalendarAvailability:
+        window = min(ends), max(ends.values())
         timeout = aiohttp.ClientTimeout(total=8)
         try:
             async with aiohttp.ClientSession(timeout=timeout) as client:
                 body = (
                     '<c:free-busy-query xmlns:c="urn:ietf:params:xml:ns:caldav">'
-                    f"{_range(start, end)}</c:free-busy-query>"
+                    f"{_range(*window)}</c:free-busy-query>"
                 )
                 status, result = await self._report(client, body)
                 if status == 200:
-                    occupied = parse_busy(result)
-                    return frozenset(
-                        slot
-                        for slot, interval in intervals.items()
-                        if any(overlaps(interval, event) for event in occupied)
-                    )
+                    return CalendarAvailability(window, occupied=parse_busy(result))
                 if status in (400, 403, 405, 501):
                     async with asyncio.timeout(12):
-                        return await self._busy_by_slot(client, intervals)
+                        intervals = {slot: (slot, end) for slot, end in ends.items()}
+                        busy = await self._busy_by_slot(client, intervals)
+                    return CalendarAvailability(window, checked_ends=ends, busy_slots=busy)
         except aiohttp.ClientError, TimeoutError, UnicodeError:
             raise CalendarUnavailable from None
         raise CalendarUnavailable
@@ -188,6 +217,7 @@ def has_calendar_matches(raw: str) -> bool:
 
 
 class CalendarLinks(Protocol):
+    async def owners(self) -> tuple[OwnerId, ...]: ...
     async def get(self, owner: OwnerId) -> YandexCalendar | None: ...
     async def set(self, owner: OwnerId, calendar: YandexCalendar | None) -> None: ...
 
@@ -195,6 +225,9 @@ class CalendarLinks(Protocol):
 class InMemoryCalendarLinks:
     def __init__(self) -> None:
         self._links: dict[OwnerId, YandexCalendar] = {}
+
+    async def owners(self) -> tuple[OwnerId, ...]:
+        return tuple(self._links)
 
     async def get(self, owner: OwnerId) -> YandexCalendar | None:
         return self._links.get(owner)
@@ -206,6 +239,130 @@ class InMemoryCalendarLinks:
             self._links[owner] = calendar
 
 
+@dataclass(frozen=True)
+class CalendarSnapshot:
+    calendar: YandexCalendar
+    checked_at: datetime
+    availability: CalendarAvailability
+
+
+class CalendarSync:
+    def __init__(self, links: CalendarLinks, mandates: MandateStore, clock: Clock) -> None:
+        self._links = links
+        self._mandates = mandates
+        self._clock = clock
+        self._snapshots: dict[OwnerId, CalendarSnapshot] = {}
+        self._pending: dict[OwnerId, asyncio.Task[CalendarSnapshot | None]] = {}
+        self._worker: asyncio.Task[None] | None = None
+
+    async def owners(self) -> tuple[OwnerId, ...]:
+        return await self._links.owners()
+
+    async def get(self, owner: OwnerId) -> YandexCalendar | None:
+        return await self._links.get(owner)
+
+    async def set(self, owner: OwnerId, calendar: YandexCalendar | None) -> None:
+        await self._links.set(owner, calendar)
+        self._snapshots.pop(owner, None)
+
+    def checked_at(self, owner: OwnerId, calendar: YandexCalendar) -> datetime | None:
+        snapshot = self._snapshots.get(owner)
+        return (
+            snapshot.checked_at if snapshot is not None and snapshot.calendar == calendar else None
+        )
+
+    async def busy(
+        self,
+        owner: OwnerId,
+        calendar: YandexCalendar,
+        slots: tuple[datetime, ...],
+        ends: dict[datetime, datetime],
+    ) -> frozenset[datetime]:
+        snapshot = self._snapshots.get(owner)
+        if (
+            snapshot is not None
+            and snapshot.calendar == calendar
+            and self._clock.now() - snapshot.checked_at < SYNC_INTERVAL
+        ):
+            checked = {slot: ends.get(slot, slot + _SECOND) for slot in slots}
+            busy = snapshot.availability.busy(checked)
+            if busy is not None:
+                return busy
+        return await calendar.busy(slots, ends) if ends else await calendar.busy(slots)
+
+    async def sync(self, owner: OwnerId) -> CalendarSnapshot | None:
+        task = self._pending.get(owner)
+        if task is None:
+            task = asyncio.create_task(self._sync(owner))
+            self._pending[owner] = task
+        return await task
+
+    async def _sync(self, owner: OwnerId) -> CalendarSnapshot | None:
+        try:
+            calendar = await self.get(owner)
+            if calendar is None:
+                return None
+            now = self._clock.now()
+            stored = await self._mandates.active(owner)
+            time = (
+                next(
+                    (
+                        issue
+                        for issue in stored.mandate.issues
+                        if isinstance(issue, DatetimeIssue) and issue.id == "time"
+                    ),
+                    None,
+                )
+                if stored is not None and stored.mandate.template == "meeting"
+                else None
+            )
+            intervals = {
+                start: end or start + _SECOND
+                for start, end in (time.end_times().items() if time is not None else ())
+                if start > now
+            }
+            availability = await calendar.availability(intervals or {now: now + _SECOND})
+            if await self.get(owner) != calendar:
+                return None
+            snapshot = CalendarSnapshot(calendar, now, availability)
+            self._snapshots[owner] = snapshot
+            return snapshot
+        finally:
+            self._pending.pop(owner, None)
+
+    async def refresh_all(self) -> None:
+        limit = asyncio.Semaphore(4)
+
+        async def refresh(owner: OwnerId) -> None:
+            async with limit:
+                try:
+                    await self.sync(owner)
+                except CalendarUnavailable:
+                    logger.warning("yandex_calendar_sync_failed")
+
+        async with asyncio.TaskGroup() as group:
+            for owner in await self.owners():
+                group.create_task(refresh(owner))
+
+    async def _run(self) -> None:
+        while True:
+            started = asyncio.get_running_loop().time()
+            try:
+                await self.refresh_all()
+            except Exception:
+                logger.warning("yandex_calendar_poll_failed")
+            elapsed = asyncio.get_running_loop().time() - started
+            await asyncio.sleep(max(0, SYNC_INTERVAL.total_seconds() - elapsed))
+
+    async def start(self) -> None:
+        self._worker = asyncio.create_task(self._run())
+
+    async def close(self) -> None:
+        if self._worker is not None:
+            self._worker.cancel()
+            await asyncio.gather(self._worker, return_exceptions=True)
+
+
 async def with_calendar(
     links: CalendarLinks | None,
     owner: OwnerId,
@@ -215,6 +372,7 @@ async def with_calendar(
     now: datetime | None = None,
     bookings: MeetingBookings | None = None,
     session: SessionId | None = None,
+    use_snapshot: bool = False,
 ) -> CompiledMandate:
     time = next((issue for issue in compiled.grid.issues if isinstance(issue, DatetimeIssue)), None)
     if compiled.template != "meeting" or time is None:
@@ -235,7 +393,9 @@ async def with_calendar(
     remaining = tuple(slot for slot in intervals if slot not in busy)
     if links is not None and remaining:
         calendar = await links.get(owner)
-        if calendar is not None:
+        if calendar is not None and use_snapshot and isinstance(links, CalendarSync):
+            busy.update(await links.busy(owner, calendar, remaining, ends))
+        elif calendar is not None:
             busy.update(
                 await calendar.busy(remaining, ends) if ends else await calendar.busy(remaining)
             )
