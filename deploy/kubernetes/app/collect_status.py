@@ -1,6 +1,7 @@
 import http.client
 import json
 import os
+import signal
 import ssl
 import time
 from datetime import UTC, datetime
@@ -77,6 +78,11 @@ def main():
     query = urlencode({"labelSelector": "app.kubernetes.io/part-of=envoy"})
     route = f"/api/v1/namespaces/{namespace}/pods?{query}"
     context = ssl.create_default_context(cafile=str(ACCESS / "ca.crt"))
+
+    def stop(_signal, _frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, stop)
     while True:
         connection = http.client.HTTPSConnection(
             "kubernetes.default.svc", timeout=5, context=context
