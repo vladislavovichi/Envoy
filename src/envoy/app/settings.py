@@ -142,6 +142,7 @@ class Settings(DatabaseSettings, RedisSettings, MiniAppConfig, CailaConfig, Metr
     owner_view: Literal["text", "widget"] = "text"
     widget_topic_links: Literal["direct", "request"] = "request"
     grafana_url: HttpUrl | None = None
+    grafana_auth_proxy: bool = False
     summary_enabled: bool = True
     summary_hour: int = Field(default=20, ge=0, le=23)
     payment_provider: Literal["disabled", "fake", "stars"] = "disabled"
@@ -201,6 +202,12 @@ class Settings(DatabaseSettings, RedisSettings, MiniAppConfig, CailaConfig, Metr
         if value is not None and (value.scheme != "https" or value.username or value.password):
             raise ValueError("Grafana URL must use HTTPS without embedded credentials")
         return value
+
+    @model_validator(mode="after")
+    def grafana_proxy_requires_url(self) -> Self:
+        if self.grafana_auth_proxy and self.grafana_url is None:
+            raise ValueError("grafana_auth_proxy requires grafana_url")
+        return self
 
     @field_validator("default_timezone")
     @classmethod

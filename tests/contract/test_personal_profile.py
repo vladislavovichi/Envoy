@@ -1,6 +1,7 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 import aiohttp
@@ -89,6 +90,73 @@ async def test_calendar_api_is_private_and_requires_a_subscription(aiohttp_serve
         async with client.delete(path, headers=headers(2)) as response:
             assert await response.json() == {"connected": False}
     assert await links.get(owner_for_user(2)) is None
+
+
+async def test_grafana_login_verifies_admin_access_and_consumes_tickets_once(
+    aiohttp_server,
+) -> None:
+    clock = FixedClock(NOW)
+    access = PersonalAccess(InMemorySubscriptions(), frozenset({1}), clock)
+    await access.admin_invites.remember(2, "Admin", None)
+    await access.admin_invites.set_access(2, True, role="admin")
+    mandates = InMemoryMandateStore(SequentialIdGenerator())
+    dashboard = "https://monitor.example.org/d/envoy?orgId=1#logs"
+    api = OwnerApi(
+        InMemoryOwnerSigningStore(mandates),
+        mandates,
+        clock,
+        SeededRng(4),
+        TOKEN,
+        access.admins,
+        agent_key=b"agent",
+        agent_id=AgentId(UUID(int=9)),
+        bot_id=501,
+        access=access,
+        grafana_url=dashboard,
+        grafana_auth_proxy=True,
+    )
+    base = await aiohttp_server(api.app()) + "/miniapp/admin/grafana"
+    async with aiohttp.ClientSession() as client:
+
+        async def issue(user_id: int) -> dict[str, str]:
+            async with client.post(base + "/login", headers=headers(user_id)) as response:
+                assert response.status == 200
+                assert response.headers["Cache-Control"] == "no-store"
+                url = urlsplit((await response.json())["url"])
+                assert (url.scheme, url.netloc, url.path, url.fragment) == (
+                    "https",
+                    "monitor.example.org",
+                    "/envoy-login",
+                    "",
+                )
+                return {"X-Envoy-Grafana-Ticket": parse_qs(url.query)["ticket"][0]}
+
+        async def redeem(ticket: dict[str, str]) -> tuple[int, str | None]:
+            async with client.get(base + "/redeem", headers=ticket) as response:
+                if response.status == 204:
+                    assert response.headers["X-Envoy-Grafana-Dashboard"] == dashboard
+                return response.status, response.headers.get("X-Webauth-User")
+
+        async with client.post(base + "/login") as response:
+            assert response.status == 401
+        async with client.post(base + "/login", headers=headers(3)) as response:
+            assert response.status == 403
+        assert await redeem({"X-Webauth-User": "admin"}) == (401, None)
+
+        ticket = await issue(1)
+        async with client.head(base + "/redeem", headers=ticket) as response:
+            assert response.status == 405
+        results = await asyncio.gather(redeem(ticket), redeem(ticket))
+        assert (204, "envoy-telegram-1") in results
+        assert (401, None) in results
+
+        revoked_ticket = await issue(2)
+        await access.admin_invites.set_access(2, False, role="admin")
+        assert await redeem(revoked_ticket) == (403, None)
+
+        expired_ticket = await issue(1)
+        clock.advance(timedelta(minutes=1))
+        assert await redeem(expired_ticket) == (401, None)
 
 
 async def test_subscriber_can_sign_a_mandate_in_miniapp(aiohttp_server) -> None:

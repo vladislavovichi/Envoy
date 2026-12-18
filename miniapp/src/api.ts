@@ -44,6 +44,7 @@ export interface SummarySettings {
 export interface AdminSettings extends SummarySettings {
   summary_timezone: string;
   grafana_url: string | null;
+  grafana_auth_proxy?: boolean;
   caila?: { model: string; available: string[] } | null;
 }
 
@@ -126,6 +127,10 @@ export class ApiClient {
     if (!response.ok) throw new ApiError(response.status, String(body?.error ?? response.statusText));
     if (body === null) throw new TypeError("Invalid Envoy API response");
     return body as T;
+  }
+
+  grafanaLogin(): Promise<{ url: string }> {
+    return this.request("/miniapp/admin/grafana/login", { method: "POST", cache: "no-store" });
   }
 
   meetings(): Promise<{ meetings: Meeting[]; timezone: string }> {

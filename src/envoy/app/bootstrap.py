@@ -443,6 +443,7 @@ def _miniapp(
         caila_models=caila_models,
         summary_timezone=settings.default_timezone,
         grafana_url=None if settings.grafana_url is None else str(settings.grafana_url),
+        grafana_auth_proxy=settings.grafana_auth_proxy,
         system_status=system_status,
     )
     host, port = settings.miniapp_host, settings.miniapp_port
