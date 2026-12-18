@@ -1,4 +1,11 @@
 name: envoy-phase0
+x-autoheal: &autoheal
+  envoy.autoheal: 'true'
+x-healthcheck: &healthcheck
+  interval: 15s
+  timeout: 5s
+  retries: 3
+  start_period: 30s
 x-postgres-connection: &postgres-connection
   POSTGRES_USER: envoy
   POSTGRES_DB: envoy_phase0
@@ -14,13 +21,17 @@ x-runtime: &runtime
   volumes:
     - postgres-password:/run/envoy-postgres:ro
   configs:
-    - source: envoy-settings
+    - &runtime-settings
+      source: envoy-settings
       target: /app/envoy.toml
-    - source: connect-postgres
+    - &runtime-postgres
+      source: connect-postgres
       target: /app/connect_postgres.py
 services:
   postgres:
     image: postgres:18.7
+    labels: *autoheal
+    restart: unless-stopped
     entrypoint: [sh, /run/start-postgres.sh]
     environment:
       <<: *postgres-connection
@@ -38,9 +49,10 @@ services:
       retries: 30
   redis:
     image: redis:7-alpine
+    labels: *autoheal
     command: [redis-server, --save, '', --appendonly, 'no', --maxmemory-policy, noeviction]
     healthcheck:
-      test: [CMD, redis-cli, ping]
+      test: [CMD-SHELL, 'redis-cli ping | grep -qx PONG']
       interval: 2s
       timeout: 3s
       retries: 20
@@ -55,6 +67,7 @@ services:
   caila:
     build: *build
     labels:
+      <<: *autoheal
       envoy.logs: 'true'
     environment:
       ENVOY_CAILA_API_KEY: ${ENVOY_CAILA_API_KEY:-}
@@ -75,6 +88,7 @@ services:
   app:
     <<: *runtime
     labels:
+      <<: *autoheal
       envoy.logs: 'true'
     environment:
       <<: *postgres-connection
@@ -84,7 +98,16 @@ services:
       - postgres-password:/run/envoy-postgres:ro
       - caila-socket:/app/.envoy/caila:ro
       - container-status:/run/envoy-status:ro
+    configs:
+      - *runtime-settings
+      - *runtime-postgres
+      - source: app-health
+        target: /app/check_app.py
     command: [envoy, up, bot, --foreground]
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, python, /app/check_app.py]
+      start_period: 60s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -110,9 +133,13 @@ services:
     configs:
       - source: collect-status
         target: /run/collect_status.py
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, python, -c, 'from pathlib import Path; import time; raise SystemExit(time.time() - Path("/run/envoy-status/containers.json").stat().st_mtime > 45)']
     restart: unless-stopped
   prometheus:
     image: prom/prometheus:v3.13.7
+    labels: *autoheal
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -124,9 +151,13 @@ services:
         target: /etc/prometheus/prometheus.yml
     volumes:
       - prometheus-data:/prometheus
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:9090/-/healthy']
     restart: unless-stopped
   loki:
     image: grafana/loki:3.7.0
+    labels: *autoheal
     command: -config.file=/etc/loki/config.yaml
     ports:
       - '127.0.0.1:3100:3100'
@@ -135,9 +166,13 @@ services:
     configs:
       - source: loki-config
         target: /etc/loki/config.yaml
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, /usr/bin/loki, -health]
     restart: unless-stopped
   alloy:
     image: grafana/alloy:v1.20.1
+    labels: *autoheal
     command: run --storage.path=/var/lib/alloy /etc/alloy/config.alloy
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -147,6 +182,17 @@ services:
         target: /etc/alloy/config.alloy
     depends_on:
       - loki
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/12345
+          printf 'GET /-/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          read -r status <&3
+          [[ $$status == 'HTTP/1.1 200 '* ]]
     restart: unless-stopped
 volumes:
   prometheus-data:
@@ -172,3 +218,5 @@ configs:
     file: src/envoy/kubernetes/connect_postgres.py
   collect-status:
     file: docker/collect_status.py
+  app-health:
+    file: docker/check_app.py
