@@ -1,7 +1,8 @@
+import asyncio
 import base64
 import hmac
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -497,6 +498,25 @@ class OwnerApi:
 
     def app(self, static: Path | None = None) -> web.Application:
         app = web.Application(middlewares=[miniapp_metrics])
+
+        async def liveness(_: web.Request) -> web.Response:
+            return web.Response(text="ok")
+
+        app.router.add_get("/livez", liveness)
+        if self._system_status is not None and self._system_status.diagnostics is not None:
+            status = self._system_status
+            diagnostics = status.diagnostics
+            assert diagnostics is not None
+
+            async def monitor(_: web.Application) -> AsyncIterator[None]:
+                task = asyncio.create_task(diagnostics.monitor(status.sample))
+                try:
+                    yield
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+
+            app.cleanup_ctx.append(monitor)
         if static is not None and (static / "index.html").is_file():
             index = static / "index.html"
 

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+export ENVOY_KUBE_SOURCE=${ENVOY_KUBE_SOURCE:-$root}
+export ENVOY_KUBE_SECRETS=${ENVOY_KUBE_SECRETS:-$root/.env}
+exec bash "$root/src/envoy/kubernetes/envoy-kube.sh" "$@"

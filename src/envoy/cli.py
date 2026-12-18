@@ -1,4 +1,5 @@
 import asyncio
+import signal
 from enum import StrEnum
 from importlib.metadata import version
 from pathlib import Path
@@ -15,6 +16,7 @@ from envoy.caila_cli import (
     start_caila,
     stop_caila,
 )
+from envoy.kube_cli import KUBE_CONTEXT, kube
 from envoy.observability.local_logs import LocalLogs
 
 if TYPE_CHECKING:
@@ -26,6 +28,7 @@ app = typer.Typer(
 init_app = typer.Typer(help="Prepare Envoy for deployment.", no_args_is_help=True)
 app.add_typer(init_app, name="init")
 app.add_typer(caila_app, name="caila")
+app.command(context_settings=KUBE_CONTEXT)(kube)
 
 
 class Service(StrEnum):
@@ -63,9 +66,21 @@ async def run_application(settings: Settings) -> None:
     from envoy.caila_service import CAILA_SOCKET
 
     application = build_application(settings, caila_socket=str(CAILA_SOCKET))
+    loop = asyncio.get_running_loop()
+    task = asyncio.create_task(application.runtime.run())
+
+    def stop_runtime() -> None:
+        task.cancel()
+
+    loop.add_signal_handler(signal.SIGTERM, stop_runtime)
     try:
-        await application.runtime.run()
+        await task
+    except asyncio.CancelledError:
+        current = asyncio.current_task()
+        if current is not None and current.cancelling():
+            raise
     finally:
+        loop.remove_signal_handler(signal.SIGTERM)
         await application.close()
 
 

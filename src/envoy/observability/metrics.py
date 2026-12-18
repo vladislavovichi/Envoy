@@ -47,6 +47,9 @@ for direction in ("request", "response"):
     CAILA_BYTES.labels(direction)
 
 LLM_ESTIMATED_TOKENS = Counter("envoy_llm_budget_tokens", "Estimated tokens for LLM requests")
+SYSTEM_CHECK = Gauge(
+    "envoy_system_check_healthy", "Result of the latest system check", ("service", "check")
+)
 SQL_CONNECTIONS = Gauge("envoy_postgres_connections_in_use", "PostgreSQL connections checked out")
 
 

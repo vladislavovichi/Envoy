@@ -2,6 +2,7 @@
 .venv
 .env
 .env.*
+.envoy-kubernetes/
 !.env.example
 .idea
 .superpowers
@@ -20,3 +21,4 @@ miniapp/node_modules
 miniapp/dist
 dist
 src/envoy/_miniapp
+/envoy.toml

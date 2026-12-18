@@ -1,0 +1,9 @@
+journal_store = "postgres"
+telegram_transport = "aiogram"
+miniapp_host = "0.0.0.0"
+miniapp_port = 8080
+metrics_host = "0.0.0.0"
+metrics_port = 9108
+caila_metrics_port = 9109
+kubernetes_status_snapshot = "/run/envoy-status/containers.json"
+incident_diagnostics = true
