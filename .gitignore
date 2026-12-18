@@ -1,5 +1,6 @@
 .env
 .env.*
+/.envoy-kubernetes/
 !.env.example
 /envoy.toml
 /.envoy/

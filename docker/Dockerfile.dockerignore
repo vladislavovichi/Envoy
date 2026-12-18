@@ -2,6 +2,7 @@
 .venv
 .env
 .env.*
+.envoy-kubernetes/
 !.env.example
 .idea
 .superpowers

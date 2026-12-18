@@ -332,7 +332,7 @@ jobs:
     needs: release
     if: vars.ENVOY_DEPLOY_ENABLED == 'true' && needs.release.outputs.latest == github.ref_name
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     environment: production
     permissions:
       contents: read
@@ -342,7 +342,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Update Envoy over SSH
+      - name: Deploy Envoy over SSH
         shell: bash
         env:
           VPS_HOST: ${{ vars.VPS_HOST }}
@@ -350,6 +350,7 @@ jobs:
           VPS_ENVOY_DIR: ${{ vars.VPS_ENVOY_DIR }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          KUBERNETES_CUTOVER_TAG: ${{ vars.ENVOY_KUBERNETES_CUTOVER_TAG }}
         run: |
           : "${VPS_HOST:?Set VPS_HOST in the production environment}"
           : "${VPS_USER:?Set VPS_USER in the production environment}"
@@ -364,10 +365,15 @@ jobs:
             exit 1
           fi
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
-          {
-            printf 'set -- %q %q %q\n' --update "$GITHUB_REF_NAME" "$VPS_ENVOY_DIR"
-            cat scripts/install.sh
-          } | ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+          remote_script='set -euo pipefail
+          source_dir=$(mktemp -d)
+          cleanup() { rm -rf -- "$source_dir"; }
+          trap cleanup EXIT
+          tar -xf - -C "$source_dir"
+          bash "$source_dir/scripts/deploy-vps.sh" "$@"'
+          printf -v remote_command 'bash -c %q bash %q %q %q %q' \
+            "$remote_script" "$GITHUB_REF_NAME" "$(git rev-parse HEAD)" "$VPS_ENVOY_DIR" "$KUBERNETES_CUTOVER_TAG"
+          git archive HEAD | ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
             -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
-            -l "$VPS_USER" -- "$VPS_HOST" 'bash -s'
+            -l "$VPS_USER" -- "$VPS_HOST" "$remote_command"
