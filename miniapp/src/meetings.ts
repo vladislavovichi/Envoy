@@ -150,7 +150,6 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
   refresh.setAttribute("aria-label", "Обновить встречи");
   refresh.append(icon("refresh", 19));
   const header = element("div", undefined, { class: "agenda-title" });
-  const heading = element("div");
   const actions = element("div", undefined, { class: "agenda-actions" });
   const add = button("Задать условия", "primary glass-button agenda-add");
   add.setAttribute("aria-label", "Задать условия встречи");
@@ -160,9 +159,8 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
   quickAdd.setAttribute("aria-label", "Задать условия встречи");
   quickAdd.onclick = openEditor;
   const status = element("p", undefined, { class: "muted", role: "status" });
-  heading.append(element("h1", "Мои встречи"), status);
   actions.append(refresh, add);
-  header.append(heading, actions);
+  header.append(element("h1", "Мои встречи"), actions, status);
   const body = element("div", undefined, { class: "agenda-layout" });
   const dialog = element("dialog", undefined, { class: "confirmation meeting-confirmation", "aria-labelledby": "meeting-cancel-title" });
   const dialogContent = element("div", undefined, { class: "dialog-content" });
@@ -290,6 +288,7 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
     if (!rest.length) return;
     const agenda = element("div", undefined, { class: "agenda-list" });
     body.append(agenda);
+    const featuredDay = dayChoices(zone, new Date(first.start))[0];
     let previous = "";
     let group = element("div");
     for (const event of rest) {
@@ -297,6 +296,7 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
       if (previous !== key) {
         const [label, date] = dateLabel(event.start, zone, now);
         const heading = element("h2", label);
+        heading.classList.toggle("agenda-same-day", key === featuredDay);
         heading.append(element("small", date));
         group = element("div", undefined, { class: "agenda-group" });
         agenda.append(heading, group);
