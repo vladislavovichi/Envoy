@@ -177,8 +177,12 @@ PY
         "${k[@]}" logs pod/envoy-0 -c "$container" "$@"
         ;;
     restart)
-        "${k[@]}" scale "$workload" --replicas=1
-        "${k[@]}" rollout restart "$workload"
+        replicas=$("${k[@]}" get "$workload" -o jsonpath='{.spec.replicas}')
+        if [[ $replicas == 0 ]]; then
+            "${k[@]}" scale "$workload" --replicas=1
+        else
+            "${k[@]}" rollout restart "$workload"
+        fi
         "${k[@]}" rollout status "$workload" --timeout="$timeout"
         ;;
     stop)
