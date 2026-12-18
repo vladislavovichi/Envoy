@@ -20,3 +20,4 @@ miniapp/node_modules
 miniapp/dist
 dist
 src/envoy/_miniapp
+/envoy.toml

@@ -5,7 +5,9 @@ from pathlib import Path
 from sqlalchemy import URL
 
 if not os.environ.get("ENVOY_DATABASE_URL"):
-    password = Path("/run/envoy-postgres/password").read_bytes().decode().rstrip("\n")
+    password = os.environ.get("ENVOY_KUBE_POSTGRES_PASSWORD")
+    if password is None:
+        password = Path("/run/envoy-postgres/password").read_text().rstrip("\n")
     url = URL.create(
         "postgresql+asyncpg",
         username=os.environ["POSTGRES_USER"],

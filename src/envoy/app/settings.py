@@ -144,6 +144,8 @@ class Settings(DatabaseSettings, RedisSettings, MiniAppConfig, CailaConfig, Metr
     agent_retry_seconds: float = Field(default=5, gt=0)
     miniapp_static: str | None = None
     docker_status_snapshot: Path | None = None
+    kubernetes_status_snapshot: Path | None = None
+    incident_diagnostics: bool = False
 
     @classmethod
     def settings_customise_sources(

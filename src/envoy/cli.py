@@ -1,4 +1,5 @@
 import asyncio
+import signal
 from enum import StrEnum
 from importlib.metadata import version
 from pathlib import Path
@@ -63,9 +64,21 @@ async def run_application(settings: Settings) -> None:
     from envoy.caila_service import CAILA_SOCKET
 
     application = build_application(settings, caila_socket=str(CAILA_SOCKET))
+    loop = asyncio.get_running_loop()
+    task = asyncio.create_task(application.runtime.run())
+
+    def stop_runtime() -> None:
+        task.cancel()
+
+    loop.add_signal_handler(signal.SIGTERM, stop_runtime)
     try:
-        await application.runtime.run()
+        await task
+    except asyncio.CancelledError:
+        current = asyncio.current_task()
+        if current is not None and current.cancelling():
+            raise
     finally:
+        loop.remove_signal_handler(signal.SIGTERM)
         await application.close()
 
 

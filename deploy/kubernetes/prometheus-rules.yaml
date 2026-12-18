@@ -1,0 +1,17 @@
+groups:
+  - name: envoy
+    rules:
+      - alert: EnvoyMetricsUnavailable
+        expr: up{job=~"envoy-(app|caila)"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Envoy scrape failed for {{ $labels.job }}'
+      - alert: EnvoySystemCheckFailed
+        expr: envoy_system_check_healthy{check=~"probe|container|snapshot"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Envoy {{ $labels.service }} check failed ({{ $labels.check }})'

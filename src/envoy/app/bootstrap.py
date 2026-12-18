@@ -48,6 +48,7 @@ from envoy.app.settings import Settings
 from envoy.app.storage import Resources, Storage, stores_registry
 from envoy.app.summary_settings import SummarySettings
 from envoy.app.system_status import SystemStatus
+from envoy.caila_service import caila_ready
 from envoy.crypto.aead import ContentCipher
 from envoy.crypto.keys import SigningKey
 from envoy.domain.ids import AgentId, SessionId
@@ -634,6 +635,10 @@ def build_application(
         pipeline.processor.managed = managed
         startup.append(managed.resume)
         resources.append(managed.close)
+
+    async def check_caila() -> bool:
+        return await asyncio.to_thread(caila_ready)
+
     jobs = ScheduledJobs(stores.scheduler, pipeline.processor.run_job, clock)
     recovery = Recovery(stores.sessions, pipeline.processor, jobs)
     runtime = Runtime(
@@ -661,6 +666,9 @@ def build_application(
                     postgres=storage.check_database,
                     redis=None if redis_state is None else redis_state.ping,
                     containers=settings.docker_status_snapshot,
+                    kubernetes=settings.kubernetes_status_snapshot,
+                    caila=None if caila_socket is None else check_caila,
+                    model=model if settings.incident_diagnostics else None,
                 ),
             ),
             *_telegram_startup(settings, pipeline, surface, raw_sender, signing_key),
