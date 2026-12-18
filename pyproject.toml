@@ -47,6 +47,7 @@ packages = [
 ]
 include = [
     {path = "src/envoy/_miniapp", format = ["sdist", "wheel"]},
+    {path = "src/envoy/kubernetes", format = ["sdist", "wheel"]},
     {path = "src/envoy/observability/*.yaml", format = ["sdist", "wheel"]},
     {path = "src/envoy/observability/*.yml", format = ["sdist", "wheel"]},
     {path = "src/envoy/observability/*.alloy", format = ["sdist", "wheel"]},

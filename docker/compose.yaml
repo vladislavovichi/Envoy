@@ -169,6 +169,6 @@ configs:
   start-postgres:
     file: docker/start-postgres.sh
   connect-postgres:
-    file: docker/connect_postgres.py
+    file: src/envoy/kubernetes/connect_postgres.py
   collect-status:
     file: docker/collect_status.py

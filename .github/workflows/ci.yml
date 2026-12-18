@@ -193,6 +193,8 @@ jobs:
             "$venv/bin/python" -m pip install "$package"
             "$venv/bin/envoy" --help
             "$venv/bin/envoy" --version
+            "$venv/bin/envoy" kube --help
+            "$venv/bin/envoy" kube config > "$venv/envoy-kube.toml"
             "$venv/bin/envoy" migrate --sql > "$venv/migration.sql"
             grep -q 'CREATE TABLE reputation_events' "$venv/migration.sql"
             "$venv/bin/python" - <<'PY'

@@ -4,14 +4,14 @@ Minikube подходит для одного Linux-сервера. Бот, HTTP
 
 ## Установка
 
-На сервере нужны Docker, Minikube, kubectl и Python 3.11+. Используйте Kubernetes 1.33+ с классом хранилища по умолчанию. Выделите Minikube не менее 3 CPU и 4 ГБ памяти. Команды запускаются из корня репозитория.
+На Linux нужны Docker, Minikube и kubectl. Используйте Kubernetes 1.33+ с классом хранилища по умолчанию. Выделите Minikube не менее 3 CPU и 4 ГБ памяти. Команды доступны из установленного пакета через `envoy kube` и из исходников через `scripts/envoy-kube`. Для сборки образа запускайте команды из корня исходников или укажите его через `ENVOY_KUBE_SOURCE`.
 
-1. `scripts/envoy-kube start` создаёт профиль `envoy` с собственным контекстом kubectl.
-2. Скопируйте `deploy/kubernetes/envoy.toml` в отдельный TOML и укажите `owner_ids = [123456789]` и `miniapp_url = "https://envoy.example.org/app/"`. Для переноса действующей установки сохраните прикладные настройки из прежнего TOML. Переменная `ENVOY_KUBE_CONFIG` должна указывать на новый файл.
-3. Подготовьте защищённый файл `ENVOY_KUBE_SECRETS` (по умолчанию корневой `.env`). Укажите `ENVOY_AGENT_KEY`, `ENVOY_MASTER_KEY`, `ENVOY_BOT_TOKEN`, `ENVOY_CAILA_API_KEY` и новый случайный `ENVOY_POSTGRES_PASSWORD`. Записывайте значения по одному на строку в формате `KEY=value` без кавычек. Файл со значениями держите вне рабочего дерева или в игнорируемом `.env`.
-4. Выполните `scripts/envoy-kube up`. CLI соберёт образ внутри Minikube, дождётся PostgreSQL и Redis, применит конфигурацию и дождётся готовности Envoy. Для готового образа используйте `scripts/envoy-kube up registry.example.org/envoy:<release>` или образ по digest. На обычном Kubernetes укажите `ENVOY_KUBE_CONTEXT` и передайте готовый образ.
+1. `envoy kube start` создаёт профиль `envoy` с собственным контекстом kubectl.
+2. Сохраните шаблон командой `envoy kube config > envoy-kube.toml` и укажите `owner_ids = [123456789]` и `miniapp_url = "https://envoy.example.org/app/"`. Для переноса действующей установки сохраните прикладные настройки из прежнего TOML. Переменная `ENVOY_KUBE_CONFIG` должна указывать на новый файл.
+3. Подготовьте защищённый файл `ENVOY_KUBE_SECRETS` (по умолчанию `.env` в текущем каталоге для CLI и в корне исходников для скрипта). Укажите `ENVOY_AGENT_KEY`, `ENVOY_MASTER_KEY`, `ENVOY_BOT_TOKEN`, `ENVOY_CAILA_API_KEY` и новый случайный `ENVOY_POSTGRES_PASSWORD`. Записывайте значения по одному на строку в формате `KEY=value` без кавычек. Файл со значениями держите вне рабочего дерева или в игнорируемом `.env`.
+4. Выполните `envoy kube up`. CLI соберёт образ внутри Minikube, дождётся PostgreSQL и Redis, применит конфигурацию и дождётся готовности Envoy. Для готового образа используйте `envoy kube up registry.example.org/envoy:<release>` или образ по digest. На обычном Kubernetes укажите `ENVOY_KUBE_CONTEXT` и передайте готовый образ.
 
-Для локальной проверки откройте `scripts/envoy-kube open` и проверьте `http://127.0.0.1:8080/app/`. Для запуска внутри Telegram нужен публичный HTTPS. На Linux с Docker-драйвером команда `scripts/envoy-kube expose` создаёт NodePort и печатает upstream для Caddy на том же сервере. Направьте A/AAAA-запись на сервер, откройте 80/443 и добавьте в Caddyfile домен из `miniapp_url`:
+Для локальной проверки откройте `envoy kube open` и проверьте `http://127.0.0.1:8080/app/`. Для запуска внутри Telegram нужен публичный HTTPS. На Linux с Docker-драйвером команда `envoy kube expose` создаёт NodePort и печатает upstream для Caddy на том же сервере. Направьте A/AAAA-запись на сервер, откройте 80/443 и добавьте в Caddyfile домен из `miniapp_url`:
 
 ```caddyfile
 envoy.example.org {
@@ -19,11 +19,11 @@ envoy.example.org {
 }
 ```
 
-Замените адрес на вывод `expose` и перезагрузите Caddy. После смены IP профиля обновите upstream. На обычном Kubernetes направьте существующий Ingress или Gateway на Service `envoy:8080`. Метрики публикуются через отдельный внутренний Service. После перезагрузки сервера запустите тот же профиль через `scripts/envoy-kube start`, например из systemd под пользователем, которому принадлежит профиль.
+Замените адрес на вывод `expose` и перезагрузите Caddy. После смены IP профиля обновите upstream. На обычном Kubernetes направьте существующий Ingress или Gateway на Service `envoy:8080`. Метрики публикуются через отдельный внутренний Service. После перезагрузки сервера запустите тот же профиль через `envoy kube start`, например из systemd под пользователем, которому принадлежит профиль.
 
 ## Перенос действующей установки
 
-1. Сохраните исходные ключи агента и шифрования, прежний TOML и схему подключения к PostgreSQL. `scripts/envoy-kube prepare` поднимет PostgreSQL и Redis в Kubernetes.
+1. Сохраните исходные ключи агента и шифрования, прежний TOML и схему подключения к PostgreSQL. `envoy kube prepare` поднимет PostgreSQL и Redis в Kubernetes.
 2. Остановите старый экземпляр Envoy и другие процессы, записывающие в его БД. Снимите архив исходной БД через `pg_dump -Fc`. Для переноса по возможности используйте клиент той же версии, что и исходный сервер.
 3. Восстановите архив в пустую Kubernetes-БД. Укажите выбранные контекст и namespace, если они отличаются от `envoy`.
 
@@ -33,7 +33,7 @@ envoy.example.org {
      < envoy.backup
    ```
 
-4. Выполните `scripts/envoy-kube up`, проверьте `status`, откройте Mini App через HTTPS и отправьте боту `/start`. Переключите публичный прокси на Kubernetes после проверки. Исходную БД оставьте доступной для восстановления.
+4. Выполните `envoy kube up`, проверьте `status`, откройте Mini App через HTTPS и отправьте боту `/start`. Переключите публичный прокси на Kubernetes после проверки. Исходную БД оставьте доступной для восстановления.
 
 До переключения храните архив и ключи в защищённом месте. Если после обновления нужно вернуться к старому образу, сначала проверьте совместимость схемы. Обратный перенос данных требует нового архива, если Envoy уже принимал записи в Kubernetes.
 
@@ -41,14 +41,14 @@ envoy.example.org {
 
 | Команда | Действие |
 | --- | --- |
-| `scripts/envoy-kube status` | StatefulSet, Deployment, pod, сервисы и PVC |
-| `scripts/envoy-kube logs app -f` | Поток логов бота и HTTP API |
-| `scripts/envoy-kube logs migrate` | Логи последней миграции |
-| `scripts/envoy-kube logs caila --previous` | Логи предыдущего запуска Caila в текущем pod |
-| `scripts/envoy-kube restart` | Перезапуск Envoy с ожиданием готовности |
-| `scripts/envoy-kube stop` | Остановка Envoy с сохранением томов |
-| `scripts/envoy-kube up [IMAGE]` | Установка или обновление с ожиданием готовности |
-| `scripts/envoy-kube backup > envoy.backup` | Архив PostgreSQL |
+| `envoy kube status` | StatefulSet, Deployment, pod, сервисы и PVC |
+| `envoy kube logs app -f` | Поток логов бота и HTTP API |
+| `envoy kube logs migrate` | Логи последней миграции |
+| `envoy kube logs caila --previous` | Логи предыдущего запуска Caila в текущем pod |
+| `envoy kube restart` | Перезапуск Envoy с ожиданием готовности |
+| `envoy kube stop` | Остановка Envoy с сохранением томов |
+| `envoy kube up [IMAGE]` | Установка или обновление с ожиданием готовности |
+| `envoy kube backup > envoy.backup` | Архив PostgreSQL |
 
 Контекст, namespace и тайм-аут задаются через `ENVOY_KUBE_CONTEXT`, `ENVOY_KUBE_NAMESPACE`, `ENVOY_KUBE_TIMEOUT`. Интерпретатор Python можно указать через `ENVOY_KUBE_PYTHON`. Для нескольких установок указывайте разные namespace и Telegram-токены. После смены образа или конфигурации Kustomize создаёт версионированный ConfigMap или обновляет ссылку на образ. Повторный запуск с прежним образом и конфигурацией оставляет pod на месте. Локальная пересборка всегда выпускает новый тег. При зависшем обновлении сначала исправьте конфигурацию, затем удалите зависший pod `envoy-0`, чтобы StatefulSet пересоздал его из исправленного шаблона.
 

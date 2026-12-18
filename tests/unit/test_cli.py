@@ -37,6 +37,49 @@ def test_cli_reports_installed_version_without_configuration(tmp_path):
     assert result.stdout.strip() == version("envoy")
 
 
+def test_kube_cli_prints_packaged_template_outside_checkout(tmp_path):
+    result = cli(tmp_path, "kube", "config")
+
+    assert result.returncode == 0, result.stderr
+    config = tomllib.loads(result.stdout)
+    assert config["journal_store"] == "postgres"
+    assert config["kubernetes_status_snapshot"] == "/run/envoy-status/containers.json"
+
+
+def test_kube_cli_forwards_log_options(tmp_path):
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 7\n")
+    kubectl.chmod(0o700)
+
+    result = cli(
+        tmp_path,
+        "kube",
+        "logs",
+        "caila",
+        "--previous",
+        "--tail",
+        "10",
+        ENVOY_KUBE_CONTEXT="test-context",
+        ENVOY_KUBE_NAMESPACE="test-namespace",
+        PATH=f"{tmp_path}:{os.environ['PATH']}",
+    )
+
+    assert result.returncode == 7
+    assert result.stdout.splitlines() == [
+        "--context",
+        "test-context",
+        "--namespace",
+        "test-namespace",
+        "logs",
+        "pod/envoy-0",
+        "-c",
+        "caila",
+        "--previous",
+        "--tail",
+        "10",
+    ]
+
+
 def test_cli_finds_migrations_outside_checkout(tmp_path):
     (tmp_path / ".env").write_text(
         "ENVOY_DATABASE_URL=postgresql://envoy@localhost/envoy\n"

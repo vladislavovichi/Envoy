@@ -4,8 +4,11 @@ import os
 import signal
 import ssl
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import FrameType
+from typing import Any, NotRequired, TypedDict
 from urllib.parse import urlencode
 
 ACCESS = Path("/run/envoy-kubernetes")
@@ -20,7 +23,16 @@ REASONS = {
 }
 
 
-def containers(pods):
+class ContainerStatus(TypedDict):
+    name: str
+    service: str
+    state: str
+    health: str | None
+    completed: bool
+    reason: NotRequired[str]
+
+
+def containers(pods: list[dict[str, Any]]) -> Iterator[ContainerStatus]:
     for pod in pods:
         name = pod["metadata"]["name"]
         status = pod.get("status", {})
@@ -49,19 +61,20 @@ def containers(pods):
                     health = "unhealthy" if phase == "restarting" else "starting"
                 reason = state.get("waiting", {}).get("reason") or (terminated or {}).get("reason")
                 previous = item.get("lastState", {}).get("terminated", {}).get("reason")
-                row = {
+                row: ContainerStatus = {
                     "name": name,
                     "service": service,
                     "state": phase,
                     "health": health,
                     "completed": completed,
                 }
-                if not item.get("ready") and (reason in REASONS or previous in REASONS):
-                    row["reason"] = REASONS.get(reason) or REASONS[previous]
+                diagnostic = REASONS.get(reason or "") or REASONS.get(previous or "")
+                if not item.get("ready") and diagnostic is not None:
+                    row["reason"] = diagnostic
                 yield row
 
 
-def collect(connection, route):
+def collect(connection: http.client.HTTPSConnection, route: str) -> list[ContainerStatus]:
     token = (ACCESS / "token").read_text().strip()
     connection.request("GET", route, headers={"Authorization": f"Bearer {token}"})
     response = connection.getresponse()
@@ -73,13 +86,13 @@ def collect(connection, route):
     )
 
 
-def main():
+def main() -> None:
     namespace = os.environ["POD_NAMESPACE"]
     query = urlencode({"labelSelector": "app.kubernetes.io/part-of=envoy"})
     route = f"/api/v1/namespaces/{namespace}/pods?{query}"
     context = ssl.create_default_context(cafile=str(ACCESS / "ca.crt"))
 
-    def stop(_signal, _frame):
+    def stop(_signal: int, _frame: FrameType | None) -> None:
         raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, stop)
