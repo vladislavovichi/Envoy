@@ -29,3 +29,10 @@ export function disclosure(title: string): HTMLDetailsElement {
   node.append(element("summary", title));
   return node;
 }
+
+export function playGlint(surface: HTMLElement): void {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  surface.classList.remove("edge-glint");
+  void surface.offsetWidth;
+  surface.classList.add("edge-glint");
+}

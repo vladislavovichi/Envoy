@@ -7,6 +7,7 @@ import { meetingsPanel } from "./meetings";
 import { calendarSyncControl, showCalendar } from "./calendar";
 import { createRecovery, OwnerKey } from "./crypto";
 import { DraftStore } from "./draft";
+import { playGlint } from "./dom";
 import { button, disclosure, element, meetingEditor } from "./editor";
 import { buildMandate, readMeetingMandate, type MeetingState } from "./mandate";
 import { StorageUnavailable } from "./storage";
@@ -144,6 +145,10 @@ async function start(root: HTMLElement): Promise<void> {
   theme();
   telegram?.onEvent?.("themeChanged", theme);
   telegram?.ready();
+  root.addEventListener("click", event => {
+    const surface = (event.target as Element).closest<HTMLElement>(".glass-button");
+    if (surface) playGlint(surface);
+  });
 
   const calendar = location.hash === "#calendar";
   if (!telegram?.initData) {
@@ -178,6 +183,8 @@ async function start(root: HTMLElement): Promise<void> {
     await editorLoad;
   }
   const tabs = element("nav", undefined, { class: "app-tabs", "aria-label": "Разделы Envoy" });
+  const tabHighlight = element("span", undefined, { class: "tab-highlight", "aria-hidden": "true", hidden: "" });
+  tabs.append(tabHighlight);
   const profile = element("section", undefined, { class: "content profile-panel" });
   const user = telegram.initDataUnsafe?.user;
   const name = [user?.first_name, user?.last_name].filter(Boolean).join(" ");
@@ -255,7 +262,14 @@ async function start(root: HTMLElement): Promise<void> {
     void showCalendar(connectionContent, loading, api);
   };
   profile.append(element("h1", "Профиль", { class: "page-header" }), identity, business, subscription, connection);
-  const meetings = meetingsPanel(api, () => select(editor));
+  const meetings = meetingsPanel(api, () => {
+    select(editor);
+    const heading = editor.querySelector("h1");
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+    }
+  });
   const views: { label: string; panel: HTMLElement; tab: HTMLButtonElement }[] = [];
   let selected: HTMLElement | undefined;
   let openAdmin: (() => void) | undefined;
@@ -269,6 +283,14 @@ async function start(root: HTMLElement): Promise<void> {
     panel.hidden = true;
     viewport.append(panel);
     views.push({ label, panel, tab });
+    updateHighlight();
+  }
+
+  function updateHighlight(): void {
+    const index = views.findIndex(view => view.panel === selected);
+    tabs.style.setProperty("--tab-count", String(views.length));
+    tabs.style.setProperty("--tab-index", String(Math.max(0, index)));
+    tabHighlight.hidden = index < 0;
   }
 
   function select(panel: HTMLElement): void {
@@ -279,13 +301,16 @@ async function start(root: HTMLElement): Promise<void> {
       view.tab.setAttribute("aria-pressed", String(active));
       if (active) document.title = `Envoy · ${view.label}`;
     }
+    updateHighlight();
+    meetings.quickAdd.hidden = panel !== meetings.panel;
     viewport.scrollTop = 0;
     if (panel === editor) void openEditor();
     if (panel === meetings.panel) void meetings.load();
     if (panel === adminPanel) openAdmin?.();
   }
 
-  root.replaceChildren(viewport, tabs);
+  meetings.quickAdd.hidden = true;
+  root.replaceChildren(tabs, viewport, meetings.quickAdd);
   addView("Встречи", meetings.panel, "calendar");
   addView("Условия", editor, "tune");
   addView("Профиль", profile, "person");
@@ -300,6 +325,7 @@ async function start(root: HTMLElement): Promise<void> {
     adminPanel.replaceChildren();
     openAdmin = undefined;
     if (selected === adminPanel) select(meetings.panel);
+    else updateHighlight();
   }
 
   async function checkAdmin(): Promise<void> {
@@ -394,7 +420,7 @@ async function showEditor(
   const feedback = element("p", draftProblem, { class: "feedback", role: "status" });
   const actions = element("div", undefined, { class: "actions" });
   const save = button("Сохранить черновик", "text-button");
-  const publish = button("Проверить условия", "primary");
+  const publish = button("Проверить условия", "primary glass-button");
   controlContent.append(feedback, actions);
   controls.append(controlContent);
 
