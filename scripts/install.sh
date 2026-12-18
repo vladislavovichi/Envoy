@@ -27,6 +27,17 @@ update_envoy() (
     printf 'Skipping %s because Envoy %s is already installed.\n' "$tag" "$current_version"
     exit 0
   fi
+
+  uv run --no-project --python 3.15 -- python - <<'PY' || exit 1
+import tomllib
+
+try:
+    with open("envoy.toml", "rb") as config:
+        tomllib.load(config)
+except (OSError, ValueError) as error:
+    raise SystemExit(f"Invalid envoy.toml: {error}") from None
+PY
+
   wheel="envoy-${version}-py3-none-any.whl"
   assets_url="https://github.com/vladislavovichi/Envoy/releases/download/$tag"
   download_dir=$(mktemp -d)
