@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import Awaitable, Callable, Mapping
 from time import perf_counter
 from typing import Literal
 
@@ -13,7 +14,21 @@ from envoy.observability.metrics import record_operation
 _FUNCTION = "parse"
 CAILA_ROUTE = "/chat/completions"
 CAILA_ERROR_HEADER = "X-Envoy-Caila-Error"
+CAILA_PROVIDER_HEADER = "X-Mlp-Provider"
 logger = structlog.get_logger()
+
+
+def caila_headers(api_key: str | None, provider: str | None) -> dict[str, str]:
+    headers = {}
+    if provider is not None:
+        headers[CAILA_PROVIDER_HEADER] = provider
+    if api_key is not None:
+        headers["Authorization"] = (
+            f"Bearer {api_key}"
+            if provider is not None and not api_key.lower().startswith("bearer ")
+            else api_key
+        )
+    return headers
 
 
 def _json_or_text(value: str) -> object:
@@ -94,12 +109,16 @@ class CailaLanguageModel:
         endpoint: str = "",
         model: str,
         socket_path: str | None = None,
+        select_model: Callable[[], Awaitable[str]] | None = None,
+        providers: Mapping[str, str | None] | None = None,
     ) -> None:
-        self._headers = {"Authorization": api_key} if api_key is not None else {}
+        self._api_key = api_key if socket_path is None else None
         self._timeout = aiohttp.ClientTimeout(total=timeout)
         self._endpoint = endpoint if socket_path is None else f"http://localhost{CAILA_ROUTE}"
         self._socket_path = socket_path
         self._model = model
+        self._select_model = select_model
+        self._providers = dict(providers or {})
         self._session: aiohttp.ClientSession | None = None
 
     async def close(self) -> None:
@@ -107,6 +126,8 @@ class CailaLanguageModel:
             await self._session.close()
 
     async def complete[T: BaseModel](self, request: StructuredRequest[T]) -> T:
+        model = self._model if self._select_model is None else await self._select_model()
+        headers = caila_headers(self._api_key, self._providers.get(model))
         if self._session is None:
             connector = (
                 aiohttp.UnixConnector(path=self._socket_path)
@@ -119,7 +140,7 @@ class CailaLanguageModel:
             "Call parse once with the result. Omit optional fields without a known value."
         )
         body = {
-            "model": self._model,
+            "model": model,
             "max_completion_tokens": request.max_tokens,
             "messages": [
                 {"role": "system", "content": system},
@@ -148,7 +169,7 @@ class CailaLanguageModel:
             payload = aiohttp.payload.JsonPayload(body)
             request_bytes = payload.size
             async with self._session.post(
-                self._endpoint, headers=self._headers, data=payload, allow_redirects=False
+                self._endpoint, headers=headers, data=payload, allow_redirects=False
             ) as response:
                 status = response.status
                 raw_response = await response.read()
@@ -198,7 +219,7 @@ class CailaLanguageModel:
             duration = perf_counter() - started
             record_operation("llm", "caila_exchange", outcome, duration)
             diagnostics = dict(
-                model=self._model,
+                model=model,
                 operation=request.schema.__name__,
                 outcome=outcome,
                 error=error,

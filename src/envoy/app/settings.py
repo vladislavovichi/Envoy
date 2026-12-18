@@ -1,6 +1,6 @@
 from math import isfinite
 from pathlib import Path
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -64,10 +64,21 @@ class MiniAppConfig(BaseModel):
     miniapp_url: str | None = None
 
 
+class CailaModelConfig(BaseModel):
+    model_config = {"extra": "forbid"}
+    provider: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]+$")
+
+
 class CailaConfig(BaseModel):
     caila_api_key: SecretStr | None = None
     caila_endpoint: str = Field(default=DEFAULT_CAILA_ENDPOINT, min_length=1)
     caila_model: str = Field(default=DEFAULT_CAILA_MODEL, min_length=1)
+    caila_models: dict[Annotated[str, Field(min_length=1)], CailaModelConfig] = Field(
+        default_factory=lambda: {
+            "claude-haiku-5-5": CailaModelConfig(),
+            "gpt-6.1-terra": CailaModelConfig(provider="openai"),
+        }
+    )
 
 
 class MetricsConfig(BaseModel):

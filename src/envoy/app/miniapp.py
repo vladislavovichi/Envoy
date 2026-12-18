@@ -16,6 +16,7 @@ from aiohttp import web
 from pydantic import TypeAdapter, ValidationError
 
 from envoy.app.admin_invites import PAGE_SIZE, USERNAME, AccessRole
+from envoy.app.caila_models import CailaModels
 from envoy.app.meeting_preferences import MeetingPreferenceOverrides, MeetingPreferenceStore
 from envoy.app.owner_signing import (
     ActivateMandate,
@@ -188,6 +189,7 @@ class OwnerApi:
         calendar_links: CalendarLinks | None = None,
         meeting_preferences: MeetingPreferenceStore | None = None,
         summary_settings: SummarySettings | None = None,
+        caila_models: CailaModels | None = None,
         summary_timezone: str = "UTC",
         grafana_url: str | None = None,
         system_status: SystemStatus | None = None,
@@ -211,6 +213,7 @@ class OwnerApi:
         self._calendar_links = calendar_links
         self._meeting_preferences = meeting_preferences
         self._summary_settings = summary_settings
+        self._caila_models = caila_models
         self._summary_timezone = summary_timezone
         self._grafana_url = grafana_url
         self._system_status = system_status
@@ -539,6 +542,8 @@ class OwnerApi:
         if self._access is not None and self._summary_settings is not None:
             app.router.add_get("/miniapp/admin/settings", self._http_admin_settings)
             app.router.add_patch("/miniapp/admin/settings", self._http_admin_settings)
+            if self._caila_models is not None:
+                app.router.add_patch("/miniapp/admin/settings/model", self._http_admin_model)
             app.router.add_post(
                 "/miniapp/admin/{kind:invites|member-invites}", self._http_create_invite
             )
@@ -732,15 +737,37 @@ class OwnerApi:
                 await settings.store.update(changes)
             logger.info("admin_settings_updated", fields=sorted(changes))
         enabled, hour = await settings.get()
+        models = self._caila_models
         return web.json_response(
             {
                 "summary_enabled": enabled,
                 "summary_hour": hour,
                 "summary_timezone": self._summary_timezone,
                 "grafana_url": self._grafana_url,
+                "caila": (
+                    None
+                    if models is None
+                    else {"model": await models.current(), "available": models.available}
+                ),
             },
             headers={"Cache-Control": "no-store"},
         )
+
+    async def _http_admin_model(self, request: web.Request) -> web.Response:
+        user = self._user(request)
+        access, models = self._access, self._caila_models
+        assert access is not None
+        assert models is not None
+        if not await access.is_admin(user.id):
+            raise web.HTTPForbidden()
+        body = await self._json(request)
+        model = body.get("model")
+        if body.keys() != {"model"} or not isinstance(model, str) or model not in models.available:
+            raise web.HTTPBadRequest()
+        with observe("admin", "model_write"):
+            await models.store.set(model)
+        logger.info("admin_caila_model_updated", actor=user.id, model=model)
+        return web.json_response({"model": model}, headers={"Cache-Control": "no-store"})
 
     async def _http_calendar(self, request: web.Request) -> web.Response:
         user = self._user(request)

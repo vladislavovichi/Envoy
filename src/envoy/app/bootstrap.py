@@ -13,6 +13,7 @@ from aiohttp import web
 
 from envoy.app.agent_flow import AgentFlow
 from envoy.app.application import Application
+from envoy.app.caila_models import CailaModels
 from envoy.app.deposit_flow import DepositFlow
 from envoy.app.dispute_flow import AdminArbiter, DisputeFlow
 from envoy.app.jobs import ScheduledJobs
@@ -412,6 +413,7 @@ def _miniapp(
     rng: Rng,
     resources: Resources,
     summary_settings: SummarySettings,
+    caila_models: CailaModels | None,
     calendar: CalendarSync,
     system_status: SystemStatus,
 ) -> list[Callable[[], Awaitable[None]]]:
@@ -438,6 +440,7 @@ def _miniapp(
         calendar_links=calendar,
         meeting_preferences=storage.meeting_preferences,
         summary_settings=summary_settings,
+        caila_models=caila_models,
         summary_timezone=settings.default_timezone,
         grafana_url=None if settings.grafana_url is None else str(settings.grafana_url),
         system_status=system_status,
@@ -463,19 +466,9 @@ def build_application(
 ) -> Application:
     factories = registries if registries is not None else default_registries()
     resources: Resources = []
-    if model is None:
-        key = settings.caila_api_key
-        if caila_socket is None and (key is None or not key.get_secret_value()):
-            raise ValueError("ENVOY_CAILA_API_KEY is required")
-        caila = CailaLanguageModel(
-            key.get_secret_value() if caila_socket is None and key is not None else None,
-            timeout=60 if caila_socket is None else 70,
-            endpoint=settings.caila_endpoint,
-            model=settings.caila_model,
-            socket_path=caila_socket,
-        )
-        resources.append(caila.close)
-        model = caila
+    key = settings.caila_api_key
+    if model is None and caila_socket is None and (key is None or not key.get_secret_value()):
+        raise ValueError("ENVOY_CAILA_API_KEY is required")
     configure_logging()
     rng = factories.rngs.create("system")
     clock = factories.clocks.create("system")
@@ -491,6 +484,24 @@ def build_application(
         resources=resources,
         clock=clock,
     )
+    caila_models = None
+    if model is None:
+        caila_models = CailaModels(
+            storage.caila_model,
+            settings.caila_model,
+            tuple(dict.fromkeys((settings.caila_model, *settings.caila_models))),
+        )
+        caila = CailaLanguageModel(
+            key.get_secret_value() if caila_socket is None and key is not None else None,
+            timeout=60 if caila_socket is None else 70,
+            endpoint=settings.caila_endpoint,
+            model=settings.caila_model,
+            socket_path=caila_socket,
+            select_model=caila_models.current,
+            providers={name: profile.provider for name, profile in settings.caila_models.items()},
+        )
+        resources.append(caila.close)
+        model = caila
     raw_sender = factories.senders.create(
         settings.telegram_transport, settings=settings, resources=resources, inbox=storage.inbox
     )
@@ -660,6 +671,7 @@ def build_application(
                 rng,
                 resources,
                 summary_settings,
+                caila_models,
                 calendar,
                 SystemStatus(
                     telegram=raw_sender.ping if isinstance(raw_sender, AiogramAdapter) else None,

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from envoy.app.admin_invites import AdminInvites, InMemoryAdminInvites
 from envoy.app.agent_ports import InMemoryProtocolRepository, ProtocolRepository
+from envoy.app.caila_models import CailaModelStore, InMemoryCailaModelStore
 from envoy.app.deposit_ports import DepositRepository, InMemoryDepositRepository
 from envoy.app.dispute_ports import DisputeRepository, InMemoryDisputeRepository
 from envoy.app.invitations import InMemoryInvitationRepository, InvitationRepository
@@ -48,6 +49,7 @@ from envoy.mandate.ports import InMemoryMandateStore, MandateStore
 from envoy.observability.postgres import observe_postgres
 from envoy.payments.stars import InMemoryStarsStore, StarsStore
 from envoy.persistence.admin_invites import PgAdminInvites
+from envoy.persistence.caila_model import PgCailaModelStore
 from envoy.persistence.calendar_links import PgCalendarLinks
 from envoy.persistence.dispute_repo import PgDisputeRepository
 from envoy.persistence.invitation_repo import PgInvitationRepository
@@ -112,6 +114,7 @@ class Storage:
     admin_invites: AdminInvites
     meeting_preferences: MeetingPreferenceStore
     summary_settings: SummarySettingsStore
+    caila_model: CailaModelStore
     check_database: Callable[[], Awaitable[bool]] | None = None
 
 
@@ -150,6 +153,7 @@ def stores_registry() -> Registry[Storage]:
             admin_invites=InMemoryAdminInvites(),
             meeting_preferences=InMemoryMeetingPreferences(),
             summary_settings=InMemorySummarySettings(),
+            caila_model=InMemoryCailaModelStore(),
         )
 
     def postgres(
@@ -203,6 +207,7 @@ def stores_registry() -> Registry[Storage]:
             admin_invites=PgAdminInvites(sessions),
             meeting_preferences=PgMeetingPreferences(sessions),
             summary_settings=PgSummarySettings(sessions),
+            caila_model=PgCailaModelStore(sessions),
             check_database=check_database,
         )
 
