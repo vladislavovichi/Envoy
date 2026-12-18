@@ -45,7 +45,7 @@ from envoy.journal.ports import JournalCommitter, JournalStore, KeyVault
 from envoy.llm.budget import InMemoryUsageLedger
 from envoy.llm.ports import UsageLedger
 from envoy.mandate.ports import InMemoryMandateStore, MandateStore
-from envoy.observability.postgres import observe_postgres
+from envoy.observability.postgres import collect_postgres_metrics, observe_postgres
 from envoy.payments.stars import InMemoryStarsStore, StarsStore
 from envoy.persistence.admin_invites import PgAdminInvites
 from envoy.persistence.calendar_links import PgCalendarLinks
@@ -113,6 +113,7 @@ class Storage:
     meeting_preferences: MeetingPreferenceStore
     summary_settings: SummarySettingsStore
     check_database: Callable[[], Awaitable[bool]] | None = None
+    collect_metrics: Callable[[], Awaitable[None]] | None = None
 
 
 def stores_registry() -> Registry[Storage]:
@@ -171,6 +172,9 @@ def stores_registry() -> Registry[Storage]:
                 result: object = await connection.scalar(text("SELECT 1"))
                 return result == 1
 
+        async def collect_metrics() -> None:
+            await collect_postgres_metrics(engine)
+
         master_key = bytes.fromhex(settings.master_key.get_secret_value())
         vault = PgKeyVault(sessions, master_key, cipher)
         store = PgJournalStore(sessions, vault)
@@ -204,6 +208,7 @@ def stores_registry() -> Registry[Storage]:
             meeting_preferences=PgMeetingPreferences(sessions),
             summary_settings=PgSummarySettings(sessions),
             check_database=check_database,
+            collect_metrics=collect_metrics,
         )
 
     stores.register("memory", memory)

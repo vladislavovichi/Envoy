@@ -639,6 +639,18 @@ def build_application(
     async def check_caila() -> bool:
         return await asyncio.to_thread(caila_ready)
 
+    async def collect_metrics() -> None:
+        await asyncio.gather(
+            *(
+                collect()
+                for collect in (
+                    storage.collect_metrics,
+                    None if redis_state is None else redis_state.collect_metrics,
+                )
+                if collect is not None
+            )
+        )
+
     jobs = ScheduledJobs(stores.scheduler, pipeline.processor.run_job, clock)
     recovery = Recovery(stores.sessions, pipeline.processor, jobs)
     runtime = Runtime(
@@ -678,7 +690,7 @@ def build_application(
         metrics=lambda: metrics_server(
             settings.metrics_host,
             settings.metrics_port,
-            collect=None if redis_state is None else redis_state.collect_metrics,
+            collect=collect_metrics,
         ),
     )
 
