@@ -102,12 +102,16 @@ async def miniapp_metrics(
 
 
 def metrics_app(collect: Callable[[], Awaitable[None]] | None = None) -> web.Application:
+    async def liveness(_: web.Request) -> web.Response:
+        return web.Response(text="ok")
+
     async def scrape(request: web.Request) -> web.Response:
         if collect is not None:
             await collect()
         return web.Response(body=generate_latest(), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
     app = web.Application()
+    app.router.add_get("/livez", liveness)
     app.router.add_get("/metrics", scrape)
     return app
 

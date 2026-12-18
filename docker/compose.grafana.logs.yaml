@@ -18,6 +18,8 @@ services:
         target: /etc/grafana/dashboards/envoy-caila.json
       - source: grafana-envoy-redis
         target: /etc/grafana/dashboards/envoy-redis.json
+      - source: grafana-envoy-postgres
+        target: /etc/grafana/dashboards/envoy-postgres.json
 
 networks:
   loki:
@@ -37,3 +39,5 @@ configs:
     file: ../src/envoy/observability/grafana/envoy-caila.json
   grafana-envoy-redis:
     file: ../src/envoy/observability/grafana/envoy-redis.json
+  grafana-envoy-postgres:
+    file: ../src/envoy/observability/grafana/envoy-postgres.json

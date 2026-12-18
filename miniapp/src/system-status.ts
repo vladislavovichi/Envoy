@@ -146,7 +146,12 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
   }
 
   function render(status: SystemStatus): void {
-    const alert = status.incident?.active || Object.values(status.services).includes("down");
+    const state = status.containers;
+    const rows = state.state === "available"
+      ? state.items.map(container => ({ container, indicator: containerIndicator(container) }))
+      : [];
+    const alert = status.incident?.active || Object.values(status.services).includes("down")
+      || rows.some(({ indicator }) => indicator[1] === "bad");
     stamp.textContent = `${alert ? "Требуется внимание" : "Проверено"} · ${TIME.format(new Date(status.checked_at))}`;
     stamp.dataset.tone = alert ? "warn" : "quiet";
     services.replaceChildren(...SERVICES.flatMap(([id, name, caption]) => {
@@ -155,7 +160,6 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
     }));
     renderIncident(status.incident);
     docker.hidden = false;
-    const state = status.containers;
     runtime.textContent = state.source === "kubernetes" ? "Контейнеры Kubernetes" : "Контейнеры Docker";
     if (state.state !== "available") {
       count.textContent = "Нет данных";
@@ -166,7 +170,6 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
       containers.replaceChildren();
       return;
     }
-    const rows = state.items.map(container => ({ container, indicator: containerIndicator(container) }));
     const attention = rows.filter(({ indicator }) => indicator[1] !== "good").length;
     count.textContent = attention ? `Внимание (${attention}/${rows.length})` : String(rows.length);
     count.dataset.tone = attention ? "warn" : "quiet";
