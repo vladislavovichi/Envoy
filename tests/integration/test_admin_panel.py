@@ -69,6 +69,7 @@ async def start_ready(app, monkeypatch):
 
 
 async def test_miniapp_admin_rights_and_live_settings(unused_tcp_port_factory, monkeypatch) -> None:
+    monkeypatch.setenv("GRAFANA_AUTH_PROXY_ENABLED", "true")
     miniapp_port, metrics_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     app = build_application(
         settings(
@@ -134,6 +135,7 @@ async def test_miniapp_admin_rights_and_live_settings(unused_tcp_port_factory, m
             assert status == 200
             assert state["summary_hour"] == 18
             assert state["grafana_url"] == "https://monitor.example.org/d/envoy"
+            assert state["grafana_auth_proxy"] is True
             for body in [{"summary_hour": 24}, {"summary_enabled": "false"}, {"owner_ids": [99]}]:
                 assert await request("PATCH", authorization(42), body) == (400, None)
             status, state = await request(
