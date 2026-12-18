@@ -22,6 +22,7 @@
     'default_timezone',
     'docker_status_snapshot',
     'global_rate',
+    'grafana_auth_proxy',
     'grafana_url',
     'inbound_max_text_length',
     'inbound_rate_per_minute',

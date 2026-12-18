@@ -38,6 +38,30 @@ def test_grafana_enables_metrics_defaults(tmp_path, monkeypatch, settings_cls) -
     assert settings_cls().caila_metrics_port == 19109
 
 
+def test_grafana_auth_proxy_uses_environment(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GRAFANA_AUTH_PROXY_ENABLED", raising=False)
+    monkeypatch.setenv("ENVOY_AGENT_KEY", "11" * 32)
+    monkeypatch.setenv("ENVOY_MASTER_KEY", "22" * 32)
+
+    assert not Settings().grafana_auth_proxy
+
+    (tmp_path / ".env").write_text("GRAFANA_AUTH_PROXY_ENABLED=true\n")
+    with pytest.raises(ValidationError, match="GRAFANA_AUTH_PROXY_ENABLED requires grafana_url"):
+        Settings()
+    config = tmp_path / "envoy.toml"
+    dashboard = 'grafana_url = "https://grafana.example.org/d/envoy"\n'
+    config.write_text(dashboard)
+    assert Settings().grafana_auth_proxy
+
+    monkeypatch.setenv("GRAFANA_AUTH_PROXY_ENABLED", "false")
+    assert not Settings().grafana_auth_proxy
+
+    config.write_text(dashboard + "grafana_auth_proxy = true\n")
+    with pytest.raises(ValueError, match=r"grafana_auth_proxy.*envoy\.toml"):
+        Settings()
+
+
 def test_env_file_is_gitignored(tmp_path) -> None:
     subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True)
     (tmp_path / ".gitignore").write_bytes(Path(".gitignore").read_bytes())

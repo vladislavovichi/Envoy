@@ -75,12 +75,38 @@ function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => v
     updateSave();
   }
 
-  metrics.append(initial.grafana_url
-    ? element("a", "Открыть Grafana", {
+  if (initial.grafana_auth_proxy) {
+    const open = button("Открыть Grafana", "admin-grafana primary");
+    const feedback = element("p", undefined, { class: "notice", role: "status" });
+    metrics.append(open, feedback);
+    open.onclick = async () => {
+      const tab = window.open("about:blank", "_blank");
+      if (tab) tab.opener = null;
+      open.disabled = true;
+      feedback.textContent = "";
+      try {
+        const { url } = await api.grafanaLogin();
+        if (tab && !tab.closed) tab.location.replace(url);
+        else window.location.assign(url);
+      } catch (error) {
+        tab?.close();
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          accessLost();
+        } else {
+          feedback.textContent = "Не удалось открыть Grafana. Попробуйте ещё раз.";
+        }
+      } finally {
+        open.disabled = false;
+      }
+    };
+  } else if (initial.grafana_url) {
+    metrics.append(element("a", "Открыть Grafana", {
       href: initial.grafana_url, class: "admin-grafana primary", target: "_blank",
       rel: "noopener noreferrer",
-    })
-    : element("p", "Ссылка на Grafana пока не настроена.", { class: "muted" }));
+    }));
+  } else {
+    metrics.append(element("p", "Ссылка на Grafana пока не настроена.", { class: "muted" }));
+  }
 
   enabled.onchange = schedule.onchange = () => {
     status.textContent = "";

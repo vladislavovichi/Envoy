@@ -94,6 +94,14 @@ envoy status grafana
 
 Для Docker Desktop CLI-стеку мониторинга нужен [host networking](https://docs.docker.com/engine/network/drivers/host/#docker-desktop). Порты Grafana, Loki и Prometheus задаются через `GRAFANA_PORT`, `ENVOY_LOKI_PORT` и `ENVOY_PROMETHEUS_PORT` (8081, 3100 и 9091 по умолчанию). Держите Loki на локальном интерфейсе. При публикации Grafana через HTTPS-прокси задайте внешний адрес в `GRAFANA_ROOT_URL` и перезапустите Grafana. Чтобы показать ссылку на дашборд в Mini App, задайте HTTPS-адрес в `grafana_url`. Доступ к данным регулируется в Grafana.
 
+#### Вход из Mini App
+
+Для входа из панели администратора включите Auth Proxy для Envoy и Grafana одной переменной `GRAFANA_AUTH_PROXY_ENABLED=true` в `.env`. В этом же файле укажите корневой HTTPS-адрес Grafana в `GRAFANA_ROOT_URL`, например `https://grafana.example.org/`. В `envoy.toml` укажите HTTPS-ссылку на дашборд в `grafana_url`. Домен и порт обоих URL должны совпадать.
+
+Примените [Caddyfile](../Caddyfile) с вашими доменами и портами, перезапустите Envoy и Grafana. Директива `log_skip` исключает запросы с одноразовыми ссылками из журнала доступа и требует Caddy 2.8 или новее. Caddy обрабатывает `/envoy-login` в корне домена Grafana и передаёт серверный заголовок пользователя только на внутренний запрос к `/login` Grafana. Оставьте Grafana на закрытом порту и направляйте внешний трафик через этот прокси. Для `docker/compose.grafana.yaml` установите `GRAFANA_AUTH_PROXY_WHITELIST` в адрес, с которого Grafana видит Caddy, например IP шлюза сети Grafana при проксировании через опубликованный loopback-порт.
+
+Envoy выдаёт одноразовую ссылку на 60 секунд и проверяет права администратора при её открытии. Оба запроса должны попадать в один процесс Mini App. Grafana создаёт отдельную учётную запись с ролью Viewer и выдаёт сессионную cookie. Если нужно немедленно отозвать уже открытый доступ, завершите сессию пользователя в Grafana.
+
 ### Наблюдаемость Compose-стека
 
 `make up` запускает Prometheus на `127.0.0.1:9090`, а Loki на `127.0.0.1:3100`. Alloy читает журналы контейнеров Envoy через Docker socket. Prometheus собирает метрики по [конфигурации](../docker/prometheus.yml) и хранит историю до 15 дней. Для подключения из другого контейнера той же сети используйте `http://loki:3100` и `http://prometheus:9090`. Настройки Grafana для Compose находятся в [оверлеях](../docker).

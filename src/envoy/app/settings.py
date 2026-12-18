@@ -142,6 +142,7 @@ class Settings(DatabaseSettings, RedisSettings, MiniAppConfig, CailaConfig, Metr
     owner_view: Literal["text", "widget"] = "text"
     widget_topic_links: Literal["direct", "request"] = "request"
     grafana_url: HttpUrl | None = None
+    grafana_auth_proxy: bool = False
     summary_enabled: bool = True
     summary_hour: int = Field(default=20, ge=0, le=23)
     payment_provider: Literal["disabled", "fake", "stars"] = "disabled"
@@ -170,6 +171,10 @@ class Settings(DatabaseSettings, RedisSettings, MiniAppConfig, CailaConfig, Metr
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         config = TomlConfigSettingsSource(settings_cls)
+        if "grafana_auth_proxy" in config.toml_data:
+            raise ValueError(
+                "Replace grafana_auth_proxy in envoy.toml with GRAFANA_AUTH_PROXY_ENABLED in .env"
+            )
         misplaced = {
             name
             for name, field in settings_cls.model_fields.items()
@@ -179,11 +184,18 @@ class Settings(DatabaseSettings, RedisSettings, MiniAppConfig, CailaConfig, Metr
             names = ", ".join(sorted(misplaced))
             raise ValueError(f"Set {names} through the environment or .env instead of envoy.toml")
 
-        secrets = configured_secrets(settings_cls, dotenv_settings, env_settings)
+        environment = configured_secrets(settings_cls, dotenv_settings, env_settings)
+        for source in (env_settings, dotenv_settings):
+            if (
+                isinstance(source, EnvSettingsSource)
+                and (enabled := source.env_vars.get("grafana_auth_proxy_enabled")) is not None
+            ):
+                environment["grafana_auth_proxy"] = enabled
+                break
         defaults = grafana_metrics_defaults(env_settings, dotenv_settings)
         return (
             init_settings,
-            InitSettingsSource(settings_cls, secrets),
+            InitSettingsSource(settings_cls, environment),
             config,
             InitSettingsSource(settings_cls, defaults),
         )
@@ -201,6 +213,12 @@ class Settings(DatabaseSettings, RedisSettings, MiniAppConfig, CailaConfig, Metr
         if value is not None and (value.scheme != "https" or value.username or value.password):
             raise ValueError("Grafana URL must use HTTPS without embedded credentials")
         return value
+
+    @model_validator(mode="after")
+    def grafana_proxy_requires_url(self) -> Self:
+        if self.grafana_auth_proxy and self.grafana_url is None:
+            raise ValueError("GRAFANA_AUTH_PROXY_ENABLED requires grafana_url")
+        return self
 
     @field_validator("default_timezone")
     @classmethod

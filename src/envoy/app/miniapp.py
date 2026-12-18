@@ -7,8 +7,9 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from secrets import token_urlsafe
 from typing import Any, Protocol, cast
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlencode, urlsplit
 from uuid import UUID
 
 import structlog
@@ -76,6 +77,9 @@ from envoy.protocol.delegation import (
 logger = structlog.get_logger()
 CHALLENGE_TTL = timedelta(minutes=10)
 INIT_DATA_MAX_AGE = timedelta(hours=1)
+GRAFANA_TICKET_TTL = timedelta(minutes=1)
+GRAFANA_MAX_TICKETS = 1024
+GRAFANA_LOGIN_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 DELEGATION_TTL = timedelta(days=30)
 MEETING_PREFERENCE_OVERRIDES = TypeAdapter(MeetingPreferenceOverrides)
 SUMMARY_OVERRIDES = TypeAdapter(SummaryOverrides)
@@ -197,6 +201,7 @@ class OwnerApi:
         caila_models: CailaModels | None = None,
         summary_timezone: str = "UTC",
         grafana_url: str | None = None,
+        grafana_auth_proxy: bool = False,
         system_status: SystemStatus | None = None,
     ) -> None:
         self._store = store
@@ -221,6 +226,8 @@ class OwnerApi:
         self._caila_models = caila_models
         self._summary_timezone = summary_timezone
         self._grafana_url = grafana_url
+        self._grafana_auth_proxy = grafana_auth_proxy
+        self._grafana_tickets: dict[str, tuple[int, datetime]] = {}
         self._system_status = system_status
 
     def authenticate(self, init_data: str) -> OwnerId:
@@ -544,6 +551,11 @@ class OwnerApi:
             app.router.add_post("/miniapp/profile/subscription", self._http_subscription)
             if self._system_status is not None:
                 app.router.add_get("/miniapp/admin/status", self._http_system_status)
+            if self._grafana_auth_proxy and self._grafana_url is not None:
+                app.router.add_post("/miniapp/admin/grafana/login", self._http_grafana_login)
+                app.router.add_get(
+                    "/miniapp/admin/grafana/redeem", self._http_grafana_redeem, allow_head=False
+                )
         if self._access is not None and self._summary_settings is not None:
             app.router.add_get("/miniapp/admin/settings", self._http_admin_settings)
             app.router.add_patch("/miniapp/admin/settings", self._http_admin_settings)
@@ -738,6 +750,50 @@ class OwnerApi:
             return web.Response(headers=headers)
         return web.json_response(await status.check(), headers=headers)
 
+    async def _http_grafana_login(self, request: web.Request) -> web.Response:
+        user = self._user(request)
+        access, dashboard = self._access, self._grafana_url
+        assert access is not None
+        assert dashboard is not None
+        if not await access.is_admin(user.id):
+            raise web.HTTPForbidden()
+
+        now = self._clock.now()
+        self._grafana_tickets = {
+            ticket: entry for ticket, entry in self._grafana_tickets.items() if entry[1] > now
+        }
+        if len(self._grafana_tickets) >= GRAFANA_MAX_TICKETS:
+            raise web.HTTPTooManyRequests(headers=GRAFANA_LOGIN_HEADERS)
+        ticket = token_urlsafe(32)
+        self._grafana_tickets[ticket] = (user.id, now + GRAFANA_TICKET_TTL)
+
+        url = urlsplit(dashboard)._replace(
+            path="/envoy-login", query=urlencode({"ticket": ticket}), fragment=""
+        )
+        return web.json_response({"url": url.geturl()}, headers=GRAFANA_LOGIN_HEADERS)
+
+    async def _http_grafana_redeem(self, request: web.Request) -> web.Response:
+        access, dashboard = self._access, self._grafana_url
+        assert access is not None
+        assert dashboard is not None
+        entry = self._grafana_tickets.pop(request.headers.get("X-Envoy-Grafana-Ticket", ""), None)
+        if entry is None or entry[1] <= self._clock.now():
+            raise web.HTTPUnauthorized(
+                text="Ссылка истекла или уже использована. Откройте Grafana из Mini App снова.",
+                headers=GRAFANA_LOGIN_HEADERS,
+            )
+        user_id, _ = entry
+        if not await access.is_admin(user_id):
+            raise web.HTTPForbidden(headers=GRAFANA_LOGIN_HEADERS)
+        return web.Response(
+            status=204,
+            headers={
+                **GRAFANA_LOGIN_HEADERS,
+                "X-Webauth-User": f"envoy-telegram-{user_id}",
+                "X-Envoy-Grafana-Dashboard": dashboard,
+            },
+        )
+
     async def _http_admin_settings(self, request: web.Request) -> web.Response:
         user = self._user(request)
         access, settings = self._access, self._summary_settings
@@ -762,6 +818,7 @@ class OwnerApi:
                 "summary_hour": hour,
                 "summary_timezone": self._summary_timezone,
                 "grafana_url": self._grafana_url,
+                "grafana_auth_proxy": self._grafana_auth_proxy,
                 "caila": (
                     None
                     if models is None

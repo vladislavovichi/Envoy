@@ -10,6 +10,10 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: '${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}'
       GF_SECURITY_COOKIE_SECURE: 'true'
       GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_AUTH_PROXY_ENABLED: '${GRAFANA_AUTH_PROXY_ENABLED:-false}'
+      GF_AUTH_PROXY_ENABLE_LOGIN_TOKEN: 'true'
+      GF_AUTH_PROXY_WHITELIST: '${GRAFANA_AUTH_PROXY_WHITELIST:-127.0.0.1}'
+      GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
       GF_USERS_ALLOW_SIGN_UP: 'false'
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:3000/api/health']
