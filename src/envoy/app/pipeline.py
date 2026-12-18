@@ -104,6 +104,7 @@ class PipelineConfig:
     admin_url: str | None = None
     meetings_url: str | None = None
     summary_settings: SummarySettings | None = None
+    editor_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -384,6 +385,7 @@ def assemble_pipeline(
             translator,
             surface,
             meeting_inputs if meeting_inputs is not None else MemoryMeetingInputStore(),
+            config.editor_url,
         ),
     )
     return Pipeline(

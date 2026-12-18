@@ -6,6 +6,7 @@ import pytest
 from aiohttp import web
 
 from envoy.app.bootstrap import build_application, default_registries
+from envoy.app.session_flow import session_id_for
 from envoy.app.settings import Settings
 from envoy.domain.events import OwnerResolved
 from envoy.domain.ids import owner_for_user
@@ -25,6 +26,7 @@ from envoy.llm.translator import (
     WireValue,
     build_meeting_mandate,
 )
+from envoy.mandate.schema import Cmp, Requires
 from envoy.ports.clock import FixedClock
 from envoy.ports.registry import Registry
 from envoy.telegram.memory import FakeTransport
@@ -451,6 +453,12 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
         "no_common",
         "auto_duration",
         "counter_terms",
+        "alternative_place",
+        "occupied",
+        "shorter",
+        "expand_dates",
+        "expired",
+        "minimum_duration",
         "auto_title",
         "cancel_review",
         "miniapp_cancel",
@@ -488,6 +496,46 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
         peer = BusinessConnection(peer_connection, COUNTERPART, COUNTERPART)
         extra_start = "2026-12-03T14:00:00+00:00"
         extra_end = "2026-12-03T17:00:00+00:00"
+        reviewing = scenario in {
+            "confirm",
+            "counter_terms",
+            "alternative_place",
+            "occupied",
+            "shorter",
+            "expand_dates",
+            "expired",
+        }
+        slots = [f"{start}/{end}"]
+        if scenario in {"counter_terms", "alternative_place", "occupied"}:
+            slots.append(f"{extra_start}/{extra_end}")
+        if scenario in {"counter_terms", "alternative_place"}:
+            slots.extend(["2026-12-03T18:00:00+00:00", "2026-12-03T19:00:00+00:00"])
+        if scenario == "minimum_duration":
+            slots = [f"{start}/2026-12-03T10:29:00+00:00"]
+
+        async def card_click(owner: int, label: str) -> None:
+            current = card(owner)
+            button = next(b for row in current.reply_markup.buttons for b in row if b.text == label)
+            await driver.feed(
+                CallbackUpdate(
+                    driver.next_id(),
+                    label,
+                    owner,
+                    owner,
+                    current.message.message_id,
+                    button.data,
+                )
+            )
+
+        def card(owner: int):
+            return next(
+                item
+                for item in reversed(driver.transport.sent)
+                if item.message.chat_id == owner
+                and "Часовой пояс —" in item.message.text
+                and item.business_connection_id is None
+            )
+
         for user, connection, places in (
             (OWNER, CONNECTION, ["библиотека", "офис"]),
             (
@@ -499,19 +547,34 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             mandate = build_meeting_mandate(
                 MandateDraftWire(
                     template="meeting",
-                    time_slots=[f"{start}/{end}"]
-                    + ([f"{extra_start}/{extra_end}"] if scenario == "counter_terms" else []),
-                    places=[*places, "переговорная"] if scenario == "counter_terms" else places,
-                    confirm_before_agreeing=scenario in ("confirm", "counter_terms"),
+                    time_slots=slots,
+                    places=(
+                        [*places, "переговорная"]
+                        if scenario in {"counter_terms", "alternative_place"}
+                        else places
+                    ),
+                    confirm_before_agreeing=reviewing,
                 ),
                 "UTC",
             )
-            if scenario == "counter_terms":
+            if scenario in {"counter_terms", "alternative_place", "occupied"}:
                 mandate = mandate.model_copy(
                     update={
                         "reservation": mandate.reservation.model_copy(
                             update={"minimum_utility": 0.0}
                         )
+                    }
+                )
+            if scenario == "alternative_place":
+                mandate = mandate.model_copy(
+                    update={
+                        "hard_constraints": (
+                            Requires(
+                                kind="requires",
+                                condition=Cmp(issue="time", op=">=", value=extra_start),
+                                consequence=Cmp(issue="place", op="in", value=["переговорная"]),
+                            ),
+                        ),
                     }
                 )
             draft = await stores.mandates.save_draft(owner_for_user(user), mandate, b"m" * 32)
@@ -523,6 +586,21 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             if scenario == "auto_title" and user == OWNER:
                 await stores.meeting_preferences.update(
                     owner_for_user(user), {"auto_meeting_title": True}
+                )
+            if scenario in {"minimum_duration", "shorter"}:
+                await stores.meeting_preferences.update(
+                    owner_for_user(user),
+                    {
+                        "default_duration_minutes": 45,
+                        "minimum_duration_minutes": 30,
+                    },
+                )
+            if scenario == "expired":
+                await stores.meeting_preferences.update(
+                    owner_for_user(user),
+                    {
+                        "confirmation_timeout_minutes": 1 if user == COUNTERPART else 60,
+                    },
                 )
             if scenario != "peer_connection_late" or user == OWNER:
                 await driver.feed(
@@ -589,7 +667,7 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             assert second is None
             assert any("Когда и где" in text for text in driver.counterpart_texts())
             return
-        if scenario == "no_common":
+        if scenario in {"no_common", "minimum_duration"}:
             assert first is None
             assert second is None
             assert not driver.counterpart_texts()
@@ -597,11 +675,11 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             return
         if scenario == "cancel_review":
             assert first is second is None
-            card = driver.transport.sent[-1]
-            assert card.reply_markup.rich
-            assert "/meeting" not in card.message.text
-            await driver.callback(card.reply_markup.buttons[0][0].data)
-            await driver.callback(card.reply_markup.buttons[-1][0].data)
+            owner_card = card(OWNER)
+            assert owner_card.reply_markup.rich
+            assert "/meeting" not in owner_card.message.text
+            await card_click(OWNER, "Задать название")
+            await card_click(OWNER, "Отменить встречу")
             await driver.feed(MessageUpdate(driver.next_id(), OWNER, OWNER, text="Старое название"))
             assert "закрыто" in driver.transport.sent[-1].message.text
             await driver.app.runtime.run_due_jobs()
@@ -611,9 +689,10 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
         expected_end = "2026-12-03T10:30:00+00:00"
         if scenario == "owner_first":
             assert first is second is None
-            card = driver.transport.sent[-1].message.text
-            assert "Назовите встречу" in card
-            assert all(field in card for field in ("Время —", "Окончание —", "Место —"))
+            text = card(OWNER).message.text
+            assert "Назовите встречу" in text
+            assert card(COUNTERPART).message.text.startswith("Ждём собеседника")
+            assert all(field in text for field in ("Время —", "Окончание —", "Место —"))
             await driver.feed(
                 MessageUpdate(
                     driver.next_id(),
@@ -649,7 +728,19 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
                 and notice.message.chat_id == COUNTERPART
                 for notice in driver.transport.sent
             )
-            await driver.callback(f"meeting:{COUNTERPART}:{revision}:keep")
+            original_cards = [card(owner).message.message_id for owner in (OWNER, COUNTERPART)]
+            await card_click(OWNER, "Подтвердить")
+            assert card(OWNER).message.text.startswith("Ждём собеседника")
+            assert (
+                len(
+                    [
+                        item
+                        for item in driver.transport.sent
+                        if "Часовой пояс —" in item.message.text
+                    ]
+                )
+                == 2
+            )
             await driver.feed(
                 CallbackUpdate(
                     driver.next_id(),
@@ -679,8 +770,22 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
                     text="45 минут",
                 )
             )
-            await driver.callback(f"meeting:{COUNTERPART}:{revision}:keep")
-            assert "устарело" in driver.transport.sent[-1].message.text
+            await driver.feed(
+                CallbackUpdate(
+                    driver.next_id(),
+                    "old-keep",
+                    OWNER,
+                    OWNER,
+                    original_cards[0],
+                    f"meeting:{COUNTERPART}:{revision}:keep",
+                )
+            )
+            assert driver.transport.callback_answers[-1][1] == "Открыто текущее предложение."
+            assert card(OWNER).message.text.startswith("Подтвердите встречу")
+            assert "Длительность изменилась с 180 на 45 мин." in card(OWNER).message.text
+            assert [
+                card(owner).message.message_id for owner in (OWNER, COUNTERPART)
+            ] == original_cards
             await driver.feed(
                 CallbackUpdate(
                     driver.next_id(),
@@ -700,58 +805,94 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             expected_end = "2026-12-03T10:45:00+00:00"
         expected_place = "офис"
         expected_title = "Встреча · офис" if scenario == "auto_title" else "Обсуждение проекта"
-        if scenario == "counter_terms":
+        if scenario in {"counter_terms", "alternative_place"}:
             assert first is second is None
-            revision = command.update_id
-            place_change = driver.next_id()
-            await driver.feed(
-                CallbackUpdate(
-                    place_change,
-                    "other-place",
-                    OWNER,
-                    OWNER,
-                    1,
-                    f"meeting:{COUNTERPART}:{revision}:place",
-                )
-            )
-            assert any(
-                "Место — переговорная" in item.message.text and "10:00" in item.message.text
-                for item in driver.transport.sent
-            )
-            await driver.callback(f"meeting:{COUNTERPART}:{revision}:keep")
-            assert "устарело" in driver.transport.sent[-1].message.text
-            time_change = driver.next_id()
-            await driver.feed(
-                CallbackUpdate(
-                    time_change,
-                    "other-time",
-                    OWNER,
-                    OWNER,
-                    1,
-                    f"meeting:{COUNTERPART}:{place_change}:time",
-                )
-            )
-            assert any(
-                "Место — переговорная" in item.message.text and "14:00" in item.message.text
-                for item in driver.transport.sent
-            )
-            await driver.callback(f"meeting:{COUNTERPART}:{time_change}:keep")
-            await driver.feed(
-                CallbackUpdate(
-                    driver.next_id(),
-                    "keep-peer",
-                    COUNTERPART,
-                    COUNTERPART,
-                    1,
-                    f"meeting:{OWNER}:{time_change}:keep",
-                )
-            )
+            place_change = "Место изменилось с «офис» на «переговорная»."
+            if scenario == "counter_terms":
+                await card_click(OWNER, "Другое место")
+                assert place_change in card(OWNER).message.text
+            await card_click(OWNER, "Другое время")
+            if scenario == "alternative_place":
+                assert place_change in card(OWNER).message.text
+                assert place_change not in card(COUNTERPART).message.text
+            assert card(OWNER).message.text.startswith("Выберите новое время")
+            assert all(f"Вариант {index}" in card(OWNER).message.text for index in (1, 2, 3))
+            assert "03.12.2026 14:00" in card(OWNER).message.text
+            assert "Выберите новое время" not in card(COUNTERPART).message.text
+            await card_click(OWNER, "Выбрать вариант 1")
+            difference = "Начало сдвинулось с 03.12.2026 10:00 на 03.12.2026 14:00."
+            assert difference in card(OWNER).message.text
+            await card_click(OWNER, "Подтвердить")
+            await card_click(COUNTERPART, "Подтвердить")
             await driver.app.runtime.run_due_jobs()
             first = await stores.sessions.find_active(CONNECTION, COUNTERPART)
             second = await stores.sessions.find_active(peer_connection, OWNER)
             expected_place = "переговорная"
             start = extra_start
             expected_end = "2026-12-03T14:30:00+00:00"
+        if scenario == "expired":
+            deadline = (clock.now() + timedelta(minutes=1)).strftime("%d.%m.%Y %H:%M")
+            assert all(
+                f"Подтвердите до {deadline}" in card(user).message.text
+                for user in (OWNER, COUNTERPART)
+            )
+            clock.advance(timedelta(minutes=1))
+            await driver.app.runtime.run_due_jobs()
+            await driver.app.runtime.run_due_jobs()
+            for user in (OWNER, COUNTERPART):
+                assert card(user).reply_markup is None
+                assert card(user).message.text.startswith("Время подтверждения встречи истекло.")
+                notices = [
+                    item
+                    for item in driver.transport.sent
+                    if item.message.chat_id == user
+                    and item.message.text
+                    == "Время подтверждения встречи истекло. Встреча «Обсуждение проекта»."
+                ]
+                assert len(notices) == 1
+            assert not driver.counterpart_texts()
+            return
+        if scenario in {"occupied", "shorter", "expand_dates"}:
+            await card_click(OWNER, "Подтвердить")
+            busy_start = "2026-12-03T10:30:00+00:00" if scenario == "shorter" else start
+            assert await stores.meeting_bookings.reserve(
+                owner_for_user(COUNTERPART),
+                session_id_for("other-meeting", COUNTERPART, 1),
+                (datetime.fromisoformat(busy_start), datetime.fromisoformat(end)),
+            )
+            await card_click(COUNTERPART, "Подтвердить")
+            await driver.app.runtime.run_due_jobs()
+            assert await stores.sessions.find_active(CONNECTION, COUNTERPART) is None
+            if scenario == "shorter":
+                await card_click(OWNER, "Сократить встречу")
+                assert "Длительность изменилась с 45 на 30 мин." in card(COUNTERPART).message.text
+            elif scenario == "expand_dates":
+                for user in (OWNER, COUNTERPART):
+                    mandate = build_meeting_mandate(
+                        MandateDraftWire(
+                            template="meeting",
+                            time_slots=[f"{extra_start}/{extra_end}"],
+                            places=["офис"],
+                            confirm_before_agreeing=True,
+                        ),
+                        "UTC",
+                    )
+                    draft = await stores.mandates.save_draft(
+                        owner_for_user(user), mandate, b"m" * 32
+                    )
+                    await stores.mandates.activate(draft.id, b"signature")
+                await card_click(OWNER, "Расширить даты")
+            if scenario != "shorter":
+                assert "Начало сдвинулось" in card(COUNTERPART).message.text
+                start = extra_start
+                expected_end = "2026-12-03T14:30:00+00:00"
+            for user in (OWNER, COUNTERPART):
+                assert "Название — Обсуждение проекта" in card(user).message.text
+                assert "Место — офис" in card(user).message.text
+                await card_click(user, "Подтвердить")
+            await driver.app.runtime.run_due_jobs()
+            first = await stores.sessions.find_active(CONNECTION, COUNTERPART)
+            second = await stores.sessions.find_active(peer_connection, OWNER)
         assert first is not None
         assert second is not None
         assert first.shared_with == second.id
@@ -811,7 +952,7 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             sent = len(driver.transport.sent)
             await driver.feed(replace(callback, update_id=driver.next_id()))
             assert len(driver.transport.sent) == sent
-        interval = (datetime.fromisoformat(start), datetime.fromisoformat(end))
+        interval = (datetime.fromisoformat(start), datetime.fromisoformat(expected_end))
         for record in (first, second):
             assert await pipeline.execution.upcoming(record.owner_id) == []
             assert not await stores.scheduler.pending(record.id, include_paused=True)

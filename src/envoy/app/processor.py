@@ -25,7 +25,8 @@ from envoy.app.ports import (
     UpdateLedger,
 )
 from envoy.app.session_flow import SessionFlow
-from envoy.app.shared_meeting import MeetingRequest, SharedMeetingFlow, pair_id
+from envoy.app.shared_meeting import SharedMeetingFlow, pair_id
+from envoy.app.shared_meeting_review import MeetingRequest
 from envoy.app.widget_queries import WidgetQueryFlow
 from envoy.app.window import ReplyWindow
 from envoy.domain.ids import OwnerId, SessionId, owner_for_user
@@ -331,6 +332,7 @@ class UpdateProcessor:
                         update.update_id,
                         update.data.split(":"),
                         callback_id=update.callback_id,
+                        message_id=update.message_id,
                     )
             case MessageUpdate() if (
                 self._shared_meetings is not None
@@ -524,6 +526,7 @@ class UpdateProcessor:
         parts: list[str],
         *,
         callback_id: str | None = None,
+        message_id: int | None = None,
     ) -> None:
         try:
             if len(parts) < 4:
@@ -547,6 +550,7 @@ class UpdateProcessor:
                 parts[4] if len(parts) == 5 else "",
                 trigger,
                 callback_id=callback_id,
+                message_id=message_id,
             )
 
     async def _meeting_input(self, meetings: SharedMeetingFlow, update: MessageUpdate) -> bool:
