@@ -28,6 +28,20 @@ const CONTAINER_STATE: Record<ContainerStatus["state"], Indicator> = {
   unknown: ["Неизвестно", "quiet"],
 };
 
+const DOCKER_HEALTH: Record<NonNullable<ContainerStatus["health"]>, Indicator> = {
+  healthy: ["Проверка пройдена", "good"],
+  unhealthy: ["Сбой проверки", "bad"],
+  starting: ["Ожидает проверки", "warn"],
+};
+
+const KUBERNETES_HEALTH: typeof DOCKER_HEALTH = {
+  healthy: ["Готов", "good"],
+  unhealthy: ["Сбой проверки", "bad"],
+  starting: ["Запускается", "warn"],
+};
+
+const MISSING_HEALTH: Indicator = ["Нет данных проверки", "quiet"];
+
 const CHECKS: Record<string, string> = {
   probe: "проверка доступности",
   container: "контейнер не готов",
@@ -47,20 +61,23 @@ const DIAGNOSIS_STATE = {
 
 const TIME = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "medium" });
 
-function containerIndicator(container: ContainerStatus): Indicator {
-  if (container.completed) return ["Завершён", "good"];
-  if (container.state !== "running") return CONTAINER_STATE[container.state];
-  if (container.health === "unhealthy") return ["Сбой проверки", "bad"];
-  if (container.health === "starting") return ["Запускается", "warn"];
-  if (container.health === "healthy") return ["Готов", "good"];
-  return CONTAINER_STATE.running;
-}
-
-function statusRow(name: string, caption: string, [label, tone]: Indicator): HTMLElement {
+function statusRow(name: string, caption: string, state: Indicator, health?: Indicator): HTMLElement {
   const identity = element("div", undefined, { class: "system-identity" });
   identity.append(element("strong", name), element("small", caption));
+  const [label, tone] = health ?? state;
+  const badge = element("span", label, { class: "system-indicator", "data-tone": tone });
   const row = element("li");
-  row.append(identity, element("span", label, { class: "system-indicator", "data-tone": tone }));
+  row.append(identity);
+  if (health) {
+    const indicators = element("div", undefined, { class: "system-container-indicators" });
+    indicators.append(
+      element("span", state[0], { "data-tone": state[1] === "good" ? "quiet" : state[1] }),
+      badge,
+    );
+    row.append(indicators);
+  } else {
+    row.append(badge);
+  }
   return row;
 }
 
@@ -147,11 +164,19 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
 
   function render(status: SystemStatus): void {
     const state = status.containers;
+    const kubernetes = state.source === "kubernetes";
     const rows = state.state === "available"
-      ? state.items.map(container => ({ container, indicator: containerIndicator(container) }))
+      ? state.items.map(container => {
+        const running = container.state === "running" && !container.completed;
+        const lifecycle: Indicator = container.completed ? ["Завершён", "good"] : CONTAINER_STATE[container.state];
+        const health = running ? container.health : null;
+        const indicator = kubernetes && health ? KUBERNETES_HEALTH[health] : lifecycle;
+        const dockerHealth = !kubernetes && health ? DOCKER_HEALTH[health] : undefined;
+        return { container, indicator, dockerHealth, running };
+      })
       : [];
     const alert = status.incident?.active || Object.values(status.services).includes("down")
-      || rows.some(({ indicator }) => indicator[1] === "bad");
+      || rows.some(({ indicator, dockerHealth }) => indicator[1] === "bad" || dockerHealth?.[1] === "bad");
     stamp.textContent = `${alert ? "Требуется внимание" : "Проверено"} · ${TIME.format(new Date(status.checked_at))}`;
     stamp.dataset.tone = alert ? "warn" : "quiet";
     services.replaceChildren(...SERVICES.flatMap(([id, name, caption]) => {
@@ -160,26 +185,30 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
     }));
     renderIncident(status.incident);
     docker.hidden = false;
-    runtime.textContent = state.source === "kubernetes" ? "Контейнеры Kubernetes" : "Контейнеры Docker";
+    runtime.textContent = kubernetes ? "Контейнеры Kubernetes" : "Контейнеры Docker";
     if (state.state !== "available") {
       count.textContent = "Нет данных";
       count.dataset.tone = "quiet";
       dockerStamp.textContent = state.state === "disabled"
-        ? "Сбор статусов Docker не настроен."
+        ? "Сбор статусов контейнеров не настроен."
         : "Свежий снимок недоступен. Попробуйте обновить позже.";
       containers.replaceChildren();
       return;
     }
-    const attention = rows.filter(({ indicator }) => indicator[1] !== "good").length;
+    const attention = rows.filter(({ indicator, dockerHealth }) =>
+      (dockerHealth ?? indicator)[1] !== "good").length;
     count.textContent = attention ? `Внимание (${attention}/${rows.length})` : String(rows.length);
     count.dataset.tone = attention ? "warn" : "quiet";
     dockerStamp.textContent = rows.length
       ? `Снимок ${TIME.format(new Date(state.checked_at))}`
       : "В проекте нет контейнеров.";
-    containers.replaceChildren(...rows.map(({ container, indicator }) =>
-      statusRow(container.service,
-        container.reason ? `${container.name} · ${CHECKS[container.reason] ?? container.reason}` : container.name,
-        indicator)));
+    containers.replaceChildren(...rows.map(({ container, indicator, dockerHealth, running }) => {
+      const caption = container.reason
+        ? `${container.name} · ${CHECKS[container.reason] ?? container.reason}`
+        : container.name;
+      const health = dockerHealth ?? (!kubernetes && running ? MISSING_HEALTH : undefined);
+      return statusRow(container.service, caption, indicator, health);
+    }));
   }
 
   let loadedAt = 0;

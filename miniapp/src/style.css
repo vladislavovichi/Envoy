@@ -460,6 +460,14 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
   overflow-wrap: normal;
 }
 .system-indicator::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.system-container-indicators {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  text-align: right;
+  font-size: .75rem;
+}
+.system-container-indicators .system-indicator { text-align: start; overflow-wrap: anywhere; }
 .system-status [data-tone="good"] { color: light-dark(#176643, #87dbb2); }
 .system-status [data-tone="warn"] { color: light-dark(#85510f, #f3cb85); }
 .system-status [data-tone="bad"] { color: var(--error); }
