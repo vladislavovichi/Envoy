@@ -9,6 +9,7 @@ from xml.etree import ElementTree
 import aiohttp
 import structlog
 from pydantic import TypeAdapter
+from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_random_exponential
 
 from envoy.app.meeting_bookings import Interval, MeetingBookings, overlaps
 from envoy.domain.ids import OwnerId, SessionId
@@ -21,12 +22,23 @@ _SECOND = timedelta(seconds=1)
 _ICAL_TIME = "%Y%m%dT%H%M%SZ"
 _DURATION = TypeAdapter(timedelta)
 _RESPONSE = "{DAV:}response"
+_REPORT_RETRY_STATUSES = frozenset({502, 503, 504})
 SYNC_INTERVAL = timedelta(minutes=5)
 logger = structlog.get_logger()
 
 
 class CalendarUnavailable(RuntimeError):
     pass
+
+
+class _RetryableReportError(CalendarUnavailable):
+    pass
+
+
+def _retry_report(error: BaseException) -> bool:
+    if isinstance(error, aiohttp.ClientSSLError | aiohttp.ClientConnectorDNSError):
+        return False
+    return isinstance(error, _RetryableReportError | aiohttp.ClientConnectionError | TimeoutError)
 
 
 @dataclass(frozen=True)
@@ -83,9 +95,9 @@ class YandexCalendar:
 
     async def availability(self, ends: dict[datetime, datetime]) -> CalendarAvailability:
         window = min(ends), max(ends.values())
-        timeout = aiohttp.ClientTimeout(total=8)
+        timeout = aiohttp.ClientTimeout(total=8, connect=3)
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as client:
+            async with asyncio.timeout(20), aiohttp.ClientSession(timeout=timeout) as client:
                 body = (
                     '<c:free-busy-query xmlns:c="urn:ietf:params:xml:ns:caldav">'
                     f"{_range(*window)}</c:free-busy-query>"
@@ -103,6 +115,14 @@ class YandexCalendar:
         raise CalendarUnavailable
 
     async def _report(self, client: aiohttp.ClientSession, body: str) -> tuple[int, str]:
+        return await AsyncRetrying(
+            retry=retry_if_exception(_retry_report),
+            stop=stop_after_attempt(2),
+            wait=wait_random_exponential(multiplier=0.25, max=0.25),
+            reraise=True,
+        )(self._report_once, client, body)
+
+    async def _report_once(self, client: aiohttp.ClientSession, body: str) -> tuple[int, str]:
         async with client.request(
             "REPORT",
             self.url,
@@ -111,6 +131,11 @@ class YandexCalendar:
             auth=aiohttp.BasicAuth(self.login, self.password, encoding="utf-8"),
             allow_redirects=False,
         ) as response:
+            if response.status in _REPORT_RETRY_STATUSES:
+                # Leave server-directed throttling to the next caller or scheduled refresh.
+                if "Retry-After" in response.headers:
+                    raise CalendarUnavailable
+                raise _RetryableReportError
             if response.status not in (200, 207):
                 return response.status, ""
             data = bytearray()
