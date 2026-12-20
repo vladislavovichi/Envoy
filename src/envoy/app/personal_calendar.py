@@ -127,12 +127,14 @@ class YandexCalendar:
             "REPORT",
             self.url,
             data=body.encode(),
-            headers={"Depth": "1", "Content-Type": "application/xml; charset=utf-8"},
-            auth=aiohttp.BasicAuth(self.login, self.password, encoding="utf-8"),
+            headers={
+                "Authorization": aiohttp.encode_basic_auth(self.login, self.password),
+                "Depth": "1",
+                "Content-Type": "application/xml; charset=utf-8",
+            },
             allow_redirects=False,
         ) as response:
             if response.status in _REPORT_RETRY_STATUSES:
-                # Leave server-directed throttling to the next caller or scheduled refresh.
                 if "Retry-After" in response.headers:
                     raise CalendarUnavailable
                 raise _RetryableReportError

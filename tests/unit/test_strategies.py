@@ -19,9 +19,6 @@ def context(
     history: tuple[Offer, ...] = (),
     concedes_ties: bool = True,
 ) -> StrategyContext:
-    estimate = None
-    if estimates is not None:
-        estimate = lambda offer, observed: estimates[offer.values["n"]]  # noqa: E731
     return StrategyContext(
         progress=0.5,
         u_min=0.2,
@@ -30,7 +27,9 @@ def context(
         own_offers=own_offers,
         own_utilities=own,
         received_utilities=received,
-        opponent_estimate=estimate,
+        opponent_estimate=(
+            None if estimates is None else lambda offer, observed: estimates[offer.values["n"]]
+        ),
         concedes_ties=concedes_ties,
     )
 

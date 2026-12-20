@@ -315,7 +315,10 @@ async def test_adapter_extracts_card_and_ton_entities(adapter, fake_bot_api) -> 
     )
 
 
-async def test_adapter_maps_callback_and_connection(adapter, fake_bot_api) -> None:
+@pytest.mark.parametrize(("rights", "can_reply"), [({"can_reply": True}, True), ({}, False)])
+async def test_adapter_maps_callback_and_connection(
+    adapter, fake_bot_api, rights, can_reply
+) -> None:
     async with aclosing(adapter.updates()) as updates:
         fake_bot_api.inject_callback(1, "approve:5", update_id=11, message_id=3)
         update = await asyncio.wait_for(anext(updates), 2)
@@ -328,7 +331,8 @@ async def test_adapter_maps_callback_and_connection(adapter, fake_bot_api) -> No
                     "user": {"id": 1, "is_bot": False, "first_name": "Owner"},
                     "user_chat_id": 1,
                     "date": 1,
-                    "rights": {"can_reply": True},
+                    "rights": rights,
+                    "can_reply": True,
                     "is_enabled": True,
                 },
             }
@@ -336,7 +340,7 @@ async def test_adapter_maps_callback_and_connection(adapter, fake_bot_api) -> No
         connection = await asyncio.wait_for(anext(updates), 2)
         assert isinstance(connection, BusinessConnectionUpdate)
         assert connection.connection.owner_user_id == 1
-        assert connection.connection.rights == {"can_reply": True}
+        assert connection.connection.rights == {"can_reply": can_reply}
         fake_bot_api.inject_update({"update_id": 13, "business_message": {"chat": "broken"}})
         assert await asyncio.wait_for(anext(updates), 2) == UnsupportedUpdate(13)
 

@@ -5,9 +5,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from envoy.crypto.keys import SigningKey  # noqa: E402
-from envoy.mandate.schema import Mandate  # noqa: E402
-
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = ROOT / "miniapp" / "src" / "generated" / "mandate.schema.json"
 VECTORS = ROOT / "miniapp" / "tests" / "fixtures" / "vectors.json"
@@ -73,6 +70,9 @@ def deposit_mandate() -> dict:
 
 
 def vectors() -> dict:
+    from envoy.crypto.keys import SigningKey
+    from envoy.mandate.schema import Mandate
+
     key = SigningKey.from_bytes(bytes(range(32)))
     message = "envoy/mandate/v1 · проверочный вектор".encode()
     mandate = meeting_mandate()
@@ -91,6 +91,8 @@ def vectors() -> dict:
 
 
 def schema() -> dict:
+    from envoy.mandate.schema import Mandate
+
     return Mandate.model_json_schema()
 
 

@@ -1,3 +1,4 @@
+from base64 import b64decode
 from datetime import UTC, datetime, timedelta
 
 import aiohttp
@@ -90,6 +91,9 @@ async def test_calendar_retries_only_temporary_report_failures(
     reports = []
 
     async def report(request):
+        scheme, credentials = request.headers["Authorization"].split(" ", 1)
+        assert scheme == "Basic"
+        assert b64decode(credentials).decode("utf-8") == "user@yandex.ru:пароль"
         reports.append(await request.text())
         if len(reports) == 1:
             return web.Response(status=status, headers=headers)
@@ -107,7 +111,7 @@ async def test_calendar_retries_only_temporary_report_failures(
     calendar = YandexCalendar(
         "https://caldav.yandex.ru/calendars/user%40yandex.ru/events-default/",
         "user@yandex.ru",
-        "app-password",
+        "пароль",
     )
     start = datetime(2027, 1, 1, 6, tzinfo=UTC)
     if attempts == 2:

@@ -5,6 +5,7 @@ import pytest
 from envoy.execution.reputation import (
     DecayingCounters,
     ReputationEvent,
+    ReputationKind,
     describe,
 )
 from tests.support.sessions import T0
@@ -12,8 +13,8 @@ from tests.support.sessions import T0
 HALF_LIFE = timedelta(days=90)
 
 
-def event(kind: str, days_ago: float = 0) -> ReputationEvent:
-    return ReputationEvent(kind, T0 - timedelta(days=days_ago))  # type: ignore[arg-type]
+def event(kind: ReputationKind, days_ago: float = 0) -> ReputationEvent:
+    return ReputationEvent(kind, T0 - timedelta(days=days_ago))
 
 
 def test_a_new_counterpart_is_neutral() -> None:

@@ -166,8 +166,6 @@ class PgOwnerSigningStore:
         now: datetime,
     ) -> StoredChallenge:
         async with self._sessions.begin() as db:
-            # Serialize by owner before locking individual challenges. Recovery
-            # invalidates all other pending signatures in this transaction.
             owner = await db.scalar(
                 select(SigningChallengeRow.owner_id).where(SigningChallengeRow.id == id)
             )

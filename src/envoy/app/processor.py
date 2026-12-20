@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import UUID
@@ -85,7 +85,6 @@ class ConfiguredOwnerDirectory:
         if connection is None and self._lookup is not None:
             fetched = await self._lookup(connection_id)
             if fetched is not None and fetched.id == connection_id and fetched.enabled:
-                # A disconnect received during the API request takes precedence.
                 await self._connections.insert_if_missing(fetched)
                 connection = await self._connections.get(connection_id)
                 if connection is not None and connection.enabled:
@@ -482,7 +481,7 @@ class UpdateProcessor:
         await self.cancel_meeting(owner_for_user(user_id), session)
 
     @asynccontextmanager
-    async def _meeting_work(self, record: SessionRecord) -> AsyncIterator[None]:
+    async def _meeting_work(self, record: SessionRecord) -> AsyncGenerator[None]:
         async with self._dialogs.work(session_key(record)):
             peer = (
                 None if record.shared_with is None else await self._sessions.get(record.shared_with)

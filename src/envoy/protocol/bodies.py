@@ -216,7 +216,7 @@ type Body = (
     | ErrorBody
 )
 
-BODIES: Mapping[MessageType, type[_Body]] = {
+BODIES: Mapping[MessageType, type[Body]] = {
     "hello": HelloBody,
     "capabilities": CapabilitiesBody,
     "propose": ProposeBody,
@@ -245,7 +245,7 @@ BODIES: Mapping[MessageType, type[_Body]] = {
 def parse_body(kind: MessageType, body: Mapping[str, Any]) -> Body:
     values = {key: tuple(item) if isinstance(item, list) else item for key, item in body.items()}
     try:
-        return BODIES[kind].model_validate(values)  # type: ignore[return-value]
+        return BODIES[kind].model_validate(values)
     except ValidationError:
         raise InvalidEnvelope("bad_body") from None
 

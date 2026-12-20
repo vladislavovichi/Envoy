@@ -1,6 +1,3 @@
-# Deployment settings. envoy init bot fills in the settings needed to get started.
-
-# Storage and Telegram
 journal_store = "postgres"
 telegram_transport = "aiogram"
 telegram_api_base = "https://api.telegram.org"
@@ -10,8 +7,6 @@ max_retry_after = 60
 inbound_max_text_length = 2000
 inbound_rate_per_minute = 20
 
-# Operator and daily summary
-# owner_ids = [123456789]
 agent_name = "Envoy"
 default_timezone = "Europe/Moscow"
 owner_view = "text"
@@ -19,7 +14,6 @@ widget_topic_links = "request"
 summary_enabled = true
 summary_hour = 20
 
-# Language model
 caila_endpoint = "https://caila.io/api/openai/v1/chat/completions"
 caila_model = "claude-haiku-5-5"
 caila_models."claude-haiku-5-5" = { provider = "anthropic" }
@@ -27,29 +21,17 @@ caila_models."gpt-6.1-terra" = { provider = "openai" }
 caila_models."deepseek-flash" = { provider = "deepseek" }
 caila_models."qwen/qwen4-35b-a3b" = { provider = "openrouter" }
 
-# Agent protocol
 agent_protocol = false
-# agent_bot_id = 123456789
-# agent_owner_id = 123456789
 agent_session_rate = 12
 agent_pair_rate = 30
 agent_sender_rate = 60
 agent_retry_seconds = 5
 
-# Mini App starts only when miniapp_port is set.
 miniapp_host = "127.0.0.1"
 miniapp_port = 8080
-# miniapp_static = "/path/to/miniapp"
-# miniapp_url = "https://envoy.example.org/app/"
 
-# With GRAFANA_ADMIN_PASSWORD set, metrics default to ports 9108 and 9109.
 metrics_host = "127.0.0.1"
-# metrics_port = 9108
-# caila_metrics_port = 9109
-# grafana_url = "https://grafana.example.org/d/envoy"
 
-# Payments and arbitration
 payment_provider = "disabled"
-# arbiter_user_id = 123456789
 arbiter_timeout_days = 7
 reputation_half_life_days = 90

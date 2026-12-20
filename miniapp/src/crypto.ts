@@ -45,7 +45,6 @@ export class OwnerKey {
     const backup = fromBase64Url(text);
     if (toBase64Url(backup) !== text || toBase64Url(await publicKeyOf(backup)) !== expected) throw invalid;
 
-    // Keep the old key usable until the server confirms the replacement.
     const seed = crypto.getRandomValues(new Uint8Array(32));
     const publicKey = toBase64Url(await publicKeyOf(seed));
     const slot = SEED_KEY + "_" + publicKey;

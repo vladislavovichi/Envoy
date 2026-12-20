@@ -200,13 +200,6 @@ class Settings(DatabaseSettings, RedisSettings, MiniAppConfig, CailaConfig, Metr
             InitSettingsSource(settings_cls, defaults),
         )
 
-    @model_validator(mode="before")
-    @classmethod
-    def ignore_legacy_token_budget(cls, data: object) -> object:
-        if isinstance(data, dict) and "llm_daily_token_budget" in data:
-            return {key: value for key, value in data.items() if key != "llm_daily_token_budget"}
-        return data
-
     @field_validator("grafana_url")
     @classmethod
     def grafana_dashboard_url(cls, value: HttpUrl | None) -> HttpUrl | None:

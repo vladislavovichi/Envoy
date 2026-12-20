@@ -2018,7 +2018,7 @@ class AgentFlow:
                 step.session = replace(step.session, timers=MappingProxyType(timers))
                 if timer == "reply" and await self._switch_to_human(step):
                     break
-                self._apply(step, TimerFired(timer))  # type: ignore[arg-type]
+                self._apply(step, TimerFired(timer))
         if private and step.session.phase is Phase.NEGOTIATING:
             try:
                 await self._refresh_calendar(step)

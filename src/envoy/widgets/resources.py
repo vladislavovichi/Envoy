@@ -28,7 +28,6 @@ def _load_widget(kind: WidgetKind, version: int, locale: str) -> str:
         value = message_template(match[2], locale=locale)
         if match[1] == "html":
             return escape(value)
-        # Keep script tags in translated text from ending the inline script.
         return json.dumps(value, ensure_ascii=False).replace("<", "\\u003c")
 
     html = resource.read_text("utf-8").replace("{{lang}}", locale)

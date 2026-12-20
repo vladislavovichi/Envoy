@@ -49,7 +49,6 @@ export function adminAccess(api: ApiClient, accessLost: () => void): HTMLDetails
   }
   dialog.oncancel = event => { if (busy) event.preventDefault(); };
   dialog.onclose = () => {
-    // A previous close event can arrive after the next picker has opened.
     if (!dialog.open) invalidate();
   };
 

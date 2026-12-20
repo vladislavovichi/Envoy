@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from errno import ECONNREFUSED, ECONNRESET, EHOSTUNREACH, ENETUNREACH, ETIMEDOUT
 from socket import EAI_AGAIN
@@ -43,7 +43,6 @@ class CailaUpstream:
         self._generation = 0
 
     def _record(self, generation: int, failed: bool) -> None:
-        # Completions admitted before the circuit opened must not affect recovery.
         if generation != self._generation:
             return
         if not failed:
@@ -63,7 +62,7 @@ class CailaUpstream:
         *,
         data: bytes | aiohttp.payload.Payload,
         headers: Mapping[str, str],
-    ) -> AsyncIterator[aiohttp.ClientResponse]:
+    ) -> AsyncGenerator[aiohttp.ClientResponse]:
         open_until = self._open_until
         probing = open_until is not None
         if open_until is not None and (self._probing or monotonic() < open_until):

@@ -1,7 +1,7 @@
 import os
 import signal
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from fcntl import LOCK_EX, LOCK_NB, flock
 from pathlib import Path
@@ -14,7 +14,7 @@ class BackgroundProcess:
         self.log_file = self.pid_file.with_suffix(".log")
 
     @contextmanager
-    def lifecycle(self) -> Iterator[None]:
+    def lifecycle(self) -> Generator[None]:
         self.pid_file.parent.mkdir(mode=0o700, exist_ok=True)
         with self.pid_file.with_suffix(".lock").open("a") as lock:
             flock(lock, LOCK_EX)

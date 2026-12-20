@@ -191,7 +191,7 @@ def test_choice_issues_are_scored_by_how_often_they_were_offered() -> None:
 )
 def test_unusable_parameters_are_rejected(options: dict[str, float]) -> None:
     with pytest.raises(ValueError, match="out of range"):
-        BayesianOpponent(**options)  # type: ignore[arg-type]
+        BayesianOpponent(**options)
 
 
 def test_many_issues_keep_the_hypothesis_set_bounded() -> None:

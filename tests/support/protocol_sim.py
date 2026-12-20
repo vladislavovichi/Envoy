@@ -26,6 +26,7 @@ from envoy.protocol.machine import (
     ProtocolEvent,
     Schedule,
     Send,
+    Timer,
     TimerFired,
     transition,
 )
@@ -71,7 +72,7 @@ def peer_event(send: Send) -> ProtocolEvent | None:
 class Network:
     states: dict[str, NegotiationState]
     inflight: list[tuple[str, ProtocolEvent]] = field(default_factory=list)
-    timers: dict[str, set[str]] = field(default_factory=lambda: {"A": set(), "B": set()})
+    timers: dict[str, set[Timer]] = field(default_factory=lambda: {"A": set(), "B": set()})
     checklists: dict[str, list[OfferHash]] = field(default_factory=lambda: {"A": [], "B": []})
     escalations: dict[str, list[str]] = field(default_factory=lambda: {"A": [], "B": []})
     sent: dict[str, list[Send]] = field(default_factory=lambda: {"A": [], "B": []})
@@ -128,10 +129,10 @@ class Network:
     def duplicate(self, index: int) -> None:
         self.inflight.append(self.inflight[index])
 
-    def fire(self, side: str, timer: str) -> None:
+    def fire(self, side: str, timer: Timer) -> None:
         if timer in self.timers[side]:
             self.timers[side].discard(timer)
-            self.apply(side, TimerFired(timer))  # type: ignore[arg-type]
+            self.apply(side, TimerFired(timer))
 
     def restart(self, side: str) -> None:
         state = self.states[side]
