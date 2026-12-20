@@ -21,6 +21,7 @@ for outcome in (
     "http_error",
     "timeout",
     "transport_error",
+    "circuit_open",
     "invalid_response",
     "cancelled",
     "error",

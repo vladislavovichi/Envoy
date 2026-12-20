@@ -6,11 +6,20 @@ import sys
 from pathlib import Path
 from stat import S_IMODE
 
+import aiohttp
 import pytest
 from aiohttp import web
 from structlog.testing import capture_logs
 
-from envoy.llm.caila import CailaLanguageModel
+from envoy.caila_service import create_caila_app
+from envoy.llm.caila import (
+    CAILA_ERROR_HEADER,
+    CAILA_PROVIDER_HEADER,
+    CAILA_ROUTE,
+    CailaLanguageModel,
+)
+from envoy.llm.caila_traffic import CailaTraffic
+from envoy.llm.caila_upstream import CIRCUIT_OPEN
 from envoy.llm.ports import LanguageModelError, StructuredRequest
 from envoy.llm.translator import IntentWire
 from tests.support.caila import tool_response
@@ -94,6 +103,7 @@ async def test_caila_cli_records_complete_upstream_exchanges(tmp_path, monkeypat
         assert exchange["outcome"] == "transport_error"
         assert exchange["response_status"] == 502
         assert exchange["error"] == third["error"]
+        assert len(requests) == 3
         assert {key for key, _ in requests} == {"example-upstream-key"}
         assert (
             S_IMODE((await asyncio.to_thread(Path(".envoy/caila.sqlite3").stat)).st_mode) == 0o600
@@ -102,3 +112,54 @@ async def test_caila_cli_records_complete_upstream_exchanges(tmp_path, monkeypat
         await cli("stop", "caila")
 
     assert "stopped" in await cli("status", "caila")
+
+
+async def test_caila_opens_per_provider_and_allows_one_recovery_probe(
+    tmp_path, mocker, aiohttp_server
+) -> None:
+    calls = []
+    probe_started, release_probe = asyncio.Event(), asyncio.Event()
+    clock = mocker.patch("envoy.llm.caila_upstream.monotonic", return_value=0)
+
+    async def upstream(request):
+        provider = request.headers[CAILA_PROVIDER_HEADER]
+        calls.append(provider)
+        if provider == "other":
+            return web.Response(status=200)
+        if not clock.return_value:
+            return web.Response(status=503)
+        probe_started.set()
+        await release_probe.wait()
+        return web.Response(status=200)
+
+    app = web.Application()
+    app.router.add_post(CAILA_ROUTE, upstream)
+    endpoint = await aiohttp_server(app)
+    traffic = CailaTraffic(tmp_path / "caila.sqlite3")
+    traffic.initialize()
+    proxy = await aiohttp_server(
+        create_caila_app(endpoint + CAILA_ROUTE, "key", traffic, providers=("failing", "other"))
+    )
+    async with aiohttp.ClientSession() as client:
+
+        async def result(provider="failing"):
+            async with client.post(
+                proxy + CAILA_ROUTE, headers={CAILA_PROVIDER_HEADER: provider}
+            ) as response:
+                return response.status, response.headers.get(CAILA_ERROR_HEADER)
+
+        for _ in range(5):
+            assert await result() == (503, None)
+        assert await result() == (503, CIRCUIT_OPEN)
+        assert await result("other") == (200, None)
+        clock.return_value = 31
+        async with asyncio.timeout(3), asyncio.TaskGroup() as group:
+            probe = group.create_task(result())
+            try:
+                await probe_started.wait()
+                assert await result() == (503, CIRCUIT_OPEN)
+            finally:
+                release_probe.set()
+        assert probe.result() == (200, None)
+        assert await result() == (200, None)
+    assert calls == ["failing"] * 5 + ["other", "failing", "failing"]

@@ -1,6 +1,8 @@
 import json
 from datetime import UTC, datetime
+from errno import ECONNREFUSED
 
+import aiohttp
 import pytest
 from aiohttp import web
 from structlog.testing import capture_logs
@@ -90,6 +92,27 @@ async def test_caila_translates_acceptance_from_a_counterpart(caila_route) -> No
     reply(tool_response('{"kind":"accept"}'))
     intent = await LlmTranslator(model).parse_intent("Да, согласен", [], NOW, "Europe/Moscow")
     assert isinstance(intent, AcceptIntent)
+
+
+async def test_caila_retries_connection_refused_before_sending(caila_route, monkeypatch) -> None:
+    model, reply = caila_route
+    requests = reply(tool_response('{"kind":"accept"}'))
+    connect = aiohttp.TCPConnector.connect
+    attempts = 0
+
+    async def flaky_connect(self, req, *args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise aiohttp.ClientConnectorError(req.connection_key, OSError(ECONNREFUSED, "refused"))
+        return await connect(self, req, *args, **kwargs)
+
+    monkeypatch.setattr(aiohttp.TCPConnector, "connect", flaky_connect)
+    assert (
+        await model.complete(StructuredRequest("Parse intent", "Да", IntentWire, 2048))
+    ).kind == ("accept")
+    assert attempts == 2
+    assert len(requests) == 1
 
 
 async def test_caila_logs_prompt_response_and_reported_usage(caila_route) -> None:
