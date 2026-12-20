@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import cast
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -32,4 +33,4 @@ class PgReputationRepository:
                 .where(ReputationRow.counterpart == counterpart)
                 .order_by(ReputationRow.at)
             )
-            return [ReputationEvent(row.kind, row.at) for row in rows]  # type: ignore[arg-type]
+            return [ReputationEvent(cast(ReputationKind, row.kind), row.at) for row in rows]

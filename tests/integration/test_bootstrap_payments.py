@@ -14,7 +14,7 @@ def settings(**changes: object) -> Settings:
         "agent_owner_id": 1,
         "owner_ids": frozenset({1}),
     }
-    return Settings(_env_file=None, **{**values, **changes})  # type: ignore[arg-type]
+    return Settings(_env_file=None, **{**values, **changes})
 
 
 async def test_payments_are_off_by_default_and_disputes_still_work() -> None:

@@ -391,7 +391,6 @@ class DepositPolicy(FrozenModel):
 class Limits(FrozenModel):
     max_rounds: int = Field(gt=0)
     session_deadline: timedelta = Field(default=timedelta(days=2), gt=timedelta(0))
-    # Keep the original bytes of previously signed mandates and their commitments.
     max_deals_per_day: SkipJsonSchema[int | None] = Field(
         default=None, ge=0, exclude_if=lambda value: value is None
     )

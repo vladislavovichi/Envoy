@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from envoy.app.memory import InMemoryOwnerViewStore, InMemorySessionRepository
 from envoy.app.ports import OwnerTarget, SessionRecord, SummaryWidgetRef, WidgetRef
@@ -62,7 +63,7 @@ async def test_existing_session_reads_without_dashboard_and_stores_ref(sessions)
     assert (await sessions.get(SESSION)).dashboard_widget.revision == 9
 
 
-async def test_escalation_binding_is_current_and_unique_per_message(store) -> None:
+async def test_escalation_binding_is_current_and_unique_per_message(store, backend) -> None:
     assert await store.get_escalation(SESSION, 42) is None
     assert await store.find_escalation(1, 50) is None
     await store.put_escalation(SESSION, 42, WidgetRef(1, 50, 1, 3))
@@ -73,7 +74,12 @@ async def test_escalation_binding_is_current_and_unique_per_message(store) -> No
     await store.put_escalation(SESSION, 42, WidgetRef(1, 51, 1, 6))
     assert await store.find_escalation(1, 50) is None
     assert await store.find_escalation(1, 51) == (SESSION, 42)
-    with pytest.raises(Exception):  # noqa: B017, PT011
+    error, match = (
+        (ValueError, "Message is already bound")
+        if backend == "memory"
+        else (IntegrityError, "duplicate key value")
+    )
+    with pytest.raises(error, match=match):
         await store.put_escalation(SESSION, 43, WidgetRef(1, 51, 1, 1))
     assert await store.find_escalation(1, 51) == (SESSION, 42)
 

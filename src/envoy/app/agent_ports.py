@@ -9,7 +9,7 @@ from envoy.domain.canonical import decode, encode
 from envoy.domain.ids import MandateId, OfferHash, OwnerId, SessionId
 from envoy.domain.offer import Offer
 from envoy.protocol.delegation import Delegation
-from envoy.protocol.machine import NegotiationState, OfferRef, Phase
+from envoy.protocol.machine import NegotiationState, OfferRef, Phase, Timer
 
 type PendingKind = Literal["accept_offer", "confirm_accept"]
 
@@ -58,7 +58,7 @@ class AgentSession:
     peer_recovery: int = 0
     offers: Mapping[OfferHash, Offer] = field(default_factory=lambda: MappingProxyType({}))
     peer_history: tuple[tuple[OfferHash, float], ...] = ()
-    timers: Mapping[str, datetime] = field(default_factory=lambda: MappingProxyType({}))
+    timers: Mapping[Timer, datetime] = field(default_factory=lambda: MappingProxyType({}))
     outbox: tuple[OutboxItem, ...] = ()
     capabilities: tuple[str, ...] = ()
     pending: PendingOwner | None = None

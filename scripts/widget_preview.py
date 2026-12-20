@@ -1,10 +1,9 @@
 import json
 import sys
 from pathlib import Path
+from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-from envoy.widgets.resources import load_widget  # noqa: E402
 
 STUB_MARKER = "envoy-preview-stub"
 LONG_PLACE = "Кафе «<b>Пушкин</b>» & Co — Тверской бульвар, 26А, вход со двора 🙂 " * 3
@@ -139,11 +138,13 @@ window.TelegramWidget = window.TelegramWidget || {{
 
 
 def preview(kind: str, state: str, scheme: str) -> str:
+    from envoy.widgets.resources import WidgetKind, load_widget
+
     variables = ";".join(f"--tg-theme-{key}:{value}" for key, value in THEMES[scheme].items())
     stub = STUB.format(
         marker=STUB_MARKER, variables=variables, scheme=scheme, state=json.dumps(state)
     )
-    html = load_widget(kind)  # type: ignore[arg-type]
+    html = load_widget(cast(WidgetKind, kind))
     return html.replace("<head>", "<head>\n" + stub, 1)
 
 

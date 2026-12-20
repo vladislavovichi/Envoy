@@ -132,7 +132,6 @@ class YandexCalendar:
             allow_redirects=False,
         ) as response:
             if response.status in _REPORT_RETRY_STATUSES:
-                # Leave server-directed throttling to the next caller or scheduled refresh.
                 if "Retry-After" in response.headers:
                     raise CalendarUnavailable
                 raise _RetryableReportError

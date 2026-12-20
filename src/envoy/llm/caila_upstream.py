@@ -43,7 +43,6 @@ class CailaUpstream:
         self._generation = 0
 
     def _record(self, generation: int, failed: bool) -> None:
-        # Completions admitted before the circuit opened must not affect recovery.
         if generation != self._generation:
             return
         if not failed:

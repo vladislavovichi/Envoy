@@ -201,7 +201,6 @@ class InboundFilter:
             return Dropped("not_text")
         if defer_business_text:
             if sender == "counterpart":
-                # Wait for the chat lock and an active session before inspecting the text.
                 return Passed(update, sender)
             command = update.text.split(maxsplit=1)
             if not command or command[0].lower() not in {"/envoy", "/stop", "/invite"}:

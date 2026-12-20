@@ -449,7 +449,6 @@ class OwnerApi:
         if key is None:
             raise SigningRejected("not_enrolled")
         if challenge.purpose == "recover_owner":
-            # Both the offline recovery key and the replacement device sign the same challenge.
             backup = await self._store.recovery_key(owner)
             if (
                 backup is None

@@ -15,7 +15,7 @@ from envoy.app.invitations import (
 from envoy.domain.ids import SessionId
 from envoy.domain.telegram import GuestMessageUpdate, InlineQueryUpdate
 from envoy.persistence.invitation_repo import PgInvitationRepository
-from envoy.telegram.adapter import AiogramAdapter
+from envoy.telegram.adapter import AiogramAdapter, BotApiError
 from tests.support.sessions import T0
 
 
@@ -47,8 +47,9 @@ async def test_guest_and_inline_updates_map_and_answer_once(adapter, fake_bot_ap
     }
     await adapter.answer_guest(guest, article)
     assert fake_bot_api.guest_answered[guest]["type"] == "article"
-    with pytest.raises(Exception):  # noqa: B017, PT011
+    with pytest.raises(BotApiError) as caught:
         await adapter.answer_guest(guest, article)
+    assert "QUERY_ID_INVALID" in caught.value.description
     await adapter.answer_inline(inline, [article])
     call = fake_bot_api.inline_answers[-1]
     assert call["inline_query_id"] == inline

@@ -13,7 +13,6 @@ from envoy.persistence.models import (
     SubscriptionRow,
 )
 
-# The directory may have been restored separately from roles and subscriptions.
 _KNOWN_USERS = (
     select(PersonalUserRow.user_id)
     .union(

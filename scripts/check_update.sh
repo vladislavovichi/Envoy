@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Exercise the release installer offline, without touching an installed Envoy.
 set -euo pipefail
 
 installer="$(cd "$(dirname "$0")" && pwd)/install.sh"
@@ -49,7 +48,6 @@ fi
 [[ "$(<version)" == 0.1.30 ]]
 
 : > envoy.toml
-# The production entry point receives these arguments via SSH.
 ( source "$installer" --update v0.1.31 "$HOME" )
 diff -u - commands <<'EXPECTED'
 stop bot

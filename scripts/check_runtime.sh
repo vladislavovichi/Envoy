@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run only against an isolated, temporary installation on the CI runner.
 set -euo pipefail
 
 envoy=$1
@@ -28,7 +27,6 @@ start() {
   return 1
 }
 
-# A stopped and restarted container retains its ID but changes StartedAt.
 suffix="$(python3 -c 'import hashlib, os; print(hashlib.sha256(os.getcwdb()).hexdigest()[:16])')"
 snapshot() {
   for service in db redis logs; do

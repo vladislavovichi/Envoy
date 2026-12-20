@@ -85,7 +85,6 @@ class ConfiguredOwnerDirectory:
         if connection is None and self._lookup is not None:
             fetched = await self._lookup(connection_id)
             if fetched is not None and fetched.id == connection_id and fetched.enabled:
-                # A disconnect received during the API request takes precedence.
                 await self._connections.insert_if_missing(fetched)
                 connection = await self._connections.get(connection_id)
                 if connection is not None and connection.enabled:

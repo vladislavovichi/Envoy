@@ -1,9 +1,10 @@
 from dataclasses import asdict
+from typing import cast
 
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from envoy.payments.stars import GiftIntent, StarsCharge
+from envoy.payments.stars import GiftIntent, GiftState, StarsCharge, StarsChargeState
 from envoy.persistence.models import StarsChargeRow, StarsGiftRow
 
 type Sessions = async_sessionmaker[AsyncSession]
@@ -18,7 +19,13 @@ class PgStarsStore:
             row = await db.get(StarsChargeRow, charge_id)
             if row is None:
                 return None
-            return StarsCharge(row.id, row.payer, row.amount, row.state, row.telegram_charge_id)  # type: ignore[arg-type]
+            return StarsCharge(
+                row.id,
+                row.payer,
+                row.amount,
+                cast(StarsChargeState, row.state),
+                row.telegram_charge_id,
+            )
 
     async def save_charge(self, charge: StarsCharge) -> None:
         values = asdict(charge)
@@ -38,7 +45,7 @@ class PgStarsStore:
                 row.recipient,
                 row.gift_id,
                 row.star_count,
-                row.state,  # type: ignore[arg-type]
+                cast(GiftState, row.state),
                 row.at,
             )
 

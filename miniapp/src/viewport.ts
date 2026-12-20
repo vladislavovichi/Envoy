@@ -14,7 +14,6 @@ export function trackVisualViewport(): void {
     root.style.setProperty("--visual-top", `${Math.max(0, offsetTop)}px`);
     root.style.setProperty("--visual-right", `${Math.max(0, root.clientWidth - width - offsetLeft)}px`);
     root.style.setProperty("--visual-bottom", `${Math.max(0, root.clientHeight - height - offsetTop)}px`);
-    // Keep the page layout stable during pinch zoom. The browser handles panning.
     if (scale === 1) root.style.setProperty("--unzoomed-height", `${height}px`);
     else root.style.removeProperty("--unzoomed-height");
   }
