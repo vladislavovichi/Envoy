@@ -1,15 +1,23 @@
 # Разработка
 
-Для Python используйте 3.15 и Poetry 2.4.1. Для Mini App в CI используется Node.js 24.14.1 с npm. Для локального стека и тестов с PostgreSQL нужен Docker Engine с Compose v2.
+Для Python используйте 3.15 и Poetry 2.4.1. Для Mini App в CI используется Node.js 24.14.1 с npm. Для локального стека и тестов с PostgreSQL нужен Docker Engine с Compose v2. Тесту сценария обновления нужен `python3` версии 3.11 или новее в `PATH` для разбора TOML.
+
+## Подготовка окружения
+
+Выполните из корня репозитория.
+
+```bash
+poetry env use 3.15
+poetry check --lock
+poetry install
+poetry run envoy --help
+```
+
+Команда `poetry run envoy` использует текущий checkout. Для развёртывания из опубликованного wheel см. [установку CLI](installation.md).
 
 ## Локальные проверки
 
-```bash
-poetry check --lock
-poetry install
-make check
-make test
-```
+Для полного прогона Python используйте `make test`. Команды для TypeScript и Vite собраны в разделе [Mini App и пакеты](#mini-app-и-пакеты).
 
 | Команда | Что проверяет |
 | --- | --- |
@@ -21,6 +29,8 @@ make test
 | `bash scripts/check_update.sh` | Порядок обновления VPS на тестовых командах без обращения к серверу |
 
 Testcontainers поднимает временный PostgreSQL. Сквозной тест федерации использует две базы и локальный тестовый Bot API. Для остальных тестов БД можно передать `ENVOY_TEST_DATABASE_URL` с адресом отдельной тестовой базы. Фикстура проверяет отличие от рабочих DSN, а схему создаёт Alembic. Проверка соответствия моделей миграциям запускается отдельно в CI.
+
+### Покрытие и внешние сервисы
 
 Покрытие ядра проверяется для `journal`, `crypto`, `engine`, `protocol`, `privacy`, `execution` и `payments`. `make coverage` проверяет суммарный порог 90% и отдельно требует 90% покрытия веток для каждого из этих пакетов. Тесты с реальным LLM выделены маркером `live_llm` и запускаются отдельным [ночным процессом CI](../.github/workflows/redteam-nightly.yml).
 
@@ -50,7 +60,7 @@ make up
 make down
 ```
 
-`make up` собирает образ, запускает PostgreSQL, Redis, Caila и приложение, применяет миграции и включает сбор метрик и журналов. [Профиль Docker](../docker/envoy.toml) использует PostgreSQL и тестовый Telegram-транспорт. Для реального Telegram задайте `telegram_transport = "aiogram"`, токен в `.env` и остальные параметры по [примеру TOML](../envoy.example.toml). Для отдельного применения миграций используется `make migrate`.
+`make up` собирает образ, запускает PostgreSQL, Redis и Caila, применяет миграции, затем запускает приложение и сбор метрик и журналов. [Профиль Docker](../docker/envoy.toml) использует PostgreSQL и тестовый Telegram-транспорт. Для реального Telegram задайте `telegram_transport = "aiogram"`, токен в `.env` и остальные параметры по [примеру TOML](../envoy.example.toml). Для отдельного применения миграций используется `make migrate`.
 
 Compose создаёт PostgreSQL с пользователем `envoy` и базой `envoy_phase0`. Пароль хранится в томе `postgres-password`. В dev-профиле PostgreSQL доступен на `127.0.0.1:5433`. Для обновления старого тома передайте прежний `ENVOY_POSTGRES_PASSWORD` при первом запуске. Для внешней базы можно задать явный `ENVOY_DATABASE_URL`. Redis доступен во внутренней сети Compose, а для внешнего экземпляра можно задать `ENVOY_REDIS_URL`.
 
