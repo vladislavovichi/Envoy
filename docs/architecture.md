@@ -4,19 +4,20 @@ Envoy разделяет извлечение данных, выбор хода 
 
 ## Поток обработки встречи
 
+Диаграмма показывает путь сообщения при согласовании встречи с человеком. Для встречи двух пользователей одного бота приложение выбирает [сценарий общей встречи](#протокол-между-агентами).
+
 ```mermaid
 flowchart LR
     TG[Telegram Business] --> AD[AiogramAdapter]
-    AD --> UP[UpdateProcessor]
-    UP --> SF[SessionFlow]
-    SF --> FIL[InboundFilter]
-    FIL --> LL[LlmTranslator]
-    LL --> ENG[NegotiationEngine]
-    ENG --> AUTH[Authorizer]
+    AD --> UP[Обработка обновления]
+    UP --> SF[Сценарий встречи]
+    SF --> LL[Извлечение условий]
+    LL --> ENG[Выбор действия]
+    ENG --> AUTH[Проверка полномочий]
     AUTH -->|Allow| SEND[Очередь отправки]
     AUTH -->|Escalate| OWNER[Решение владельца]
     AUTH -->|Deny| STOP[Отклонение действия]
-    SF --> JR[Журнал сессии]
+    SF -.-> JR[Журнал сессии]
     SEND --> TG
 ```
 
