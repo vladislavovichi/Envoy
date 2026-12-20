@@ -465,10 +465,7 @@ async def test_date_place_and_hour_in_separate_replies_complete_one_offer() -> N
             assert view.last_decision.missing == missing
             assert view.clarifications == 0
             where = " и где" if "place" in missing else ""
-            assert (
-                harness.to_counterpart()[-1]
-                == f"Уточните, пожалуйста, во сколько{where} вам удобно встретиться."
-            )
+            assert harness.to_counterpart()[-1] == f"Во сколько{where} вам удобно встретиться?"
     assert "Сколько времени" in harness.to_counterpart()[-1]
     await harness.counterpart("30 минут")
     view = await harness.view()
@@ -500,9 +497,7 @@ async def test_short_weekday_and_clock_replies_keep_meeting_details(clock_text: 
         place, IntentWire(kind="propose", values=[WireValue(issue="place", value=place)])
     )
     assert (await harness.view()).partial == {"time": "2026-12-02", "place": place}
-    assert (
-        harness.to_counterpart()[-1] == "Уточните, пожалуйста, во сколько вам удобно встретиться."
-    )
+    assert harness.to_counterpart()[-1] == "Во сколько вам удобно встретиться?"
 
     await harness.counterpart(clock_text, IntentWire(kind="unclear"))
     await harness.counterpart("30")
