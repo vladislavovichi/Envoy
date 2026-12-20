@@ -1,6 +1,6 @@
 from dataclasses import asdict
-from typing import cast
 
+from pydantic import TypeAdapter
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -8,6 +8,9 @@ from envoy.payments.stars import GiftIntent, GiftState, StarsCharge, StarsCharge
 from envoy.persistence.models import StarsChargeRow, StarsGiftRow
 
 type Sessions = async_sessionmaker[AsyncSession]
+
+_CHARGE_STATE: TypeAdapter[StarsChargeState] = TypeAdapter(StarsChargeState)
+_GIFT_STATE: TypeAdapter[GiftState] = TypeAdapter(GiftState)
 
 
 class PgStarsStore:
@@ -23,7 +26,7 @@ class PgStarsStore:
                 row.id,
                 row.payer,
                 row.amount,
-                cast(StarsChargeState, row.state),
+                _CHARGE_STATE.validate_python(row.state),
                 row.telegram_charge_id,
             )
 
@@ -45,7 +48,7 @@ class PgStarsStore:
                 row.recipient,
                 row.gift_id,
                 row.star_count,
-                cast(GiftState, row.state),
+                _GIFT_STATE.validate_python(row.state),
                 row.at,
             )
 

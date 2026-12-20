@@ -1,7 +1,10 @@
 import json
 import sys
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from envoy.widgets.resources import WidgetKind
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -33,7 +36,7 @@ THEMES = {
         "accent-text-color": "#8774e1",
     },
 }
-SAMPLES: dict[str, tuple[str, dict[str, object], str]] = {
+SAMPLES: dict[str, tuple[WidgetKind, dict[str, object], str]] = {
     "dashboard-long": (
         "dashboard",
         {
@@ -137,14 +140,14 @@ window.TelegramWidget = window.TelegramWidget || {{
 """
 
 
-def preview(kind: str, state: str, scheme: str) -> str:
-    from envoy.widgets.resources import WidgetKind, load_widget
+def preview(kind: WidgetKind, state: str, scheme: str) -> str:
+    from envoy.widgets.resources import load_widget
 
     variables = ";".join(f"--tg-theme-{key}:{value}" for key, value in THEMES[scheme].items())
     stub = STUB.format(
         marker=STUB_MARKER, variables=variables, scheme=scheme, state=json.dumps(state)
     )
-    html = load_widget(cast(WidgetKind, kind))
+    html = load_widget(kind)
     return html.replace("<head>", "<head>\n" + stub, 1)
 
 

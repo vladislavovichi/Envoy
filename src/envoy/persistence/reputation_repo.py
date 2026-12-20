@@ -1,6 +1,6 @@
 from datetime import datetime
-from typing import cast
 
+from pydantic import TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -10,6 +10,8 @@ from envoy.execution.reputation import ReputationEvent, ReputationKind
 from envoy.persistence.models import ReputationRow
 
 type Sessions = async_sessionmaker[AsyncSession]
+
+_REPUTATION_KIND: TypeAdapter[ReputationKind] = TypeAdapter(ReputationKind)
 
 
 class PgReputationRepository:
@@ -33,4 +35,6 @@ class PgReputationRepository:
                 .where(ReputationRow.counterpart == counterpart)
                 .order_by(ReputationRow.at)
             )
-            return [ReputationEvent(cast(ReputationKind, row.kind), row.at) for row in rows]
+            return [
+                ReputationEvent(_REPUTATION_KIND.validate_python(row.kind), row.at) for row in rows
+            ]
