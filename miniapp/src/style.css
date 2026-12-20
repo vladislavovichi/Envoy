@@ -30,6 +30,10 @@
   --safe-top: max(env(safe-area-inset-top), calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)));
   --safe-bottom: max(env(safe-area-inset-bottom), calc(var(--tg-safe-area-inset-bottom, 0px) + var(--tg-content-safe-area-inset-bottom, 0px)));
   --bottom-gap: max(12px, var(--safe-bottom));
+  --app-height: min(100dvh, var(--tg-viewport-stable-height, 100dvh), var(--unzoomed-height, 100dvh));
+  --overlay-top: var(--visual-top, 0px);
+  --overlay-bottom: max(var(--visual-bottom, 0px), calc(100dvh - var(--app-height)));
+  --overlay-height: calc(100dvh - var(--overlay-top) - var(--overlay-bottom));
   font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   background: radial-gradient(ellipse at 86% 0%, var(--canvas-edge), var(--canvas) 66%) fixed;
   color: var(--ink);
@@ -235,10 +239,17 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
 .feedback:not(:empty) { margin-bottom: 7px; }
 .error { color: var(--error); }
 
+.confirmation, .day-sheet {
+  --overlay-width: calc(100% - var(--visual-left, 0px) - var(--visual-right, 0px));
+  position: fixed;
+  inset-inline: var(--visual-left, 0px) var(--visual-right, 0px);
+  max-width: none;
+}
 .confirmation {
-  --dialog-height: min(calc(100dvh - var(--safe-top) - var(--safe-bottom) - 24px), 850px);
-  inset-block: var(--safe-top) var(--safe-bottom);
-  width: min(480px, calc(100% - 2 * var(--gutter)));
+  --dialog-height: min(calc(var(--overlay-height) - var(--safe-top) - var(--safe-bottom) - 24px), 850px);
+  --dialog-gutter: min(var(--gutter), var(--overlay-width) / 4);
+  inset-block: calc(var(--overlay-top) + var(--safe-top)) calc(var(--overlay-bottom) + var(--safe-bottom));
+  width: min(480px, calc(var(--overlay-width) - 2 * var(--dialog-gutter)));
   max-height: var(--dialog-height);
   padding: 0;
   overflow: hidden;
@@ -258,12 +269,17 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
 .review dt { color: var(--muted); padding-right: 7px; font-size: .82rem; }
 .review ol { padding-left: 1.2em; }
 
-#app:has(.app-tabs) {
+#app:has(.app-shell) {
+  container: app / size;
+  height: var(--app-height);
+  min-height: 0;
+}
+.app-shell {
   --mobile-width: 520px;
   display: grid;
   grid-template: "view" minmax(0, 1fr) "quick" auto "tabs" auto / minmax(0, 1fr);
   min-height: 0;
-  height: min(100dvh, var(--tg-viewport-stable-height, 100dvh));
+  flex: 1;
 }
 .app-views {
   grid-area: view;
@@ -272,19 +288,14 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
   scroll-padding: 8px;
 }
 .app-tabs {
-  --tab-gap: 4px;
-  --tab-inset: 6px;
   --tab-height: 56px;
   grid-area: tabs;
-  position: relative;
-  isolation: isolate;
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: var(--tab-gap);
+  grid-template-columns: repeat(auto-fit, minmax(min(44px, 100%), 1fr));
+  gap: 4px;
   width: min(calc(100% - 2 * var(--gutter)), var(--mobile-width));
   margin: 6px auto var(--bottom-gap);
-  padding: var(--tab-inset);
+  padding: 6px;
   border-radius: 21px;
   background: linear-gradient(145deg, light-dark(#fcfaffdf, #292c55ee), light-dark(#e9e6f9ea, #151932ec));
   box-shadow: inset 0 0 0 1px var(--glass-line), inset 0 2px 6px #b7b1ff25, 0 8px 24px #06062535;
@@ -295,26 +306,17 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
   place-items: center;
   align-content: center;
   gap: 3px;
-  min-width: 44px;
+  min-width: 0;
   min-height: var(--tab-height);
   padding: 3px 1px;
   font-size: clamp(.67rem, 3.15vw, .81rem);
   color: var(--muted);
   border-radius: 15px;
 }
-.app-tabs button[aria-pressed="true"] { color: var(--ink); background: transparent; }
-.tab-highlight {
-  position: absolute;
-  z-index: -1;
-  inset: var(--tab-inset) auto auto var(--tab-inset);
-  width: calc((100% - 2 * var(--tab-inset) - (var(--tab-count) - 1) * var(--tab-gap)) / var(--tab-count));
-  height: var(--tab-height);
-  border-radius: 15px;
+.app-tabs button[aria-pressed="true"] {
+  color: var(--ink);
   background: var(--glass-active);
   box-shadow: inset 0 0 0 1px var(--glass-line), inset 1px 2px 5px var(--glass-shine);
-  transform: translateX(calc(var(--tab-index) * (100% + var(--tab-gap))));
-  transition: transform 280ms cubic-bezier(.2, .75, .2, 1);
-  pointer-events: none;
 }
 .agenda-quick-add {
   grid-area: quick;
@@ -332,20 +334,18 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
   .app-views :is(.content, .action-content) { --width: var(--mobile-width); }
 }
 
-@media (min-width: 850px) {
-  #app:has(.app-tabs) {
+@container app (width >= 850px) and (height > 285px) {
+  .app-shell {
     grid-template: "tabs view" minmax(0, 1fr) / clamp(184px, 17vw, 242px) minmax(0, 1fr);
   }
   .app-tabs {
-    --tab-inset: clamp(12px, 1.6vw, 22px);
-    --tab-gap: 8px;
-    --tab-top: var(--page-top);
-    grid-auto-flow: row;
-    grid-auto-rows: var(--tab-height);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
     align-content: start;
     width: auto;
     margin: 0;
-    padding-block: var(--tab-top) var(--bottom-gap);
+    overflow: auto;
+    padding: var(--page-top) clamp(12px, 1.6vw, 22px) var(--bottom-gap);
     border-right: 1px solid var(--line);
     border-radius: 0;
     background: light-dark(#fbfaff65, #0f122b80);
@@ -353,12 +353,20 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
     backdrop-filter: none;
   }
   .app-tabs button { grid-template-columns: auto minmax(0, 1fr); align-content: stretch; justify-items: start; gap: 11px; padding-inline: 14px; font-size: .99rem; }
-  .tab-highlight {
-    top: var(--tab-top);
-    width: calc(100% - 2 * var(--tab-inset));
-    transform: translateY(calc(var(--tab-index) * (100% + var(--tab-gap))));
-  }
   .agenda-quick-add { display: none; }
+}
+
+@container app (height <= 285px) {
+  .app-shell {
+    grid-template: "tabs" auto "quick" auto "view" auto / minmax(0, 1fr);
+    align-content: start;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding-block: var(--safe-top) var(--bottom-gap);
+  }
+  .app-tabs { margin-bottom: 6px; }
+  .app-views { overflow: visible; }
+  .app-views .content { --page-top: 12px; }
 }
 
 .profile-panel {
@@ -602,11 +610,9 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
 
 html:has(.day-sheet[open]) { overflow: hidden; }
 .day-sheet {
-  position: fixed;
-  inset: auto 0 var(--sheet-bottom, 0px);
+  inset-block: auto var(--overlay-bottom);
   margin: 0 auto;
-  width: min(100%, 520px);
-  max-width: 100%;
+  width: min(var(--overlay-width), 520px);
   max-height: none;
   border: 0;
   border-radius: 20px 20px 0 0;
@@ -616,8 +622,8 @@ html:has(.day-sheet[open]) { overflow: hidden; }
   overflow: hidden;
 }
 .day-sheet::backdrop { background: var(--backdrop); }
-.day-form { max-height: min(85dvh, calc(var(--sheet-height, 100dvh) - 12px)); display: flex; flex-direction: column; }
-.day-sheet-body { position: relative; overflow: auto; overscroll-behavior: contain; padding: 29px var(--gutter) 0; }
+.day-form { max-height: min(85dvh, calc(var(--overlay-height) - var(--safe-top) - 12px)); overflow: auto; overscroll-behavior: contain; }
+.day-sheet-body { position: relative; padding: 29px min(var(--gutter), 14%) 0; }
 .day-sheet-body::before {
   content: "";
   position: absolute;
@@ -654,7 +660,7 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .day-overnight { grid-column: 1 / -1; display: flex; min-height: 44px; align-items: center; gap: 8px; font-size: .9rem; }
 .day-more { width: 100%; margin: 0; padding-inline: 12px; text-align: left; background: var(--tint); border-radius: var(--radius); }
 .day-sheet-body .feedback:not(:empty) { margin-top: 8px; }
-.day-sheet-footer { flex: none; padding: 14px var(--gutter) var(--bottom-gap); }
+.day-sheet-footer { padding: 14px min(var(--gutter), 14%) var(--bottom-gap); }
 .day-sheet-footer .primary { width: 100%; }
 @media (hover: hover) {
   .week-day:not(:disabled):hover, .availability-row:hover { background: var(--field); }
@@ -946,7 +952,7 @@ html:has(.day-sheet[open]) { overflow: hidden; }
   .agenda-empty { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tab-highlight, .meeting-expand svg, .meeting-details { transition: none; }
+  .meeting-expand svg, .meeting-details { transition: none; }
   .edge-glint::after { animation: none; }
 }
 
