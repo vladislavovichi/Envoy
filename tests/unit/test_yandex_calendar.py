@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
 
+import aiohttp
 import pytest
+from aiohttp import web
 
 from envoy.app.personal_calendar import (
     CalendarSync,
@@ -76,6 +78,45 @@ async def test_calendars_without_free_busy_return_only_presence(mocker) -> None:
     assert await calendar.busy((busy, free)) == {busy}
     assert len(bodies) == 3
     assert all("calendar-data" not in request for request in bodies)
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "attempts"),
+    [(503, {}, 2), (503, {"Retry-After": "30"}, 1), (401, {}, 1)],
+)
+async def test_calendar_retries_only_temporary_report_failures(
+    aiohttp_server, mocker, status, headers, attempts
+) -> None:
+    reports = []
+
+    async def report(request):
+        reports.append(await request.text())
+        if len(reports) == 1:
+            return web.Response(status=status, headers=headers)
+        return web.Response(text=RAW_REPORT)
+
+    app = web.Application()
+    app.router.add_route("REPORT", "/", report)
+    endpoint = await aiohttp_server(app)
+    request = aiohttp.ClientSession.request
+
+    def local_report(client, method, _url, **kwargs):
+        return request(client, method, endpoint, **kwargs)
+
+    mocker.patch.object(aiohttp.ClientSession, "request", autospec=True, side_effect=local_report)
+    calendar = YandexCalendar(
+        "https://caldav.yandex.ru/calendars/user%40yandex.ru/events-default/",
+        "user@yandex.ru",
+        "app-password",
+    )
+    start = datetime(2027, 1, 1, 6, tzinfo=UTC)
+    if attempts == 2:
+        assert await calendar.busy((start,)) == {start}
+    else:
+        with pytest.raises(CalendarUnavailable):
+            await calendar.busy((start,))
+    assert len(reports) == attempts
+    assert len(set(reports)) == 1
 
 
 @pytest.mark.parametrize("fallback", [False, True])

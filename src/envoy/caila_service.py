@@ -3,7 +3,7 @@ import json
 import os
 import socket
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from fcntl import LOCK_EX, LOCK_NB, flock
 from pathlib import Path
 from time import monotonic
@@ -21,6 +21,7 @@ from envoy.llm.caila import (
     token_counts,
 )
 from envoy.llm.caila_traffic import CailaTraffic
+from envoy.llm.caila_upstream import CIRCUIT_OPEN, CailaCircuitOpen, CailaUpstream, caila_timeout
 from envoy.observability.logging import configure_logging
 from envoy.observability.metrics import (
     CAILA_BYTES,
@@ -42,14 +43,17 @@ def create_caila_app(
     traffic: CailaTraffic,
     *,
     timeout: float = 60,
+    providers: Iterable[str] = (),
     metrics_host: str = "127.0.0.1",
     metrics_port: int | None = None,
 ) -> web.Application:
     upstream_key = web.AppKey("upstream", aiohttp.ClientSession)
+    circuit = CailaUpstream(timeout)
+    provider_circuits = {provider: CailaUpstream(timeout) for provider in providers}
 
     async def upstream_session(app: web.Application) -> AsyncIterator[None]:
         async with aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=timeout),
+            timeout=caila_timeout(timeout),
             cookie_jar=aiohttp.DummyCookieJar(),
         ) as client:
             app[upstream_key] = client
@@ -85,7 +89,11 @@ def create_caila_app(
     async def complete(request: web.Request) -> web.Response:
         with observe("caila", "completion") as result:
             response = await forward(request)
-            result.outcome = http_outcome(response.status)
+            result.outcome = (
+                CIRCUIT_OPEN
+                if response.headers.get(CAILA_ERROR_HEADER) == CIRCUIT_OPEN
+                else http_outcome(response.status)
+            )
             return response
 
     async def forward(request: web.Request) -> web.Response:
@@ -97,19 +105,23 @@ def create_caila_app(
         response = None
         error = None
         try:
-            headers = caila_headers(api_key, request.headers.get(CAILA_PROVIDER_HEADER))
+            provider = request.headers.get(CAILA_PROVIDER_HEADER)
+            headers = caila_headers(api_key, provider)
             headers["Content-Type"] = "application/json"
-            async with request.app[upstream_key].post(
+            upstream_circuit = provider_circuits.get(provider, circuit) if provider else circuit
+            async with upstream_circuit.post(
+                request.app[upstream_key],
                 endpoint,
                 data=payload,
                 headers=headers,
-                allow_redirects=False,
             ) as upstream:
                 status = upstream.status
                 response = await upstream.read()
                 CAILA_BYTES.labels("response").inc(len(response))
                 if status == 200:
                     _record_usage(response)
+        except CailaCircuitOpen:
+            error = CIRCUIT_OPEN
         except TimeoutError:
             error = "timeout"
         except aiohttp.ClientError as exc:
@@ -124,8 +136,9 @@ def create_caila_app(
             error,
         )
         if error is not None:
+            error_status = {"timeout": 504, CIRCUIT_OPEN: 503}.get(error, 502)
             return web.Response(
-                status=504 if error == "timeout" else 502,
+                status=error_status,
                 headers={CAILA_ERROR_HEADER: error},
             )
         assert status is not None
@@ -178,6 +191,9 @@ def serve_caila() -> None:
                 settings.caila_endpoint,
                 key.get_secret_value(),
                 CAILA_TRAFFIC,
+                providers=(
+                    model.provider for model in settings.caila_models.values() if model.provider
+                ),
                 metrics_host=settings.metrics_host,
                 metrics_port=settings.caila_metrics_port,
             )

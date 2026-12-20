@@ -8,6 +8,7 @@ import aiohttp
 import structlog
 from pydantic import BaseModel, ValidationError
 
+from envoy.llm.caila_upstream import CIRCUIT_OPEN, CailaCircuitOpen, CailaUpstream, caila_timeout
 from envoy.llm.ports import LanguageModelError, StructuredRequest
 from envoy.observability.metrics import record_operation
 
@@ -113,12 +114,18 @@ class CailaLanguageModel:
         providers: Mapping[str, str | None] | None = None,
     ) -> None:
         self._api_key = api_key if socket_path is None else None
-        self._timeout = aiohttp.ClientTimeout(total=timeout)
+        self._timeout = caila_timeout(timeout)
         self._endpoint = endpoint if socket_path is None else f"http://localhost{CAILA_ROUTE}"
         self._socket_path = socket_path
         self._model = model
         self._select_model = select_model
         self._providers = dict(providers or {})
+        self._upstream = CailaUpstream(timeout) if socket_path is None else None
+        self._provider_upstreams = (
+            {provider: CailaUpstream(timeout) for provider in self._providers.values() if provider}
+            if self._upstream is not None
+            else {}
+        )
         self._session: aiohttp.ClientSession | None = None
 
     async def close(self) -> None:
@@ -127,7 +134,8 @@ class CailaLanguageModel:
 
     async def complete[T: BaseModel](self, request: StructuredRequest[T]) -> T:
         model = self._model if self._select_model is None else await self._select_model()
-        headers = caila_headers(self._api_key, self._providers.get(model))
+        provider = self._providers.get(model)
+        headers = caila_headers(self._api_key, provider)
         if self._session is None:
             connector = (
                 aiohttp.UnixConnector(path=self._socket_path)
@@ -168,9 +176,16 @@ class CailaLanguageModel:
         try:
             payload = aiohttp.payload.JsonPayload(body)
             request_bytes = payload.size
-            async with self._session.post(
-                self._endpoint, headers=headers, data=payload, allow_redirects=False
-            ) as response:
+            upstream = self._provider_upstreams.get(provider) if provider is not None else None
+            upstream = upstream or self._upstream
+            exchange = (
+                self._session.post(
+                    self._endpoint, headers=headers, data=payload, allow_redirects=False
+                )
+                if upstream is None
+                else upstream.post(self._session, self._endpoint, headers=headers, data=payload)
+            )
+            async with exchange as response:
                 status = response.status
                 raw_response = await response.read()
                 response_bytes = len(raw_response)
@@ -178,7 +193,9 @@ class CailaLanguageModel:
                 if self._socket_path is not None:
                     error = response.headers.get(CAILA_ERROR_HEADER)
             if status != 200:
-                if error is None:
+                if error == CIRCUIT_OPEN:
+                    outcome = CIRCUIT_OPEN
+                elif error is None:
                     outcome = "http_error"
                 else:
                     outcome = "timeout" if error == "timeout" else "transport_error"
@@ -198,6 +215,9 @@ class CailaLanguageModel:
                 raise LanguageModelError("Caila model output failed validation") from None
             outcome = "ok"
             return parsed
+        except CailaCircuitOpen:
+            outcome = error = CIRCUIT_OPEN
+            raise LanguageModelError("Caila is temporarily unavailable") from None
         except (aiohttp.ClientError, TimeoutError) as exc:
             outcome = "timeout" if isinstance(exc, TimeoutError) else "transport_error"
             error = type(exc).__name__

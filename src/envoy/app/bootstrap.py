@@ -156,6 +156,7 @@ class QueuedSender:
                 reply_markup=reply_markup,
                 entities=entities or heading_entities(text),
             ),
+            replay_safe=True,
         )
 
 

@@ -5,7 +5,12 @@ import pytest
 
 from envoy.domain.telegram import SentMessage
 from envoy.ports.clock import SystemClock
-from envoy.telegram.outbound import OutboundQueue, RetryAfter
+from envoy.telegram.outbound import (
+    OutboundQueue,
+    RetryAfter,
+    TelegramConnectError,
+    TransientSendError,
+)
 from envoy.telegram.ports import MessageSender
 
 
@@ -45,8 +50,8 @@ async def test_rate_not_exceeded(sender, limit: str) -> None:
     assert time.monotonic() - started >= 0.055
 
 
-@pytest.mark.parametrize("seconds", [0, -100, 1e12, 0.005])
-async def test_retry_after_is_bounded_then_succeeds(sender, seconds: float) -> None:
+@pytest.mark.parametrize("seconds", [0, -100, 0.005])
+async def test_retry_after_waits_before_resending(sender, seconds: float) -> None:
     sender.send_message.side_effect = [RetryAfter(seconds), SentMessage(2, 1, "hi")]
     queue = queue_for(sender)
     started = time.monotonic()
@@ -57,7 +62,38 @@ async def test_retry_after_is_bounded_then_succeeds(sender, seconds: float) -> N
     assert sender.send_message.await_count == 2
     assert 0.001 <= elapsed < 1
     if seconds > 0:
-        assert elapsed >= min(seconds, 0.01) * 0.9
+        assert elapsed >= seconds * 0.9
+
+
+async def test_retry_after_outside_budget_is_returned_without_resending(sender) -> None:
+    sender.send_message.side_effect = RetryAfter(60)
+    queue = queue_for(sender)
+    with pytest.raises(RetryAfter, match="rate limit"):
+        await queue.submit(1, "hi")
+    await queue.close()
+    assert sender.send_message.await_count == 1
+
+
+@pytest.mark.parametrize("error", [TelegramConnectError, TransientSendError])
+async def test_send_only_retries_transport_errors_that_prevented_sending(sender, error) -> None:
+    sender.send_message.side_effect = [error(), SentMessage(2, 1, "hi")]
+    queue = queue_for(sender)
+    if error is TelegramConnectError:
+        assert (await queue.submit(1, "hi")).message_id == 2
+        assert sender.send_message.await_count == 2
+    else:
+        with pytest.raises(TransientSendError):
+            await queue.submit(1, "hi")
+        assert sender.send_message.await_count == 1
+    await queue.close()
+
+
+async def test_replay_safe_edit_retries_unconfirmed_transport_error(sender, mocker) -> None:
+    queue = queue_for(sender)
+    edit = mocker.AsyncMock(side_effect=[TransientSendError(), None])
+    await queue.call(1, edit, replay_safe=True)
+    await queue.close()
+    assert edit.await_count == 2
 
 
 async def test_gives_up_after_five_attempts_and_raises(sender) -> None:
