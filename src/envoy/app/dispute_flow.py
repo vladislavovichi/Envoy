@@ -36,13 +36,13 @@ CHOICES: dict[str, Outcome] = {
     "c": "favor_counterpart",
     "b": "refund_both",
 }
-UNKNOWN_CLAIM = "Эта ссылка на компенсацию недействительна."
+UNKNOWN_CLAIM = "Ссылка на компенсацию недействительна."
 CLAIM_REPLIES = {
     "sent": "Подарок отправлен в качестве компенсации. Залог не возвращается.",
     "skipped": "Подходящего подарка нет. Компенсация недоступна.",
     "failed": "Не удалось отправить подарок. Откройте /paysupport, чтобы связаться с поддержкой.",
 }
-CLAIM_PENDING = "Заявка принята. Откройте эту ссылку позже, чтобы проверить отправку подарка."
+CLAIM_PENDING = "Заявка принята. Откройте ссылку позже, чтобы проверить статус подарка."
 
 type VerdictListener = Callable[[DisputeCase], Awaitable[None]]
 
@@ -55,7 +55,9 @@ class Arbiter(Protocol):
 
 def _summary(report: BundleReport) -> str:
     if report.verified:
-        return f"проверена: раскрыто сообщений {report.disclosed}, скрыто записей {report.withheld}"
+        return (
+            f"проверена · раскрыто сообщений {report.disclosed} · скрыто записей {report.withheld}"
+        )
     problems = list(report.problems)
     if not report.chain_ok:
         problems.append("broken_chain")
@@ -77,16 +79,16 @@ class AdminArbiter:
         if self._admin is None:
             logger.warning("dispute_without_arbiter", sid=str(case.sid))
             return
-        who = "наш владелец" if case.opened_by_me else "собеседник"
+        who = "владелец Envoy" if case.opened_by_me else "собеседник"
         peer = "ещё не получена" if case.peer_report is None else _summary(case.peer_report)
         text = "\n".join(
             [
                 f"Решение по спору\n\nСделка {case.sid.hex}\nСпор открыл {who}.",
                 f"Условия — {case.terms}",
-                f"Наша выгрузка журнала {_summary(case.own_report)}",
-                f"Выгрузка собеседника {peer}",
+                f"Выгрузка журнала владельца · {_summary(case.own_report)}",
+                f"Выгрузка журнала собеседника · {peer}",
                 f"Примите решение до {case.deadline:%d.%m.%Y %H:%M} UTC. Затем залог вернётся.",
-                "Решение касается только залога нашего владельца.",
+                "Это решение касается залога владельца Envoy.",
             ]
         )
         data = f"{ARBITER_PREFIX}{{}}:{case.sid.hex}"
@@ -246,7 +248,7 @@ class DisputeFlow:
                     )
                 case = await self._repo.save(case)
         await self._enforce(case)
-        return "Решение принято" if first else "Уже решено"
+        return "Решение принято" if first else "Решение уже принято"
 
     async def _enforce(self, case: DisputeCase) -> None:
         if self._deposits is not None:
@@ -271,7 +273,7 @@ class DisputeFlow:
                 return UNKNOWN_CLAIM
             record = await self._deposits.get(case.sid, case.owner_user)
             if record is None:
-                return "Залога по этой сделке не было, поэтому компенсации нет."
+                return "Компенсация доступна только для сделок с залогом."
             if case.claimed_by is None:
                 case = await self._repo.save(replace(case, claimed_by=user_id))
         record = await self._deposits.claim(case.sid, case.owner_user, user_id)

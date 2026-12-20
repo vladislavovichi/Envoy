@@ -52,7 +52,7 @@ async def test_agreement_notifies_owner_once_and_ignores_unrelated_checklists() 
     view = await harness.view()
     assert view.state is SessionState.AGREED
     assert not view.commitments_done
-    assert sum(text.startswith("Сделка согласована") for text in harness.to_owner()) == 1
+    assert sum(text.startswith("Встреча согласована") for text in harness.to_owner()) == 1
 
 
 async def test_owner_and_counterpart_marks_map_to_parties() -> None:
@@ -143,7 +143,7 @@ async def test_agreement_and_reminder_arrive_in_main_private_chat():
     await harness.run_due_jobs()
     await harness.pipeline.processor.resume(await harness.session())
     await harness.run_due_jobs()
-    for prefix in ("Сделка согласована", "Напоминание о встрече"):
+    for prefix in ("Встреча согласована", "Напоминание о встрече"):
         notices = [
             r
             for r in harness.transport.sent

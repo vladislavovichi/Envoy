@@ -143,7 +143,7 @@ async def test_a_second_press_does_not_change_the_verdict() -> None:
     world = await disputed()
     await world.decide(world.b, "o")
     await world.settle()
-    assert await world.decide(world.b, "c") == "Уже решено"
+    assert await world.decide(world.b, "c") == "Решение уже принято"
     assert await deposit_state(world, world.b) is DepositState.REFUNDED
     events = await world.b.journal.events(world.sid)
     assert len([event for event in events if isinstance(event, ArbiterDecided)]) == 1
@@ -201,7 +201,8 @@ async def test_a_new_counterpart_is_announced_as_new() -> None:
     world = await executed()
     for operator in (world.a, world.b):
         assert any(
-            "репутация агента собеседника — новый собеседник" in t for t in notices(world, operator)
+            "Репутация агента собеседника · новый собеседник · сделок пока нет" in t
+            for t in notices(world, operator)
         )
 
 
@@ -213,9 +214,9 @@ async def test_an_upheld_complaint_counts_as_a_breach_for_the_next_deal() -> Non
     from tests.support.dispute_operators import BOOKS
 
     peer = agent_counterpart(world.a.agent.public().to_bytes())
-    assert (await BOOKS[world.b.bot_id].describe(peer)).startswith("исполнено 0, сорвано 1")
+    assert (await BOOKS[world.b.bot_id].describe(peer)).startswith("выполнено 0 · сорвано 1")
     own = agent_counterpart(world.b.agent.public().to_bytes())
-    assert (await BOOKS[world.a.bot_id].describe(own)).startswith("новый")
+    assert (await BOOKS[world.a.bot_id].describe(own)).startswith("новый собеседник")
 
 
 async def test_confirming_the_counterpart_counts_as_fulfilled() -> None:
@@ -226,7 +227,7 @@ async def test_confirming_the_counterpart_counts_as_fulfilled() -> None:
     from tests.support.dispute_operators import BOOKS
 
     peer = agent_counterpart(world.b.agent.public().to_bytes())
-    assert (await BOOKS[world.a.bot_id].describe(peer)).startswith("исполнено 1, сорвано 0")
+    assert (await BOOKS[world.a.bot_id].describe(peer)).startswith("выполнено 1 · сорвано 0")
 
 
 async def test_the_arbiter_card_shows_the_counterpart_reputation() -> None:

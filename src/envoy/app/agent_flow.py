@@ -38,6 +38,7 @@ from envoy.app.meeting_details import offer_minutes, with_meeting_duration
 from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
 from envoy.app.ports import SessionRepository
 from envoy.app.psi_flow import PrivacyNegotiation, PsiVerdict, free_slots, slot_issue
+from envoy.app.renderer import TemplateRenderer
 from envoy.app.reputation import ReputationBook, agent_counterpart
 from envoy.crypto.keys import PublicKey, SigningKey
 from envoy.domain.events import (
@@ -188,6 +189,13 @@ VERDICTS = {
     "favor_counterpart": "в пользу собеседника",
     "refund_both": "залог вернуть",
 }
+AGENT_ALERTS = {
+    "revoke_too_late": "Договорённость подтверждена до получения отмены.",
+    "decision_overdue": "Агент не подтвердил решение вовремя. Envoy запросит ответ ещё раз.",
+    "revoked_after_commit": "Участник отозвал подтверждение. По договорённости открыт спор.",
+    "peer_dispute": "Собеседник открыл спор.",
+    "conflicting_decision": "Агенты получили разные решения. По договорённости открыт спор.",
+}
 DEPOSIT_NOTICE = f"Залог удерживает Envoy. {GIFT_WARNING}"
 DEPOSIT_STATUS = {
     DepositState.RESERVED: "ожидает оплаты",
@@ -257,6 +265,7 @@ class AgentFlow:
         calendar_links: CalendarLinks | None = None,
         meeting_bookings: MeetingBookings | None = None,
         choose_meeting_offer: MeetingOfferChoice | None = None,
+        renderer: TemplateRenderer | None = None,
     ) -> None:
         self._repo = repo
         self._registry = registry
@@ -287,6 +296,7 @@ class AgentFlow:
         self._calendar_links = calendar_links
         self._meeting_bookings = meeting_bookings
         self._choose_meeting_offer = choose_meeting_offer
+        self._renderer = renderer if renderer is not None else TemplateRenderer("UTC")
         self._locks = SessionLocks()
         self._compiled: dict[MandateId, CompiledMandate] = {}
         self._key_alerts: set[tuple[int, bytes]] = set()
@@ -527,7 +537,9 @@ class AgentFlow:
             case OpenChecklist(hash=hash):
                 self._open_checklist(step, hash)
             case Escalate(reason=reason):
-                step.notices.append((f"Envoy: переговоры с агентом — {reason}.", None))
+                step.notices.append(
+                    (AGENT_ALERTS.get(reason, "Переговоры требуют внимания."), None)
+                )
 
     def _send_effect(self, step: Step, send: Send) -> None:
         session = step.session
@@ -576,8 +588,11 @@ class AgentFlow:
         items = tuple(commitment.text for commitment in plan)
         if step.view.state is SessionState.AGREED:
             self._journal_event(step, ChecklistOpened(items=items))
-        terms = ", ".join(f"{issue}: {value}" for issue, value in sorted(offer.values.items()))
-        lines = [f"Сделка с агентом закреплена\n\n{terms}", *(f"• {item}" for item in items)]
+        terms = self._renderer.terms(offer.values)
+        lines = [
+            f"Договорённость с агентом подтверждена\n\n{terms}",
+            *(f"• {item}" for item in items),
+        ]
         buttons = []
         data = f"{CALLBACK_PREFIX}{{}}:{step.session.id.hex}:0"
         if step.session.deposit_opened:
@@ -607,14 +622,14 @@ class AgentFlow:
         self, peer_bot_id: int, owner: OwnerId, *, peer_username: str | None = None
     ) -> SessionId:
         if owner != self._owner:
-            raise PermissionError("Agent bot serves a different owner")
+            raise PermissionError("Этот агент подключён к другому аккаунту")
         now = self._clock.now()
         own = await self._delegation(now)
         if own is None:
-            raise PermissionError("No valid owner delegation for the active mandate")
+            raise PermissionError("Разрешите агенту вести переговоры по действующим условиям")
         delegation, stored = own
         if await self._pair_full(peer_bot_id, now):
-            raise PermissionError("Too many concurrent sessions with this agent")
+            raise PermissionError("Достигнут лимит активных переговоров с этим агентом")
         sid = SessionId(self._new_id())
         session = AgentSession(
             id=sid,
@@ -816,8 +831,7 @@ class AgentFlow:
         self._announce_capabilities(step)
         step.notices.append(
             (
-                f"Envoy: агент бота {update.from_bot_id} начал переговоры "
-                "от имени своего владельца.",
+                f"Агент {update.from_bot_id} начал переговоры от имени своего владельца.",
                 None,
             )
         )
@@ -919,7 +933,7 @@ class AgentFlow:
         self._announce_capabilities(step)
         step.notices.append(
             (
-                f"Envoy: агент собеседника из чата {record.counterpart_chat_id} подключился "
+                f"Агент собеседника из чата {record.counterpart_chat_id} подключился "
                 "к переговорам. История и условия сохранены.",
                 None,
             )
@@ -944,7 +958,7 @@ class AgentFlow:
             timers=MappingProxyType({}),
             outbox=(),
         )
-        text = "Агент не ответил вовремя. Продолжим переговоры здесь."
+        text = "Агент не ответил вовремя. Можем продолжить в этом чате."
         try:
             await self._sender.send_message(
                 session.human_chat, text, business_connection_id=session.human_connection
@@ -960,8 +974,8 @@ class AgentFlow:
         self._key_alerts.add((bot_id, presented))
         fingerprint = PublicKey.from_bytes(presented).fingerprint()
         text = (
-            f"Envoy: агент бота {bot_id} предъявил новый ключ {fingerprint} без доказательства "
-            "смены. Сверьте отпечаток по независимому каналу, прежде чем начать переговоры."
+            f"У агента {bot_id} новый ключ {fingerprint}. Смена ключа не подтверждена. "
+            "Сверьте отпечаток по независимому каналу, прежде чем начать переговоры."
         )
         try:
             await self._sender.send_message(self._owner_user, text)
@@ -1573,7 +1587,7 @@ class AgentFlow:
         if record.deposit.state is DepositState.HELD:
             self._apply(step, LocalReady(offer.hash()))
         else:
-            step.notices.append((f"Envoy: внесите залог {terms.amount}. {DEPOSIT_NOTICE}", None))
+            step.notices.append((f"Внесите залог в размере {terms.amount}. {DEPOSIT_NOTICE}", None))
 
     async def on_deposit(self, record: DepositRecord) -> None:
         if record.deposit.payer != self._owner_user:
@@ -1632,7 +1646,7 @@ class AgentFlow:
         if len(parts) > MAX_PARTS:
             logger.error("dispute_bundle_too_large", sid=str(session.id), parts=len(parts))
             step.notices.append(
-                ("Envoy: выгрузка журнала слишком велика и не отправлена собеседнику.", None)
+                ("Не удалось отправить журнал собеседнику. Файл слишком большой.", None)
             )
             return report
         header = {
@@ -1658,7 +1672,7 @@ class AgentFlow:
         if self._reputation is None or not step.session.peer_agent_key:
             return
         summary = await self._reputation.describe(agent_counterpart(step.session.peer_agent_key))
-        step.notices.append((f"Envoy: репутация агента собеседника — {summary}.", None))
+        step.notices.append((f"Репутация агента собеседника · {summary}", None))
 
     async def _note(self, session: AgentSession, kind: ReputationKind) -> None:
         if self._reputation is not None and session.peer_agent_key:
@@ -1671,7 +1685,7 @@ class AgentFlow:
         agreed = session.state.agreed
         assert agreed is not None
         offer = session.offers[agreed]
-        terms = ", ".join(f"{issue}: {value}" for issue, value in sorted(offer.values.items()))
+        terms = self._renderer.terms(offer.values)
         if self._reputation is not None:
             peer = await self._reputation.describe(agent_counterpart(session.peer_agent_key))
             terms = f"{terms}\nРепутация собеседника: {peer}"
@@ -1745,9 +1759,9 @@ class AgentFlow:
         link = f"https://t.me/{body.bot_username}?start=claim_{body.token}"
         step.notices.append(
             (
-                "Envoy: арбитр оператора собеседника решил спор в вашу пользу. Чтобы получить "
-                f"подарок, откройте ссылку на бота собеседника: {link} Это компенсация подарком, "
-                "а не деньги. Не сообщайте этому боту реквизиты и коды.",
+                "Арбитр на стороне собеседника решил спор в вашу пользу.\n\n"
+                f"Откройте бота собеседника, чтобы получить подарок.\n{link}\n\n"
+                "Компенсация доступна только в виде подарка. Не сообщайте боту реквизиты и коды.",
                 None,
             )
         )
@@ -1768,7 +1782,7 @@ class AgentFlow:
             )
             self._apply(step, Resolved())
             step.session = replace(step.session, verdict_applied=True)
-            step.notices.append((f"Envoy: арбитр решил спор — {VERDICTS[case.outcome]}.", None))
+            step.notices.append((f"Решение по спору · {VERDICTS[case.outcome]}", None))
             await self._send_claim(step, case)
             await self._persist(step, base, None)
             if case.outcome != "favor_counterpart":
@@ -1832,7 +1846,7 @@ class AgentFlow:
                 ),
             )
         step.session = replace(step.session, pending=PendingOwner(cause, kind, offer.hash()))
-        terms = ", ".join(f"{issue}: {value}" for issue, value in sorted(offer.values.items()))
+        terms = self._renderer.terms(offer.values)
         if step.compiled.template == "meeting":
             minutes = offer_minutes(offer)
             if minutes is not None:
@@ -1842,7 +1856,7 @@ class AgentFlow:
         data = f"{CALLBACK_PREFIX}{{}}:{step.session.id.hex}:{cause}"
         step.notices.append(
             (
-                f"Решение по сделке с агентом\n\n{terms}",
+                f"Подтвердите договорённость с агентом\n\n{terms}",
                 ReplyMarkup(
                     (
                         (
@@ -1926,7 +1940,7 @@ class AgentFlow:
         arguments = " ".join((update.text or "").split()[1:])
         target = fullmatch(r"([0-9]{1,16})(?: @([A-Za-z0-9_]{5,32}))?", arguments)
         if target is None or int(target[1]) == 0:
-            reply = "Формат команды — /agent <ID бота> @username"
+            reply = "Отправьте /agent <ID бота>. При необходимости добавьте @username агента."
         else:
             try:
                 await self.open(
@@ -1935,7 +1949,7 @@ class AgentFlow:
             except PermissionError as error:
                 reply = f"Не удалось начать переговоры с агентом: {error}."
             else:
-                reply = "Переговоры с агентом запущены."
+                reply = "Переговоры с агентом начались."
         try:
             await self._sender.send_message(update.chat_id, reply)
         except SendRejected:

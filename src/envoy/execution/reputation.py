@@ -61,9 +61,9 @@ class DecayingCounters:
 
 def describe(score: ReputationScore) -> str:
     if not score.known:
-        return "новый собеседник, сделок с ним не было"
+        return "новый собеседник · сделок пока нет"
     fulfilled, breached, disputed = score.counts
     return (
-        f"исполнено {fulfilled}, сорвано {breached}, спорных {disputed}; "
-        f"оценка {score.value:.2f} из 1 с учётом давности"
+        f"выполнено {fulfilled} · сорвано {breached} · оспорено {disputed}\n"
+        f"оценка с учётом давности · {score.value:.2f} из 1"
     )

@@ -45,7 +45,7 @@ async def test_the_invoice_is_in_stars_and_carries_the_gift_warning(stars) -> No
     assert sent[0].get("provider_token", "") == ""
     assert sent[0]["payload"] == charge_id
     assert "подарок" in sent[0]["description"]
-    assert "не возврат суммы залога" in sent[0]["description"]
+    assert "Сумма залога не возвращается" in sent[0]["description"]
 
 
 async def test_an_invoice_without_the_warning_is_never_sent(stars) -> None:

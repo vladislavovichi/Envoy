@@ -51,7 +51,7 @@ async def test_resolved_escalation_sends_nothing_new() -> None:
     assert transport.sent == []
     rendered = text.renderer.owner_escalation(card("timeout"))
     assert rendered.markup() is None
-    assert "время истекло" in rendered.text
+    assert "срок подтверждения истёк" in rendered.text
 
 
 async def test_dashboard_in_text_mode_keeps_phase1_notices_only() -> None:

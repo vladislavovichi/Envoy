@@ -779,7 +779,10 @@ class OwnerApi:
         entry = self._grafana_tickets.pop(request.headers.get("X-Envoy-Grafana-Ticket", ""), None)
         if entry is None or entry[1] <= self._clock.now():
             raise web.HTTPUnauthorized(
-                text="Ссылка истекла или уже использована. Откройте Grafana из Mini App снова.",
+                text=(
+                    "Ссылка просрочена или уже использована. "
+                    "Вернитесь в Mini App и снова откройте Grafana."
+                ),
                 headers=GRAFANA_LOGIN_HEADERS,
             )
         user_id, _ = entry

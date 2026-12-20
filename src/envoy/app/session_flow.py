@@ -163,20 +163,20 @@ class SessionFlow:
         if record is None:
             active = await steps.sessions.find_active(connection.id, chat_id)
             if active is not None:
-                await steps.notify_owner(active, "В этом чате уже идут переговоры.")
+                await steps.notify_owner(active, "Envoy уже согласовывает встречу в этом чате.")
                 return active.id
             stored = await steps.mandates.active(owner)
             if stored is None:
                 if self._miniapp_url is None:
                     await steps.sender.send_message(
                         connection.user_chat_id,
-                        "Сначала задайте условия встречи. Напишите здесь, когда и где вам удобно, "
-                        "и сохраните карточку. Затем отправьте /envoy в чате с собеседником.",
+                        "Напишите здесь, когда и где вам удобно встретиться. "
+                        "Сохраните условия, затем отправьте /envoy в чате с собеседником.",
                     )
                 else:
                     text = (
                         "Сначала задайте условия встречи\n\n"
-                        "Сохраните время и место в Mini App. "
+                        "Задайте и сохраните время и место в Mini App. "
                         "Затем отправьте /envoy в чате с собеседником."
                     )
                     await steps.sender.send_message(
@@ -191,12 +191,12 @@ class SessionFlow:
                 and await steps.sessions.count_active(owner) >= active_limit
             ):
                 if active_limit == 0:
-                    text = "Новые переговоры пока недоступны на вашем тарифе."
+                    text = "Ваш тариф не позволяет начать новые переговоры."
                 else:
                     title = (
-                        "Одна активная встреча уже в работе"
+                        "У вас уже есть активная встреча"
                         if active_limit == 1
-                        else f"Достигнут лимит активных встреч ({active_limit})"
+                        else f"Лимит активных встреч достигнут · {active_limit}"
                     )
                     text = f"{title}\n\nЗавершите текущую встречу или отправьте /stop в её чате."
                 await steps.sender.send_message(
@@ -229,7 +229,7 @@ class SessionFlow:
             if not calendar_mandate.constraints.mask().any():
                 await steps.sender.send_message(
                     connection.user_chat_id,
-                    "Нет свободных вариантов для встречи. Укажите новое время.",
+                    "Доступных вариантов времени больше нет. Обновите условия встречи.",
                 )
                 return None
             try:
@@ -380,8 +380,8 @@ class SessionFlow:
 
     async def _announce(self, record: SessionRecord) -> None:
         text = (
-            "Переговоры начались\n\n"
-            "Я спрошу, когда и где удобно собеседнику. Если понадобится ваше решение, напишу сюда."
+            "Согласование началось\n\n"
+            "Envoy обсудит варианты с собеседником и напишет сюда, если понадобится ваше решение."
         )
         if record.topic_id is not None:
             link = topic_link(await self._identity.bot_username(), record.topic_id)
@@ -564,9 +564,7 @@ class SessionFlow:
         elif decided.kind == "reject_session" and ctx.view.state is not SessionState.CLOSED:
             outcome = Outcome.expired if decided.reason in CLOSING_REASONS else Outcome.rejected
             await self._steps.close(ctx, outcome, decided.reason or "rejected")
-            await self._steps.notify_owner(
-                ctx.record, "Встречу согласовать не удалось. Переговоры завершены."
-            )
+            await self._steps.notify_owner(ctx.record, "Переговоры завершились без договорённости.")
 
     async def flush_undelivered(self, record: SessionRecord) -> None:
         ctx = await self._steps.load(record)
@@ -934,7 +932,7 @@ class SessionFlow:
                     ctx = await self._steps.load(record)
                 else:
                     await self._steps.close(ctx, Outcome.rejected, "owner_stopped")
-                    await self._steps.notify_owner(record, "Переговоры остановлены.")
+                    await self._steps.notify_owner(record, "Согласование остановлено.")
                 await self._presenter.refresh(ctx)
 
     async def _find_pending(self, user_id: int, cause: int) -> SessionContext | None:
@@ -1025,7 +1023,7 @@ class SessionFlow:
             case "expired":
                 text = "Время на решение истекло"
             case "calendar_unavailable":
-                text = "Подтвердить встречу пока не удалось. Проверьте календарь."
+                text = "Не удалось подтвердить встречу. Проверьте календарь."
             case _:
                 text = "Решение уже не требуется"
         await self._answerer.answer_callback(update.callback_id, text)
@@ -1055,7 +1053,7 @@ class SessionFlow:
                 elif ctx.view.state in (SessionState.NEGOTIATING, SessionState.PENDING_OWNER):
                     await self._steps.close(ctx, Outcome.expired, "session_deadline")
                     await self._steps.notify_owner(
-                        record, "Переговоры завершились по сроку. Встречу не согласовали."
+                        record, "Срок согласования истёк. Встреча не назначена."
                     )
             case "commitment_reminder":
                 await self._execution.on_reminder(

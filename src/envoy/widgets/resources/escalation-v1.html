@@ -26,9 +26,9 @@ button:disabled{opacity:var(--tg-button-disabled-opacity,.5)}
 <script>
 (function(){
 var W=window.TelegramWidget,R=-1,D=null,busy=false,ticks=0,unlock=0;
-var O={approved:"Одобрено",declined:"Отклонено",timeout:"Время истекло — отклонено"};
-var A={ok:"Решение принято",stale:"Решение уже не требуется",expired:"Время на решение истекло",no:"Действие недоступно",wait:"Решение обрабатывается…",error:"Не удалось обработать, попробуйте ещё раз"};
-var E={BUSY:"Предыдущее решение ещё обрабатывается",TIMEOUT:"Ответ не пришёл. Попробуйте ещё раз.",RATE_LIMITED:"Подождите немного и повторите",NOT_ALLOWED:"Действие недоступно здесь"};
+var O={approved:"Одобрено",declined:"Отклонено",timeout:"Срок подтверждения истёк"};
+var A={ok:"Решение принято",stale:"Решение уже не требуется",expired:"Срок подтверждения истёк",no:"Действие недоступно",wait:"Решение обрабатывается…",error:"Не удалось сохранить решение. Попробуйте ещё раз."};
+var E={BUSY:"Предыдущее решение ещё обрабатывается",TIMEOUT:"Ответ не пришёл. Попробуйте ещё раз.",RATE_LIMITED:"Подождите немного и попробуйте ещё раз.",NOT_ALLOWED:"Действие недоступно здесь"};
 function $(i){return document.getElementById(i)}
 function clock(){return typeof Date==="function"&&typeof Date.now==="function"}
 function left(){
@@ -57,13 +57,13 @@ if(d.outcome!=="pending"){busy=false;msg("")}
 sync()}
 function send(k){
 if(busy||!D||D.outcome!=="pending"||left()<=0)return;
-busy=true;sync();msg("Отправляю…");
+busy=true;sync();msg("Отправляем решение…");
 var keep=function(){unlock=setTimeout(function(){busy=false;sync()},15000)};
 try{W.request(k+":"+D.cause).then(function(a){
 var r=a&&a.result;msg(A[r]||"");
 if(r==="ok"||r==="wait")keep();else busy=false;sync()},function(e){
-busy=false;msg(E[e&&e.code]||"Не удалось отправить");sync()})}
-catch(e){busy=false;msg("Не удалось отправить");sync()}}
+busy=false;msg(E[e&&e.code]||"Не удалось отправить решение. Попробуйте ещё раз.");sync()})}
+catch(e){busy=false;msg("Не удалось отправить решение. Попробуйте ещё раз.");sync()}}
 $("a").onclick=function(){send("a")};
 $("d").onclick=function(){send("d")};
 setInterval(function(){ticks++;sync()},1000);

@@ -20,7 +20,7 @@ logger = structlog.get_logger()
 HUMAN = "human"
 AGENT_PREFIX = "agent:"
 CARD_TEXT = (
-    "Envoy — ИИ-агент для согласования встреч от имени владельца аккаунта. "
+    "Envoy — ИИ-агент, который согласовывает встречи от имени владельца. "
     "Итог подтверждает человек."
 )
 
@@ -187,8 +187,9 @@ class InvitationFlow:
         token = await self.issue(record.id, record.counterpart_chat_id, record.deadline)
         link = await self.link(token)
         text = (
-            f"{CARD_TEXT} Если у вас есть свой агент, передайте ему ссылку. "
-            f"В личном чате с Envoy отправьте /authorize <ID бота>.\n\n{link}"
+            f"{CARD_TEXT} Если у вас есть свой агент, перешлите ему ссылку. "
+            "Чтобы дать агенту разрешение, отправьте /authorize <ID бота> в чате с Envoy."
+            f"\n\n{link}"
         )
         try:
             await self._sender.send_message(
@@ -204,7 +205,7 @@ class InvitationFlow:
             "type": "article",
             "id": query_id[:64] or "envoy",
             "title": "Envoy — ИИ-агент",
-            "description": "Согласование встреч от имени владельца",
+            "description": "Помощник для согласования встреч",
         }
         if rich:
             card["input_message_content"] = {
@@ -248,7 +249,7 @@ class InvitationFlow:
         command = parts[0] if parts else ""
         if command == "/authorize" and len(parts) == 2 and parts[1].isdigit():
             await self._repo.authorize(update.user_id, int(parts[1]))
-            reply = f"Агент-бот {parts[1]} может продолжить переговоры от вашего имени."
+            reply = f"Агент {parts[1]} может продолжить переговоры от вашего имени."
         elif command == "/start" and len(parts) == 2:
             try:
                 await self.claim_human(parts[1], update.user_id)
@@ -262,7 +263,7 @@ class InvitationFlow:
                     "Приглашение недействительно. Попросите новое.",
                 )
             else:
-                reply = "Вернитесь в исходный чат, чтобы продолжить переговоры."
+                reply = "Вернитесь в чат с собеседником, чтобы продолжить переговоры."
         else:
             reply = f"{CARD_TEXT} {await self.link()}"
         try:

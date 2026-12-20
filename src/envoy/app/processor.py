@@ -654,15 +654,15 @@ class UpdateProcessor:
         record = await self._sessions.find_active(connection.id, chat_id)
         if record is not None:
             if record.agreed_at is not None:
-                return "Встреча уже согласована. Её можно отменить в карточке встречи.", None
+                return "Встреча согласована. Чтобы отменить её, откройте карточку встречи.", None
             return "Envoy согласовывает встречу.", record.id.hex
         if self._shared_meetings is not None:
             cause = await self._shared_meetings.pending_cause(connection.owner_user_id, chat_id)
             if cause is not None:
                 return "Envoy согласовывает встречу.", f"p{cause}"
         if await self._window.is_open(connection.id, chat_id):
-            return "Envoy может начать согласование в выбранной переписке.", ""
-        return "Чтобы начать согласование, нужно новое сообщение от собеседника.", None
+            return "Всё готово к согласованию встречи в этом чате.", ""
+        return "Попросите собеседника отправить новое сообщение, чтобы начать согласование.", None
 
     async def _business_chat_panel(
         self,
@@ -680,8 +680,8 @@ class UpdateProcessor:
         button = None
         if connection is None or chat_id == user_id:
             status = (
-                "Проверьте, что Envoy подключён к этой переписке и может отвечать. "
-                "Для первого запуска нужно сообщение от собеседника."
+                "Проверьте, подключён ли Envoy к этому чату и разрешено ли ему отвечать. "
+                "Чтобы начать, дождитесь сообщения собеседника."
             )
         else:
             username = await self._connections.chat_username(connection.id, chat_id)

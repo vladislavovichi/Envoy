@@ -25,29 +25,26 @@ from envoy.telegram.ports import CallbackAnswerer, MessageEditor, MessageSender,
 
 ONBOARDING = (
     "Добро пожаловать в Envoy\n\n"
-    "Вы выбираете удобные время и место. Envoy договаривается о встрече в Telegram.\n\n"
+    "Envoy помогает договориться о встрече в Telegram.\n\n"
     "1. Напишите, когда и где вам удобно. Проверьте и сохраните условия.\n"
     "2. Добавьте Envoy через настройки Telegram для бизнеса → Чат-боты.\n"
-    "3. Отправьте /envoy в чате с собеседником. Чтобы остановить переговоры, отправьте /stop.\n\n"
-    "Модель доверия\n"
-    "Собеседник видит варианты, которые предлагает Envoy. Оператор хранит данные переговоров. "
-    "Когда понадобится ваше решение, я напишу сюда."
+    "3. Отправьте /envoy в чате с собеседником. Для остановки отправьте /stop.\n\n"
+    "Конфиденциальность\n"
+    "Собеседник видит варианты, которые предлагает Envoy. Данные переговоров хранит оператор Envoy."
+    "\n\nЕсли понадобится ваше решение, Envoy напишет сюда."
 )
 UNSUPPORTED = "Envoy помогает договариваться о встречах. Напишите, когда и где вам удобно."
-NOT_PARSED = "Не удалось определить условия встречи. Напишите удобное время и место."
-MISSING_TIME = (
-    "Место понял. В какой день и во сколько вам удобно встретиться? "
-    "Можно ответить отдельным сообщением."
-)
-MISSING_PLACE = "Время понял. Где вам удобно встретиться? " "Можно ответить отдельным сообщением."
+NOT_PARSED = "Не удалось разобрать время и место. Напишите, когда и где вам удобно встретиться."
+MISSING_TIME = "В какой день и во сколько вам удобно встретиться? Ответьте отдельным сообщением."
+MISSING_PLACE = "Где вам удобно встретиться? Ответьте отдельным сообщением."
 MISSING_TIME_AND_PLACE = (
-    "Укажите, когда и где вам удобно встретиться. Например, завтра с 18:00 до 19:00 в кафе Север."
+    "Укажите, когда и где вам удобно встретиться. Например, завтра с 18:00 до 19:00 в кафе «Север»."
 )
 _CONTEXT_TTL = timedelta(minutes=30)
 MINIAPP_WELCOME = (
-    "Envoy · помощник для встреч\n\n"
-    "Envoy договаривается с собеседниками об удобном времени и месте в Telegram.\n\n"
-    "Условия, встречи и настройки — в Mini App. Сюда Envoy присылает итог и напоминания."
+    "Добро пожаловать в Envoy\n\n"
+    "Выберите удобное время и место, а Envoy обсудит варианты с собеседником.\n\n"
+    "Задайте условия в Mini App. Итоги и напоминания придут в этот чат."
 )
 
 
@@ -89,8 +86,8 @@ class OwnerFlow:
         )
 
     async def on_admin_invite_redeemed(self, user_id: int, accepted: bool, *, member: bool) -> None:
-        title = "Доступ к Envoy получен" if member else "Права администратора получены"
-        invalid = "Код недействителен, уже использован или истёк."
+        title = "Доступ к Envoy получен" if member else "Права администратора активированы"
+        invalid = "Код недействителен, уже использован или просрочен. Попросите новое приглашение."
         if self.miniapp_url is not None:
             if accepted:
                 await self._miniapp_message(
@@ -107,7 +104,7 @@ class OwnerFlow:
     async def on_subscription_required(self, user_id: int) -> None:
         await self._miniapp_message(
             user_id,
-            "Нужна подписка\n\nЧтобы продолжить, откройте профиль в Mini App.",
+            "Нужна подписка\n\nОткройте раздел «Профиль» в Mini App, чтобы оформить подписку.",
         )
 
     async def _miniapp_message(
@@ -218,7 +215,7 @@ class OwnerFlow:
         if text.strip() == "/cancel":
             self._pending.pop(key, None)
             await self._sender.send_message(
-                chat_id, "Начнём заново. Когда и где вам удобно встретиться?"
+                chat_id, "Черновик сброшен. Когда и где вам удобно встретиться?"
             )
             return
         pending = self._pending.get(key)
@@ -272,7 +269,9 @@ class OwnerFlow:
             signature = self._signing_key.sign(attestation_bytes(draft.mandate))
             active = await self._mandates.activate(draft.id, signature)
         except MandateStateError:
-            await self._answerer.answer_callback(callback.callback_id, "Уже обработано")
+            await self._answerer.answer_callback(
+                callback.callback_id, "Этот черновик уже обработан"
+            )
             return
         await self._journal.append(
             owner_stream(owner),
@@ -284,7 +283,7 @@ class OwnerFlow:
             text = (
                 "Условия сохранены\n\n"
                 "Чтобы начать переговоры, отправьте /envoy в чате с собеседником.\n\n"
-                f"Условия версии {active.version} действуют для новых встреч."
+                f"Версия {active.version} действует для новых встреч."
             )
             await self._sender.send_message(
                 callback.chat_id, text, entities=heading_entities(text, ("/envoy",))

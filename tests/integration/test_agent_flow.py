@@ -76,7 +76,8 @@ async def test_two_agents_agree_one_meeting_and_open_one_checklist_each() -> Non
         entries = await operator.journal_store.read(sid)
         JournalVerifier().verify(entries, {entries[0].author: operator.agent.public()})
         notices = [text for text, _ in router.owner_messages[operator.owner_user]]
-        assert len([text for text in notices if "закреплена" in text]) == 1
+        heading = "Договорённость с агентом подтверждена"
+        assert sum(text.startswith(heading) for text in notices) == 1
 
 
 async def test_crash_after_commit_before_send_is_recovered_by_retransmission() -> None:

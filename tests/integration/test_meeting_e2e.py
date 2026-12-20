@@ -198,7 +198,7 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         assert "Обсуждение проекта" in driver.counterpart_texts()[-1]
         assert not driver.transport.checklists
         notice = next(
-            r for r in driver.transport.sent if r.message.text.startswith("Сделка согласована")
+            r for r in driver.transport.sent if r.message.text.startswith("Встреча согласована")
         )
         assert notice.reply_markup.rich
         assert not notice.reply_markup.allow_fallback
@@ -241,7 +241,7 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
             before = len(driver.transport.widgets)
             await driver.feed(MessageUpdate(driver.next_id(), OWNER, OWNER, text=command))
             assert len(driver.transport.widgets) == before
-            assert driver.transport.sent[-1].message.text == "Карточка встречи недоступна."
+            assert driver.transport.sent[-1].message.text == "Эта встреча больше недоступна."
             await driver.feed(
                 MessageUpdate(driver.next_id(), COUNTERPART, COUNTERPART, text=command)
             )
@@ -275,7 +275,7 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
             await driver.feed(
                 MessageUpdate(driver.next_id(), COUNTERPART, COUNTERPART, text=command)
             )
-            assert driver.transport.sent[-1].message.text == "Карточка встречи недоступна."
+            assert driver.transport.sent[-1].message.text == "Эта встреча больше недоступна."
     finally:
         await driver.app.close()
 
@@ -432,7 +432,7 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
 
         await publish("2026-12-03T10:30:00+00:00/2026-12-03T11:30:00+00:00")
         assert await pipeline.session_flow.open(connection, 3, driver.next_id()) is None
-        assert "Нет свободных вариантов" in driver.transport.sent[-1].message.text
+        assert "Доступных вариантов времени больше нет" in driver.transport.sent[-1].message.text
 
         await publish(f"{end}/2026-12-03T11:30:00+00:00")
         assert await pipeline.session_flow.open(connection, 3, driver.next_id()) is not None
@@ -671,17 +671,17 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             assert first is None
             assert second is None
             assert not driver.counterpart_texts()
-            assert "Нет общего варианта" in driver.transport.sent[-1].message.text
+            assert "Не удалось найти вариант" in driver.transport.sent[-1].message.text
             return
         if scenario == "cancel_review":
             assert first is second is None
             owner_card = card(OWNER)
             assert owner_card.reply_markup.rich
             assert "/meeting" not in owner_card.message.text
-            await card_click(OWNER, "Задать название")
+            await card_click(OWNER, "Назвать встречу")
             await card_click(OWNER, "Отменить встречу")
             await driver.feed(MessageUpdate(driver.next_id(), OWNER, OWNER, text="Старое название"))
-            assert "закрыто" in driver.transport.sent[-1].message.text
+            assert "больше недоступно" in driver.transport.sent[-1].message.text
             await driver.app.runtime.run_due_jobs()
             assert await stores.sessions.find_active(CONNECTION, COUNTERPART) is None
             assert await stores.sessions.find_active(peer_connection, OWNER) is None
@@ -690,7 +690,7 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
         if scenario == "owner_first":
             assert first is second is None
             text = card(OWNER).message.text
-            assert "Назовите встречу" in text
+            assert "Добавьте название встречи" in text
             assert card(COUNTERPART).message.text.startswith("Ждём собеседника")
             assert all(field in text for field in ("Время —", "Окончание —", "Место —"))
             await driver.feed(
@@ -751,7 +751,7 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
                     f"meeting:{OWNER}:{revision}:edit",
                 )
             )
-            assert "Введите длительность" in driver.transport.sent[-1].message.text
+            assert "Укажите длительность" in driver.transport.sent[-1].message.text
             await driver.feed(
                 MessageUpdate(
                     driver.next_id(),
@@ -760,7 +760,7 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
                     text="6 часов",
                 )
             )
-            assert "Общего окна" in driver.transport.sent[-1].message.text
+            assert "нет общего свободного времени" in driver.transport.sent[-1].message.text
             change = driver.next_id()
             await driver.feed(
                 MessageUpdate(
@@ -780,7 +780,7 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
                     f"meeting:{COUNTERPART}:{revision}:keep",
                 )
             )
-            assert driver.transport.callback_answers[-1][1] == "Открыто текущее предложение."
+            assert driver.transport.callback_answers[-1][1] == "Открыто актуальное предложение"
             assert card(OWNER).message.text.startswith("Подтвердите встречу")
             assert "Длительность изменилась с 180 на 45 мин." in card(OWNER).message.text
             assert [
@@ -820,7 +820,7 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             assert "03.12.2026 14:00" in card(OWNER).message.text
             assert "Выберите новое время" not in card(COUNTERPART).message.text
             await card_click(OWNER, "Выбрать вариант 1")
-            difference = "Начало сдвинулось с 03.12.2026 10:00 на 03.12.2026 14:00."
+            difference = "Начало · 03.12.2026 10:00 → 03.12.2026 14:00."
             assert difference in card(OWNER).message.text
             await card_click(OWNER, "Подтвердить")
             await card_click(COUNTERPART, "Подтвердить")
@@ -841,13 +841,13 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             await driver.app.runtime.run_due_jobs()
             for user in (OWNER, COUNTERPART):
                 assert card(user).reply_markup is None
-                assert card(user).message.text.startswith("Время подтверждения встречи истекло.")
+                assert card(user).message.text.startswith("Срок подтверждения истёк.")
                 notices = [
                     item
                     for item in driver.transport.sent
                     if item.message.chat_id == user
                     and item.message.text
-                    == "Время подтверждения встречи истекло. Встреча «Обсуждение проекта»."
+                    == "Срок подтверждения истёк. Встреча «Обсуждение проекта»."
                 ]
                 assert len(notices) == 1
             assert not driver.counterpart_texts()
@@ -881,9 +881,9 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
                         owner_for_user(user), mandate, b"m" * 32
                     )
                     await stores.mandates.activate(draft.id, b"signature")
-                await card_click(OWNER, "Расширить даты")
+                await card_click(OWNER, "Добавить даты")
             if scenario != "shorter":
-                assert "Начало сдвинулось" in card(COUNTERPART).message.text
+                assert "Начало ·" in card(COUNTERPART).message.text
                 start = extra_start
                 expected_end = "2026-12-03T14:30:00+00:00"
             for user in (OWNER, COUNTERPART):
@@ -942,7 +942,7 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
                 notice
                 for notice in reversed(driver.transport.sent)
                 if notice.message.chat_id == COUNTERPART
-                and notice.message.text.startswith("Сделка согласована")
+                and notice.message.text.startswith("Встреча согласована")
             )
             button = card.reply_markup.buttons[-1][0]
             callback = CallbackUpdate(

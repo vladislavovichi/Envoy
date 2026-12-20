@@ -132,10 +132,10 @@ async def test_bot_publishes_telegram_profile_at_startup(
             await app.pipeline.processor.process(MessageUpdate(1, 42, 42, text="/start"))
             message = calls["sendRichMessage"]
             html = json.loads(message["rich_message"])["html"]
-            assert "<h3>Envoy · помощник для встреч</h3>" in html
+            assert "<h3>Добро пожаловать в Envoy</h3>" in html
             assert (
                 f'<tg-button type="web_app" url="{escape(url)}" style="primary">'
-                "Открыть Mini App</tg-button>"
+                "Открыть Envoy</tg-button>"
             ) in html
             assert "reply_markup" not in message
     finally:

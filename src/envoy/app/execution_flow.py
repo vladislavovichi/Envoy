@@ -74,7 +74,7 @@ class ExecutionFlow:
         except SendRejected, RetryAfter, TransientSendError:
             return None
         url = f"https://t.me/{username}?start={MEETING_CARD_PREFIX}{record.id.hex}"
-        return ReplyMarkup(((InlineButton("Открыть карточку встречи", url=url, style="primary"),),))
+        return ReplyMarkup(((InlineButton("Открыть встречу", url=url, style="primary"),),))
 
     async def open_counterpart_card(self, user_id: int, code: str) -> None:
         try:
@@ -82,7 +82,7 @@ class ExecutionFlow:
         except ValueError:
             session = None
         record = None if session is None else await self._steps.sessions.get(session)
-        text = "Карточка встречи недоступна."
+        text = "Эта встреча больше недоступна."
         if (
             record is not None
             and record.counterpart_chat_id == user_id
@@ -131,7 +131,7 @@ class ExecutionFlow:
         if username:
             buttons.append((InlineButton(f"@{username}", url=f"https://t.me/{username}"),))
         if self._meetings_url is not None:
-            buttons.append((InlineButton("Мои встречи", web_app_url=self._meetings_url),))
+            buttons.append((InlineButton("Встречи", web_app_url=self._meetings_url),))
         buttons.append(
             (InlineButton("Отменить встречу", f"meeting:cancel:{record.id.hex}", "danger"),)
         )
@@ -328,7 +328,7 @@ class ExecutionFlow:
                 await self._steps.append(ctx, CommitmentDone(party=party, index=index))
         if is_complete(ctx.view, self.plan(ctx)):
             await self._steps.close(ctx, Outcome.fulfilled, "all_commitments_done")
-            await self._steps.notify_owner(record, "Встреча состоялась. Все пункты отмечены.")
+            await self._steps.notify_owner(record, "Встреча состоялась. Все задачи выполнены.")
 
     async def on_deadline(self, ctx: SessionContext) -> None:
         if ctx.view.state is SessionState.AGREED:
@@ -336,7 +336,7 @@ class ExecutionFlow:
         elif ctx.view.state is SessionState.EXECUTING:
             await self._steps.close(ctx, Outcome.expired, "execution_deadline")
             await self._steps.notify_owner(
-                ctx.record, "Срок встречи истёк. В списке остались открытые пункты."
+                ctx.record, "Время встречи прошло. В списке остались невыполненные задачи."
             )
 
     async def on_reminder(self, ctx: SessionContext, *, owner_only: bool = False) -> None:

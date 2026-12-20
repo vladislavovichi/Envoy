@@ -17,7 +17,9 @@ from envoy.telegram.ports import BotManager, ManagedBotProfile
 
 logger = structlog.get_logger()
 MAX_TRUSTED = 10
-DISCLOSURE = "Envoy — ИИ-агент для переговоров от имени владельца. Итог подтверждает человек."
+DISCLOSURE = (
+    "Envoy — ИИ-агент, который ведёт переговоры от имени владельца. Итог подтверждает человек."
+)
 
 type ManagedStatus = Literal["requested", "token", "configured", "detached"]
 type UpdateHandler = Callable[[Update], Awaitable[None]]
@@ -167,7 +169,7 @@ class ManagedBotFlow:
         assert record.bot_id is not None
         client = self._clients(token, record)
         await client.set_name("Агент Envoy")
-        await client.set_description(f"{DISCLOSURE} Ключ агента: {self._fingerprint}")
+        await client.set_description(f"{DISCLOSURE} Ключ агента · {self._fingerprint}")
         await self._manager.set_managed_bot_access(record.bot_id, True, record.trusted)
         configured = replace(record, status="configured")
         await self._repo.put(configured)

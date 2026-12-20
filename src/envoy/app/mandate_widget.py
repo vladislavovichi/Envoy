@@ -83,28 +83,26 @@ class MandateWidgetFlow:
 
     def _fallback(self) -> str:
         link = self._miniapp or "Mini App Envoy"
-        return f"Условия встречи\n\nОткройте Mini App, чтобы изменить черновик.\n{link}"
+        return f"Условия встречи\n\nИзмените черновик в Mini App.\n{link}"
 
     async def send_editor(self, user_id: int) -> None:
         if self._miniapp is not None and self._miniapp.startswith("https://"):
             markup = ReplyMarkup(((InlineButton("Открыть редактор", web_app_url=self._miniapp),),))
             await self._text(
-                user_id, "Заполните и подпишите условия встречи в Mini App.", reply_markup=markup
+                user_id, "Задайте время и место, затем подпишите условия.", reply_markup=markup
             )
         else:
             await self._text(
                 user_id,
                 "Задайте время и место в разделе «Встречи». "
-                "Если раздел недоступен, проверьте подключение Envoy в настройках.",
+                "Если раздел недоступен, проверьте подключение в «Настройках».",
             )
 
     async def send(self, user_id: int) -> None:
         owner = owner_for_user(user_id)
         active = await self._mandates.active(owner)
         if active is None:
-            await self._text(
-                user_id, "Сначала задайте условия встречи. Напишите, когда и где вам удобно."
-            )
+            await self._text(user_id, "Напишите, когда и где вам удобно встретиться.")
             return
         draft = await self._mandates.save_draft(owner, active.mandate, self._rng.token_bytes(32))
         view = project(draft.mandate, draft.version, self._label)

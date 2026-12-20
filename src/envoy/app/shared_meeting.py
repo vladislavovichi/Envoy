@@ -258,7 +258,7 @@ class SharedMeetingFlow:
                 await self._steps.close(ctx, Outcome.rejected, reason)
             else:
                 await self._steps.sessions.mark_closed(side.id, self._steps.clock.now())
-            await self._steps.notify_owner(side, "Совместная встреча отменена.", main_chat=True)
+            await self._steps.notify_owner(side, "Встреча отменена.", main_chat=True)
 
     async def _prepare(self, job: Job, request: MeetingRequest) -> None:
         steps = self._steps
@@ -293,13 +293,15 @@ class SharedMeetingFlow:
             or left.mandate.template != "meeting"
             or right.mandate.template != "meeting"
         ):
-            await self._notice(connection, "У одного из участников нет активных условий встречи.")
+            await self._notice(
+                connection, "Оба участника должны опубликовать условия перед согласованием."
+            )
             return
         if await self._has_active(connection, peer) or any(
             item.key != job.key and "offer" in item.payload
             for item in await steps.scheduler.pending(job.session)
         ):
-            await self._notice(connection, "В этом чате уже есть активная встреча или переговоры.")
+            await self._notice(connection, "В этом чате уже есть встреча или идёт согласование.")
             return
         peer_limit = (
             None
@@ -309,9 +311,7 @@ class SharedMeetingFlow:
         if await self._at_limit(request.initiator, request.active_limit) or await self._at_limit(
             request.counterpart, peer_limit
         ):
-            await self._notice(
-                connection, "Достигнут лимит активных встреч у одного из участников."
-            )
+            await self._notice(connection, "У одного из участников уже максимум активных встреч.")
             return
         now = steps.clock.now()
         try:
@@ -324,7 +324,7 @@ class SharedMeetingFlow:
         if not options:
             await self._notice(
                 connection,
-                "Нет общего варианта с учётом времени, места и условий обоих участников.",
+                "Не удалось найти вариант, который подходит обоим участникам.",
             )
             return
         option = options[0]
@@ -524,7 +524,7 @@ class SharedMeetingFlow:
             if callback_id is not None:
                 await self.answer_callback(callback_id)
             if not any("offer" in job.payload for job in jobs):
-                await steps.sender.send_message(owner, "Это предложение встречи уже закрыто.")
+                await steps.sender.send_message(owner, "Это предложение больше недоступно.")
             return True
         job = max(reviews, key=lambda item: int(item.key.rsplit(":", 1)[1]))
         agreement = MeetingAgreement.model_validate(dict(job.payload))
@@ -535,7 +535,7 @@ class SharedMeetingFlow:
             return True
         if revision != agreement.revision:
             if callback_id is not None:
-                await self._answerer.answer_callback(callback_id, "Открыто текущее предложение.")
+                await self._answerer.answer_callback(callback_id, "Открыто актуальное предложение")
             await self._cards.prompt(job, agreement, only=owner, reopen_message_id=message_id)
             return True
         needs_title = (
@@ -579,7 +579,7 @@ class SharedMeetingFlow:
             prompt = (
                 "Введите название встречи."
                 if state.field == "title"
-                else "Введите длительность от 1 до 720 минут. Например, 45 минут."
+                else "Укажите длительность от 1 до 720 минут. Например, 45 минут."
             )
             if callback_id is not None and state.field == "title":
                 await self._answerer.answer_callback(callback_id, prompt, show_alert=True)
@@ -628,7 +628,7 @@ class SharedMeetingFlow:
             minimum = await self._minimum_duration(mandates)
             if minutes < minimum:
                 await steps.sender.send_message(
-                    owner, "Такая длительность меньше допустимой для этой встречи."
+                    owner, "Встреча не может быть такой короткой. Укажите большую длительность."
                 )
                 return False
         current = agreement.terms()
@@ -651,9 +651,9 @@ class SharedMeetingFlow:
             return False
         if not options:
             message = {
-                "duration": "Общего окна на такую длительность нет с учётом условий участников.",
-                "time": "Другого общего времени пока нет.",
-                "place": "Другого общего места пока нет.",
+                "duration": "Для встречи такой длительности нет общего свободного времени.",
+                "time": "Другого подходящего времени пока нет.",
+                "place": "Другого подходящего места пока нет.",
             }[command]
             await steps.sender.send_message(owner, message)
             return False
@@ -850,7 +850,7 @@ class SharedMeetingFlow:
             if record is not None:
                 await self._close(record, "business_disconnected")
             await self._release(agreement)
-            await self._cards.finish(agreement, "Согласование встречи закрыто.", notify=False)
+            await self._cards.finish(agreement, "Согласование завершено.", notify=False)
             return
         offer = agreement.terms()
         if any(
@@ -876,7 +876,7 @@ class SharedMeetingFlow:
                 await self._access.allows(agreement.initiator)
                 and await self._access.allows(agreement.counterpart)
             ):
-                await self._cards.finish(agreement, "Согласование встречи закрыто.")
+                await self._cards.finish(agreement, "Согласование завершено.")
                 return
             try:
                 authorized = await self._still_authorized(agreement, left, right, offer)
@@ -938,7 +938,6 @@ class SharedMeetingFlow:
                 title = f"\nНазвание — {agreement.title}" if agreement.title else ""
                 sent = await steps.sender.send_message(
                     left.owner_user_id,
-                    "Envoy согласовал встречу по условиям обоих участников.\n\n"
                     f"{self._renderer.accept(offer)}{title}",
                     business_connection_id=right.id,
                 )

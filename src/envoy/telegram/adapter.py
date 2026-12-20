@@ -425,14 +425,14 @@ class AiogramAdapter:
         self, chat_id: int, request_id: int, name: str, username: str
     ) -> None:
         button = {
-            "text": "Создать моего агента",
+            "text": "Создать агента",
             "request_managed_bot": {
                 "request_id": request_id,
                 "suggested_name": name,
                 "suggested_username": username,
             },
         }
-        text = "Ваш бот-агент\n\nСоздайте бота, который будет говорить от вашего имени."
+        text = "Ваш агент Envoy\n\nСоздайте бота, который сможет вести переговоры от вашего имени."
         await self._write_chat_text(
             {"chat_id": chat_id},
             text,

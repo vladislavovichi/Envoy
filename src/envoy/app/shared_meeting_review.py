@@ -96,8 +96,8 @@ class SharedMeetingCards:
         old, new = previous.values.get("time"), current.values.get("time")
         if isinstance(old, datetime) and isinstance(new, datetime) and old != new:
             lines.append(
-                f"Начало сдвинулось с {self._execution.meeting_moment(old)} "
-                f"на {self._execution.meeting_moment(new)}."
+                f"Начало · {self._execution.meeting_moment(old)} "
+                f"→ {self._execution.meeting_moment(new)}."
             )
         old_place, new_place = previous.values.get("place"), current.values.get("place")
         if old_place != new_place:
@@ -141,17 +141,15 @@ class SharedMeetingCards:
             deadline = self._execution.meeting_moment(agreement.review_deadline)
             lines.append(f"Подтвердите до {deadline}.")
             if previous is not None:
-                lines.append(
-                    "\n".join(["Предложение обновилось", *self._difference(previous, offer)])
-                )
+                lines.append("\n".join(["Новый вариант", *self._difference(previous, offer)]))
             buttons: list[tuple[InlineButton, ...]] = []
             callback = f"meeting:{other}:{agreement.revision}"
             if agreement.recovery:
-                lines[0] = lines[0].replace("\n\n", "\n\nПрежний вариант\n", 1)
+                lines[0] = lines[0].replace("\n\n", "\n\nПредыдущий вариант\n", 1)
                 notice, label = {
-                    "dates": ("Общего свободного времени сейчас нет.", "Расширить даты"),
+                    "dates": ("У участников нет общего свободного времени.", "Добавить даты"),
                     "place": (
-                        "Общего места в действующих условиях сейчас нет.",
+                        "В условиях участников нет общего места.",
                         "Попробовать другое место",
                     ),
                     "duration": (
@@ -192,9 +190,9 @@ class SharedMeetingCards:
                 buttons.append((InlineButton("Вернуться к предложению", f"{callback}:back"),))
             elif not agreement.choices and not agreement.ready:
                 if needs_title:
-                    lines.append("Назовите встречу")
+                    lines.append("Добавьте название встречи")
                     buttons.append(
-                        (InlineButton("Задать название", f"{callback}:name", "primary"),)
+                        (InlineButton("Назвать встречу", f"{callback}:name", "primary"),)
                     )
                 if needs_answer:
                     buttons.extend(
@@ -227,7 +225,7 @@ class SharedMeetingCards:
                     await self._edit_card(
                         connection,
                         current_id,
-                        "Текущее предложение открыто в другой карточке.",
+                        "Актуальное предложение в другой карточке.",
                         None,
                     )
                 agreement.cards[owner] = message_id
@@ -236,7 +234,7 @@ class SharedMeetingCards:
                 )
 
     async def expire(self, agreement: MeetingAgreement) -> None:
-        heading = "Время подтверждения встречи истекло."
+        heading = "Срок подтверждения истёк."
         await self.finish(agreement, heading, notify=False)
         for connection_id in (agreement.connection, agreement.peer_connection):
             connection = await self._connections.get(connection_id)

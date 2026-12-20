@@ -99,7 +99,7 @@ async def test_miniapp_admin_rights_and_live_settings(unused_tcp_port_factory, m
                 assert response.status == 200
                 command = (await response.json())["command"]
             await processor.process(MessageUpdate(2, 43, 43, text=command, username="next_admin"))
-            assert transport.sent[-1].message.text.startswith("Права администратора получены")
+            assert transport.sent[-1].message.text.startswith("Права администратора активированы")
             assert transport.sent[-1].reply_markup.buttons[0][0].web_app_url == APP_URL
             await processor.process(CallbackUpdate(3, "3", 43, 43, None, "personal:settings"))
             assert transport.sent[-1].reply_markup.buttons[0][0].web_app_url == APP_URL
@@ -564,7 +564,7 @@ async def test_member_access_and_promotion_are_separate(
             settings_card = app.updates.sent[-1]
             [row] = settings_card.reply_markup.buttons
             [open_app] = row
-            assert open_app.text == "Открыть Mini App"
+            assert open_app.text == "Открыть Envoy"
             assert open_app.web_app_url == APP_URL
             await check("admin/users/55", 200, owner, "PUT")
             await check("admin/settings", 200)

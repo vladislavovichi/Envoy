@@ -13,9 +13,15 @@ from envoy.domain.telegram import InlineButton, ReplyMarkup
 from envoy.mandate.schema import DatetimeIssue, Mandate
 from envoy.security.widget_projection import Dashboard, EscalationCard, SummaryRow
 
-ISSUE_LABELS = {"time": "время", "end": "окончание", "place": "место"}
+ISSUE_LABELS = {
+    "time": "время",
+    "end": "окончание",
+    "place": "место",
+    "deadline": "срок",
+    "format": "формат",
+}
 REPLY_PERMISSION = (
-    "Откройте Envoy в настройках Telegram для бизнеса и включите разрешение отвечать."
+    "В настройках Telegram для бизнеса откройте «Чат-боты» → Envoy и разрешите боту отвечать."
 )
 REASON_TEXT = {
     "calendar_conflict": "выбранное время уже занято",
@@ -25,7 +31,7 @@ REASON_TEXT = {
     ),
     "confirm_action": "ждём вашего подтверждения",
     "reply_window_closed": (
-        "пока не удаётся отправить ответ в этот чат. Попросите собеседника прислать новое "
+        "не удалось отправить ответ. Попросите собеседника прислать новое "
         "сообщение и проверьте разрешение отвечать в настройках Telegram для бизнеса"
     ),
     "translator_failed": "не удалось разобрать сообщение собеседника",
@@ -43,12 +49,12 @@ STATUS_TEXT = {
     "agreed": "согласовано",
     "fulfilled": "встреча состоялась",
     "rejected": "без договорённости",
-    "expired": "время переговоров истекло",
+    "expired": "срок согласования истёк",
 }
 OUTCOME_TEXT = {
     "approved": "одобрено",
     "declined": "отклонено",
-    "timeout": "время истекло — отклонено",
+    "timeout": "срок подтверждения истёк",
 }
 
 type Button = InlineButton
@@ -102,7 +108,7 @@ class TemplateRenderer:
     def _moment(self, value: datetime) -> str:
         return value.astimezone(self._zone).strftime("%d.%m.%Y %H:%M")
 
-    def _terms(self, values: Mapping[str, IssueValue | JsonValue]) -> str:
+    def terms(self, values: Mapping[str, IssueValue | JsonValue]) -> str:
         return (
             "\n".join(
                 self._term(ISSUE_LABELS.get(issue, issue), self._value(values[issue]))
@@ -119,11 +125,11 @@ class TemplateRenderer:
     def offer(self, offer: Offer, *, reason: str | None = None) -> str:
         explanation = COUNTEROFFER_TEXT.get(reason, "") if reason is not None else ""
         heading = "Предлагаю другой вариант" if explanation else "Предлагаю встретиться"
-        parts = [heading, explanation, self._terms(offer.values), "Вам подходит?"]
+        parts = [heading, explanation, self.terms(offer.values), "Вам подходит?"]
         return "\n\n".join(part for part in parts if part)
 
     def accept(self, offer: Offer) -> str:
-        return f"Договорились о встрече\n\n{self._terms(offer.values)}"
+        return f"Договорились о встрече\n\n{self.terms(offer.values)}"
 
     def clarification(self, missing: Sequence[str], *, partial_time: str | None = None) -> str:
         fields = set(missing)
@@ -134,35 +140,35 @@ class TemplateRenderer:
         if partial_time is not None and "time" in fields and fields <= {"time", "place"}:
             where = " и где" if "place" in fields else ""
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", partial_time):
-                return f"Уточните, пожалуйста, во сколько{where} вам удобно встретиться."
+                return f"Во сколько{where} вам удобно встретиться?"
             if re.fullmatch(r"\d{1,2}:\d{2}", partial_time):
-                return f"Уточните, пожалуйста, в какой день{where} вам удобно встретиться."
+                return f"В какой день{where} вам удобно встретиться?"
         if fields == {"time", "place"}:
             return "Когда и где вам удобно встретиться?"
         if fields == {"time", "place", "duration"}:
-            return "Когда и где вам удобно встретиться? Сколько времени вам нужно на встречу?"
+            return "Когда и где вам удобно встретиться? Сколько времени выделить на встречу?"
         if fields == {"duration"}:
-            return "Сколько времени вам нужно на встречу? Например, 45 минут."
+            return "Сколько времени выделить на встречу? Например, 45 минут."
         if missing:
             names = ", ".join(ISSUE_LABELS.get(issue, issue) for issue in missing)
             return f"Уточните, пожалуйста, {names} встречи."
-        return "Уточните, пожалуйста, какой вариант вам подходит."
+        return "Какой вариант вам подходит?"
 
     def rejection(self, reason: str | None) -> str:
-        return "В этот раз встречу согласовать не удалось. Спасибо, что обсудили варианты."
+        return "В этот раз согласовать встречу не удалось. Спасибо, что обсудили варианты."
 
     def disclosure(self, owner_name: str, agent_name: str) -> str:
         return (
-            f"Здравствуйте! Пишет {agent_name} — ИИ-агент, который договаривается "
-            f"от имени {owner_name}. Я помогу согласовать время и место встречи. "
+            f"Здравствуйте! Я {agent_name}, ИИ-агент {owner_name}. "
+            "Помогу договориться о времени и месте. "
             "Владелец подтвердит итог."
         )
 
     def reminder(self, offer: Offer) -> str:
-        return f"Напоминание о встрече\n\n{self._terms(offer.values)}"
+        return f"Напоминание о встрече\n\n{self.terms(offer.values)}"
 
     def deal_summary(self, offer: Offer) -> str:
-        return f"Сделка согласована\n\n{self._terms(offer.values)}"
+        return f"Встреча согласована\n\n{self.terms(offer.values)}"
 
     def owner_notice(self, reason: str, link: str | None = None) -> str:
         text = f"Envoy: {REASON_TEXT.get(reason, reason)}."
@@ -196,9 +202,9 @@ class TemplateRenderer:
             (
                 "",
                 (
-                    "Перед подтверждением встречи я спрошу вас."
+                    "Envoy попросит вас подтвердить встречу."
                     if confirm
-                    else "Envoy сможет подтвердить встречу в пределах этих условий."
+                    else "Envoy сможет подтвердить встречу по этим условиям."
                 ),
                 "Проверьте время и место перед сохранением.",
             )
@@ -213,10 +219,10 @@ class TemplateRenderer:
 
     def escalation(self, view_projection: Mapping[str, JsonValue], cause: int) -> RenderedCard:
         offer = view_projection.get("offer")
-        terms = self._terms(offer) if isinstance(offer, dict) else "—"
+        terms = self.terms(offer) if isinstance(offer, dict) else "—"
         reason = str(view_projection.get("reason", ""))
         return RenderedCard(
-            f"Нужно ваше решение\n\n{terms}\n\n{REASON_TEXT.get(reason, reason).capitalize()}.",
+            f"Требуется ваше решение\n\n{terms}\n\n{REASON_TEXT.get(reason, reason).capitalize()}.",
             (
                 (
                     InlineButton("Одобрить", f"approve:{cause}", "success"),
@@ -231,7 +237,7 @@ class TemplateRenderer:
         if card.outcome != "pending":
             return RenderedCard(f"{text}\n\nИтог — {OUTCOME_TEXT[card.outcome]}.")
         return RenderedCard(
-            f"{text}\n\nОтветьте до {self._moment(card.expires_at)}.",
+            f"{text}\n\nПодтвердите до {self._moment(card.expires_at)}.",
             (
                 (InlineButton("Подтвердить встречу", f"approve:{card.cause}", "success"),),
                 (InlineButton("Отказаться", f"decline:{card.cause}"),),
@@ -248,7 +254,11 @@ class TemplateRenderer:
         if card.proximity is not None:
             lines.append(f"Совпадение условий: {card.proximity}%")
         if card.verified is not None:
-            lines.append("Журнал проверен." if card.verified else "Проверка журнала не пройдена.")
+            lines.append(
+                "Журнал проверен."
+                if card.verified
+                else "Не удалось подтвердить целостность журнала."
+            )
         return "\n".join(lines)
 
     def summary_row(self, row: SummaryRow) -> str:
