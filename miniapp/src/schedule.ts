@@ -1,3 +1,4 @@
+import { t } from "./locale";
 import { zonedIso } from "./mandate";
 
 export function dayChoices(timezone: string, now = new Date()): [string, string] {
@@ -28,24 +29,24 @@ export function splitSlot(value: string): [string, string, string] {
 export function slotLabel(value: string): string {
   const [, start, end] = splitSlot(value);
   const followingDay = value.split("/")[1]?.includes("T");
-  return end ? `${start}–${end}${followingDay ? " (+1 день)" : ""}` : start;
+  return end ? `${start}–${end}${followingDay ? t("schedule.following_day") : ""}` : start;
 }
 
 export function slotError(value: string, timezone: string, now = Date.now()): string {
   const [day, clock, end] = splitSlot(value);
-  if (!day) return "Выберите дату встречи.";
-  if (!clock) return "Выберите время встречи.";
+  if (!day) return t("schedule.date_required");
+  if (!clock) return t("schedule.time_required");
   try {
     const instant = Date.parse(zonedIso(day + "T" + clock, timezone));
-    if (instant <= now) return "Это время уже прошло. Выберите другое.";
-    if (value.includes("/") && !end) return "Укажите время окончания.";
+    if (instant <= now) return t("schedule.past");
+    if (value.includes("/") && !end) return t("schedule.end_required");
     const finish = value.split("/")[1];
     if (end && Date.parse(zonedIso(finish?.includes("T") ? finish : day + "T" + end, timezone)) <= instant) {
-      return "Время окончания должно быть позже начала.";
+      return t("common.end_after_start");
     }
     return "";
   } catch (error) {
-    return error instanceof Error ? error.message : "Проверьте время встречи.";
+    return error instanceof Error ? error.message : t("schedule.invalid_time");
   }
 }
 
@@ -53,7 +54,7 @@ export function slotIssue(slots: string[], timezone: string, retained: string[] 
   const seen = new Set<string>();
   for (const [index, slot] of slots.entries()) {
     const start = slot.split("/")[0]!;
-    const message = seen.has(start) ? "Это время начала уже добавлено." : retained.includes(slot) ? "" : slotError(slot, timezone);
+    const message = seen.has(start) ? t("schedule.duplicate_start") : retained.includes(slot) ? "" : slotError(slot, timezone);
     if (message) return { index, message };
     seen.add(start);
   }

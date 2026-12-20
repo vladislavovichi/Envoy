@@ -1,9 +1,10 @@
+import { locale, t } from "./locale";
 import { button, disclosure, element, field } from "./dom";
 import type { MeetingState } from "./mandate";
 import { calendarDay, dayChoices, replaceDaySlots, slotIssue, slotLabel, splitSlot, weekStart } from "./schedule";
 
 const dateFormat = (options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat("ru", { ...options, timeZone: "UTC" });
+  new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" });
 const rangeFormat = dateFormat({ day: "numeric", month: "long" });
 const weekday = dateFormat({ weekday: "short" });
 const shortDay = dateFormat({ weekday: "short", day: "numeric", month: "short" });
@@ -11,7 +12,7 @@ const fullDay = dateFormat({ weekday: "long", day: "numeric", month: "long" });
 const shortDate = dateFormat({ day: "numeric", month: "short", year: "numeric" });
 const date = (day: string) => new Date(`${day}T00:00:00Z`);
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const zoneName = (zone: string) => zone === "Europe/Moscow" ? "Москва" : zone.replaceAll("_", " ");
+const zoneName = (zone: string) => zone === "Europe/Moscow" ? t("availability.moscow") : zone.replaceAll("_", " ");
 const dateKey = (value: string) => {
   const [day] = splitSlot(value);
   return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(date(day).getTime()) ? day : "";
@@ -30,7 +31,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
   const weekOffset = (day: string, today: string) =>
     (date(weekStart(day)).getTime() - date(weekStart(today)).getTime()) / (7 * 86400000);
   const node = element("section", undefined, { class: "availability", "aria-labelledby": "availability-title" });
-  const title = element("h2", "Доступность", { id: "availability-title" });
+  const title = element("h2", t("availability.title"), { id: "availability-title" });
   const nav = element("div", undefined, { class: "week-nav" });
   const range = element("p", undefined, { "aria-live": "polite", "aria-atomic": "true" });
   function weekButton(direction: number, label: string) {
@@ -43,7 +44,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     };
     return control;
   }
-  nav.append(weekButton(-1, "Предыдущая неделя"), range, weekButton(1, "Следующая неделя"));
+  nav.append(weekButton(-1, t("availability.previous_week")), range, weekButton(1, t("availability.next_week")));
   const strip = element("div", undefined, { class: "week-strip" });
   const listHeader = element("div", undefined, { class: "availability-header" });
   const listTitle = element("h3");
@@ -55,10 +56,10 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
   };
   listHeader.append(listTitle, zoneLabel);
   const list = element("div", undefined, { class: "availability-list" });
-  const add = button("Добавить время", "text-button add availability-add");
-  const priorities = disclosure("Приоритет времени");
+  const add = button(t("availability.add_time"), "text-button add availability-add");
+  const priorities = disclosure(t("common.time_priority"));
   const rankList = element("ol", undefined, { class: "priority-list" });
-  priorities.append(element("p", "Поставьте самый удобный вариант первым.", { class: "muted" }), rankList);
+  priorities.append(element("p", t("availability.priority_hint"), { class: "muted" }), rankList);
 
   const dialog = element("dialog", undefined, { class: "day-sheet", "aria-labelledby": "day-sheet-title", "aria-describedby": "day-sheet-zone" });
   node.append(title, nav, strip, listHeader, list, add, dialog);
@@ -72,8 +73,8 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
       strip.replaceChildren();
       list.replaceChildren();
       range.textContent = "";
-      listTitle.textContent = "Расписание";
-      zoneLabel.textContent = "Выберите часовой пояс";
+      listTitle.textContent = t("availability.schedule");
+      zoneLabel.textContent = t("availability.select_timezone");
       add.hidden = true;
       return;
     }
@@ -82,9 +83,9 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     const last = days[6]!;
     const formatter = displayedWeek.slice(0, 4) === last.slice(0, 4) ? rangeFormat : shortDate;
     range.textContent = formatter.formatRange(date(displayedWeek), date(last));
-    listTitle.textContent = offset === 0 ? "На этой неделе" : "На неделе";
+    listTitle.textContent = offset === 0 ? t("availability.this_week") : t("availability.week");
     zoneLabel.textContent = zoneName(zone);
-    zoneLabel.setAttribute("aria-label", `Изменить часовой пояс. Сейчас ${zoneLabel.textContent}`);
+    zoneLabel.setAttribute("aria-label", t("availability.change_timezone", { timezone: zoneLabel.textContent }));
     strip.replaceChildren();
     list.replaceChildren();
     for (const day of days) {
@@ -93,7 +94,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
       const label = capitalize(fullDay.format(current));
       const cell = button("", "week-day");
       cell.dataset.day = day;
-      cell.setAttribute("aria-label", times.length ? `${label}, вариантов времени: ${times.length}` : label);
+      cell.setAttribute("aria-label", times.length ? t("availability.date_options", { date: label, count: times.length }) : label);
       cell.setAttribute("aria-pressed", String(selected === day));
       cell.setAttribute("aria-haspopup", "dialog");
       if (day === today) cell.setAttribute("aria-current", "date");
@@ -127,7 +128,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
       const day = dateKey(value);
       const clock = slotLabel(value);
       if (day) {
-        row.append(element("span", `${shortDate.format(date(day))} · ${clock || "Укажите время"}`));
+        row.append(element("span", `${shortDate.format(date(day))} · ${clock || t("availability.enter_time")}`));
       } else {
         const input = element("input", undefined, { type: "date", id: `legacy-day-${index}` });
         input.onchange = () => {
@@ -137,12 +138,12 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
           rankList.children[index]?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
           onChange();
         };
-        row.append(field(clock ? `Дата для ${clock}` : "Дата варианта", input));
+        row.append(field(clock ? t("availability.date_for", { clock }) : t("availability.option_date"), input));
       }
       const actions = element("div", undefined, { class: "row-actions" });
-      for (const [direction, label, glyph] of [[-1, "Поднять", "↑"], [1, "Опустить", "↓"]] as const) {
+      for (const [direction, label, glyph] of [[-1, t("common.move_up"), "↑"], [1, t("common.move_down"), "↓"]] as const) {
         const move = button(glyph, "icon-button");
-        move.setAttribute("aria-label", `${label} вариант времени ${index + 1}`);
+        move.setAttribute("aria-label", t("availability.move_option", { label, number: index + 1 }));
         move.disabled = slots[index + direction] === undefined;
         move.onclick = () => {
           slots.splice(index, 1);
@@ -156,7 +157,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
       }
       if (!day) {
         const remove = button("×", "icon-button");
-        remove.setAttribute("aria-label", `Удалить вариант времени ${index + 1}`);
+        remove.setAttribute("aria-label", t("availability.remove_option", { number: index + 1 }));
         remove.onclick = () => {
           slots.splice(index, 1);
           render();
@@ -182,13 +183,13 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     const body = element("div", undefined, { class: "day-sheet-body" });
     const heading = element("h2", capitalize(fullDay.format(date(day))), { id: "day-sheet-title", tabindex: "-1" });
     const close = button("×", "icon-button day-close");
-    close.setAttribute("aria-label", "Закрыть");
+    close.setAttribute("aria-label", t("common.close"));
     close.onclick = () => dialog.close();
     const fields = element("div", undefined, { class: original.length ? "day-fields" : "day-fields day-fields-new" });
-    const more = button("Добавить ещё", "text-button add day-more");
+    const more = button(t("availability.add_more"), "text-button add day-more");
     const error = element("p", undefined, { class: "feedback error", role: "alert" });
     const footer = element("div", undefined, { class: "day-sheet-footer" });
-    const apply = button(original.length ? "Готово" : "Добавить время", "primary");
+    const apply = button(original.length ? t("availability.done") : t("availability.add_time"), "primary");
     apply.type = "submit";
     let sequence = 0;
 
@@ -197,20 +198,20 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
       fields.querySelector("[aria-invalid]")?.removeAttribute("aria-invalid");
     }
     function appendTime(clock = "", finish = "", nextDay = false, index?: number): HTMLInputElement {
-      const input = element("input", undefined, { type: "time", id: `day-clock-${++sequence}`, step: "60", lang: "ru" });
+      const input = element("input", undefined, { type: "time", id: `day-clock-${++sequence}`, step: "60", lang: locale });
       input.value = clock;
-      const end = element("input", undefined, { type: "time", id: `day-end-${sequence}`, step: "60", lang: "ru" });
+      const end = element("input", undefined, { type: "time", id: `day-end-${sequence}`, step: "60", lang: locale });
       end.value = finish;
       const overnight = element("input", undefined, { type: "checkbox", id: `day-overnight-${sequence}` });
       overnight.checked = nextDay;
       const overnightLabel = element("label", undefined, { class: "day-overnight" });
-      overnightLabel.append(overnight, "Окончание на следующий день");
+      overnightLabel.append(overnight, t("availability.overnight"));
       const remove = button("×", "icon-button");
-      remove.setAttribute("aria-label", `Удалить время ${sequence}`);
+      remove.setAttribute("aria-label", t("availability.remove_time", { sequence }));
       const actions = element("div", undefined, { class: "day-time-actions" });
       actions.append(overnightLabel, remove);
       const row = element("div", undefined, { class: "day-time" });
-      row.append(field("Начало", input), field("Окончание", end), actions);
+      row.append(field(t("availability.start"), input), field(t("availability.end"), end), actions);
       const entry = { index, input, end, overnight, row };
       entries.push(entry);
       fields.append(row);
@@ -242,7 +243,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
       });
       const issue = slotIssue(values, zone, retained());
       if (issue || (!original.length && !values.length)) {
-        error.textContent = issue?.message ?? "Добавьте хотя бы один вариант времени.";
+        error.textContent = issue?.message ?? t("common.time_required");
         const entry = issue && entries[issue.index];
         const input = entry && (entry.input.value && (!entry.end.value || (!entry.overnight.checked && entry.end.value <= entry.input.value)) ? entry.end : entry.input);
         if (input) input.setAttribute("aria-invalid", "true");
@@ -296,7 +297,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     check: () => {
       if (!slots.length) {
         add.focus();
-        throw new Error("Добавьте хотя бы один вариант времени.");
+        throw new Error(t("common.time_required"));
       }
       const issue = slotIssue(slots, zone, retained());
       if (!issue) return;
