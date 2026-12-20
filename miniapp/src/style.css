@@ -622,7 +622,12 @@ html:has(.day-sheet[open]) { overflow: hidden; }
   overflow: hidden;
 }
 .day-sheet::backdrop { background: var(--backdrop); }
-.day-form { max-height: min(85dvh, calc(var(--overlay-height) - var(--safe-top) - 12px)); overflow: auto; overscroll-behavior: contain; }
+.day-form {
+  container-type: inline-size;
+  max-height: min(85dvh, calc(var(--overlay-height) - var(--safe-top) - 12px));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 .day-sheet-body { position: relative; padding: 29px min(var(--gutter), 14%) 0; }
 .day-sheet-body::before {
   content: "";
@@ -662,6 +667,11 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .day-sheet-body .feedback:not(:empty) { margin-top: 8px; }
 .day-sheet-footer { padding: 14px min(var(--gutter), 14%) var(--bottom-gap); }
 .day-sheet-footer .primary { width: 100%; }
+@container (width < 230px) {
+  .day-time { grid-template-columns: minmax(0, 1fr) 44px; }
+  .day-fields-new .day-time:only-child { grid-template-columns: minmax(0, 1fr); }
+  .day-time .icon-button { grid-column: 2; }
+}
 @media (hover: hover) {
   .week-day:not(:disabled):hover, .availability-row:hover { background: var(--field); }
 }
@@ -945,6 +955,12 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 }
 @container (width < 680px) {
   .agenda-same-day:first-child { display: none; }
+}
+@container (width < 245px) {
+  .week-filter { grid-template-columns: repeat(auto-fit, minmax(min(88px, 100%), 1fr)); }
+  .hero .meeting-row, .meeting-card .meeting-row { grid-template-columns: minmax(0, 1fr); }
+  .hero .meeting-row > .meeting-controls { grid-column: 1; margin-top: 8px; }
+  .hero time { font-size: clamp(1.65rem, 24cqw, 3.65rem); }
 }
 @container (min-width: 680px) {
   .agenda-layout { grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr); }
