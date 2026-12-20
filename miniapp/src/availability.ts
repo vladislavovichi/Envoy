@@ -1,10 +1,10 @@
-import { locale, t } from "./locale";
+import { dateLocale, locale, t } from "./locale";
 import { button, disclosure, element, field } from "./dom";
 import type { MeetingState } from "./mandate";
 import { calendarDay, dayChoices, replaceDaySlots, slotIssue, slotLabel, splitSlot, weekStart } from "./schedule";
 
 const dateFormat = (options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" });
+  new Intl.DateTimeFormat(dateLocale, { ...options, timeZone: "UTC" });
 const rangeFormat = dateFormat({ day: "numeric", month: "long" });
 const weekday = dateFormat({ weekday: "short" });
 const shortDay = dateFormat({ weekday: "short", day: "numeric", month: "short" });

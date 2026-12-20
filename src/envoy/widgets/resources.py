@@ -14,10 +14,14 @@ WIDGET_KINDS: tuple[WidgetKind, ...] = ("dashboard", "escalation", "summary", "m
 _MESSAGE = re.compile(r"\{\{(html|js):([a-z0-9_.]+)\}\}")
 
 
-@cache
 def load_widget(
     kind: WidgetKind, version: int = CURRENT_VERSION, *, locale: str = DEFAULT_LOCALE
 ) -> str:
+    return _load_widget(kind, version, resolve_locale(locale))
+
+
+@cache
+def _load_widget(kind: WidgetKind, version: int, locale: str) -> str:
     resource = files("envoy.widgets").joinpath("resources", f"{kind}-v{version}.html")
 
     def render(match: re.Match[str]) -> str:
@@ -27,5 +31,5 @@ def load_widget(
         # Keep script tags in translated text from ending the inline script.
         return json.dumps(value, ensure_ascii=False).replace("<", "\\u003c")
 
-    html = resource.read_text("utf-8").replace("{{lang}}", resolve_locale(locale))
+    html = resource.read_text("utf-8").replace("{{lang}}", locale)
     return _MESSAGE.sub(render, html)

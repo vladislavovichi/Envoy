@@ -1,4 +1,4 @@
-import { appendMessage, locale, t } from "./locale";
+import { appendMessage, dateLocale, locale, t } from "./locale";
 import { ApiClient, ApiError, type ActiveStatus, type MeetingPreferences } from "./api";
 import { adminConfiguration, adminDeviceReset } from "./admin";
 import { adminAccess } from "./admin-access";
@@ -29,9 +29,9 @@ const DEFAULTS: MeetingState = {
   deposit_stars: 0,
 };
 
-const DATE = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle: "short", timeZone: "UTC" });
-const LOCAL_DATE = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle: "short" });
-const DAY = new Intl.DateTimeFormat(locale, { dateStyle: "long" });
+const DATE = new Intl.DateTimeFormat(dateLocale, { dateStyle: "long", timeStyle: "short", timeZone: "UTC" });
+const LOCAL_DATE = new Intl.DateTimeFormat(dateLocale, { dateStyle: "long", timeStyle: "short" });
+const DAY = new Intl.DateTimeFormat(dateLocale, { dateStyle: "long" });
 
 function explain(error: unknown): string {
   if (error instanceof StorageUnavailable) {
@@ -691,7 +691,7 @@ async function showEditor(
       activeDetails.append(element("p", statusText(status), { class: "muted" }));
       if (mandate.expires_at) {
         const zone = typeof mandate.body.meeting_timezone === "string" ? mandate.body.meeting_timezone : undefined;
-        const expiryFormat = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle: "short", timeZone: zone });
+        const expiryFormat = new Intl.DateTimeFormat(dateLocale, { dateStyle: "long", timeStyle: "short", timeZone: zone });
         activeDetails.append(element("p", t("app.expiry", { date: formatDate(mandate.expires_at, expiryFormat) }), { class: "muted" }));
       }
       const choices = activeChoices(mandate);

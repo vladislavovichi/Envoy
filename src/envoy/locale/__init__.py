@@ -9,12 +9,17 @@ SUPPORTED_LOCALES = frozenset({FALLBACK_LOCALE})
 
 
 def resolve_locale(locale: str) -> str:
-    return locale if locale in SUPPORTED_LOCALES else FALLBACK_LOCALE
+    tag = locale.strip().lower().replace("_", "-")
+    while tag:
+        if tag in SUPPORTED_LOCALES:
+            return tag
+        tag = tag.rpartition("-")[0]
+    return FALLBACK_LOCALE
 
 
 @cache
 def _catalog(locale: str) -> dict[str, str]:
-    resource = files(__package__).joinpath(f"{locale}.json")
+    resource = files().joinpath(f"{locale}.json")
     return cast(dict[str, str], json.loads(resource.read_text("utf-8")))
 
 

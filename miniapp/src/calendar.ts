@@ -1,4 +1,4 @@
-import { locale, t } from "./locale";
+import { dateLocale, t } from "./locale";
 import type { CalendarStatus } from "./api";
 import { ApiClient, ApiError } from "./api";
 import { button, element, field } from "./editor";
@@ -111,7 +111,7 @@ export function calendarSyncControl(api: ApiClient): HTMLElement {
   function render(calendar: CalendarStatus): void {
     row.hidden = !calendar.connected;
     const time = calendar.checked_at
-      ? new Date(calendar.checked_at).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" })
+      ? new Date(calendar.checked_at).toLocaleString(dateLocale, { dateStyle: "short", timeStyle: "short" })
       : null;
     status.textContent = time ? t("calendar.refreshed", { time }) : t("calendar.synced");
   }
