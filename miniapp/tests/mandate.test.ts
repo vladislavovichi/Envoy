@@ -109,7 +109,7 @@ describe("shared vectors", () => {
 
   it("warns that compensation is a gift, not a refund", () => {
     expect(DEPOSIT_WARNING).toContain("подарок");
-    expect(DEPOSIT_WARNING).toContain("не возврат суммы залога");
+    expect(DEPOSIT_WARNING).toContain("Сумма залога не возвращается");
   });
 
   it("rejects calendar dates that would silently roll into a different day", () => {
@@ -125,7 +125,7 @@ describe("shared vectors", () => {
   });
 
   it("requires a whole number of negotiation rounds", () => {
-    expect(() => buildMandate({ ...STATE, max_rounds: 2.5 })).toThrow("Укажите лимит раундов");
+    expect(() => buildMandate({ ...STATE, max_rounds: 2.5 })).toThrow("Укажите число раундов");
   });
 
   it("builds the meeting mandate the server validates", () => {

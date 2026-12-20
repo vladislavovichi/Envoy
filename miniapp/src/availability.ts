@@ -56,9 +56,9 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
   listHeader.append(listTitle, zoneLabel);
   const list = element("div", undefined, { class: "availability-list" });
   const add = button("Добавить время", "text-button add availability-add");
-  const priorities = disclosure("Порядок вариантов времени");
+  const priorities = disclosure("Приоритет времени");
   const rankList = element("ol", undefined, { class: "priority-list" });
-  priorities.append(element("p", "Первый вариант — самый удобный.", { class: "muted" }), rankList);
+  priorities.append(element("p", "Поставьте самый удобный вариант первым.", { class: "muted" }), rankList);
 
   const dialog = element("dialog", undefined, { class: "day-sheet", "aria-labelledby": "day-sheet-title", "aria-describedby": "day-sheet-zone" });
   node.append(title, nav, strip, listHeader, list, add, dialog);
@@ -84,7 +84,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     range.textContent = formatter.formatRange(date(displayedWeek), date(last));
     listTitle.textContent = offset === 0 ? "На этой неделе" : "На неделе";
     zoneLabel.textContent = zoneName(zone);
-    zoneLabel.setAttribute("aria-label", `Изменить часовой пояс, сейчас ${zoneLabel.textContent}`);
+    zoneLabel.setAttribute("aria-label", `Изменить часовой пояс. Сейчас ${zoneLabel.textContent}`);
     strip.replaceChildren();
     list.replaceChildren();
     for (const day of days) {
@@ -185,7 +185,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     close.setAttribute("aria-label", "Закрыть");
     close.onclick = () => dialog.close();
     const fields = element("div", undefined, { class: original.length ? "day-fields" : "day-fields day-fields-new" });
-    const more = button("Ещё время", "text-button add day-more");
+    const more = button("Добавить ещё", "text-button add day-more");
     const error = element("p", undefined, { class: "feedback error", role: "alert" });
     const footer = element("div", undefined, { class: "day-sheet-footer" });
     const apply = button(original.length ? "Готово" : "Добавить время", "primary");

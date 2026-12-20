@@ -38,26 +38,26 @@ function explain(error: unknown): string {
   }
   if (error instanceof ApiError) {
     if (error.reason === "subscription_required") {
-      return "Для редактирования условий нужна активная подписка. Откройте раздел «Профиль».";
+      return "Чтобы изменить условия встречи, оформите подписку в разделе «Профиль».";
     }
     if (error.status === 401 || error.status === 403) {
-      return "Откройте Mini App заново из чата с ботом владельца.";
+      return "Снова откройте Mini App из чата с Envoy.";
     }
     if (error.status >= 500) {
       return "Envoy временно недоступен. Попробуйте ещё раз.";
     }
     const messages: Record<string, string> = {
-      bad_recovery: "Резервный код неверен или уже использован. Обновите статус.",
+      bad_recovery: "Резервный код неверен или уже использован. Проверьте код и обновите статус.",
       recovery_exists: "Код уже создан. Обновите статус.",
       stale_key: "Ключ изменился. Откройте приложение заново.",
       already_enrolled: "Ключ владельца уже зарегистрирован. Используйте устройство, на котором он был создан.",
       invalid_mandate: "Проверьте время, места и ограничения, затем попробуйте ещё раз.",
-      challenge_expired: "Время на подпись истекло. Закройте окно и запустите проверку снова.",
-      stale_version: "Условия уже изменились. Обновите статус и проверьте действующую версию.",
+      challenge_expired: "Время на подпись истекло. Закройте окно и снова нажмите «Проверить условия».",
+      stale_version: "Условия изменились. Обновите статус, чтобы открыть действующую версию.",
     };
-    return messages[error.reason] ?? "Envoy отклонил действие. Обновите статус и попробуйте снова.";
+    return messages[error.reason] ?? "Не удалось выполнить действие. Обновите статус и попробуйте ещё раз.";
   }
-  if (error instanceof TypeError) return "Не удалось связаться с Envoy. Проверьте подключение и повторите.";
+  if (error instanceof TypeError) return "Не удалось связаться с Envoy. Проверьте подключение и попробуйте ещё раз.";
   return error instanceof Error ? error.message : "Попробуйте ещё раз.";
 }
 
@@ -86,17 +86,17 @@ function review(state: MeetingState): HTMLElement {
   }));
   row("Часовой пояс", [state.timezone]);
   row("Где", state.places);
-  row("Срок действия", [state.keep_across_weeks ? "До отмены или новой публикации" : "До понедельника, 00:00 по часовому поясу встречи"]);
+  row("Срок действия", [state.keep_across_weeks ? "До отмены или публикации новых условий" : "До понедельника, 00:00 по часовому поясу встречи"]);
   if (state.excluded.length) row("Исключённые места", state.excluded);
 
-  row("Подтверждение", [state.confirm_before_agreeing ? "Вручную" : "По правилам встречи"]);
+  row("Подтверждение", [state.confirm_before_agreeing ? "Вручную" : "Автоматически по условиям встречи"]);
   row("Расписание", [state.private_calendar ? "Скрыто от собеседника" : "Доступно собеседнику"]);
   if (state.deposit_stars) row("Залог", [`${state.deposit_stars} Stars`]);
   const result = element("div");
   const extra = disclosure("Параметры переговоров");
   extra.append(
     element("p", `Время ${state.time_weight}%, место ${100 - state.time_weight}%`),
-    element("p", `Оценка от ${state.reservation}, до ${state.max_rounds} раундов`),
+    element("p", `Минимальная оценка · ${state.reservation}. Раундов · до ${state.max_rounds}.`),
   );
   extra.open = state.time_weight !== DEFAULTS.time_weight || state.reservation !== DEFAULTS.reservation
     || state.max_rounds !== DEFAULTS.max_rounds;
@@ -202,13 +202,13 @@ async function start(root: HTMLElement): Promise<void> {
   const business = disclosure("Telegram Business");
   const businessContent = element("div", undefined, { class: "disclosure-content" });
   const commands = element("p");
-  commands.append("В переписке откройте меню Envoy в верхней панели и выберите ",
+  commands.append("Откройте меню Envoy в верхней панели чата и выберите ",
     element("strong", "Управлять ботом"), ". В личном чате с Envoy нажмите ",
     element("strong", "Согласовать встречу"), " или ", element("strong", "Остановить согласование"), ".");
   const shortcuts = element("p");
-  shortcuts.append("Для запуска из переписки используйте ", element("code", "/envoy"),
-    ", для остановки — ", element("code", "/stop"),
-    ". Эти команды можно сохранить в настройках Telegram для бизнеса → Быстрые ответы.");
+  shortcuts.append("В чате отправьте ", element("code", "/envoy"),
+    " для запуска или ", element("code", "/stop"),
+    " для остановки. Сохраните команды в разделе «Быстрые ответы» в настройках Telegram для бизнеса.");
   businessContent.append(
     element("p", "Откройте настройки Telegram → Telegram для бизнеса → Чат-боты. Добавьте Envoy, выберите чаты и разрешите боту отвечать от вашего имени."),
     commands,
@@ -231,11 +231,11 @@ async function start(root: HTMLElement): Promise<void> {
       const state = activate ? await api.paySubscription() : await api.subscription();
       pay.hidden = state.included || state.active;
       if (state.included) {
-        status.textContent = "Доступ уже предоставлен.";
+        status.textContent = "Доступ к Envoy активен.";
       } else if (state.active && state.expires_at) {
         status.textContent = `Подписка активна до ${formatDate(state.expires_at, DAY)}.`;
       } else {
-        status.textContent = `${state.price} ₽ в месяц. В тестовом режиме деньги не списываются.`;
+        status.textContent = `${state.price} ₽ в месяц. Сейчас доступна тестовая оплата без списания денег.`;
         pay.textContent = `Тестовая оплата · ${state.price} ₽`;
       }
       if (activate && await editorLoad === undefined) editorLoad = undefined;
@@ -400,7 +400,7 @@ async function showEditor(
     try {
       state = await app.loadDraft(DEFAULTS);
     } catch {
-      draftProblem = "Черновик не удалось прочитать. Можно заполнить условия заново.";
+      draftProblem = "Не удалось открыть черновик. Заполните условия заново.";
     }
   }
 
@@ -540,13 +540,13 @@ async function showEditor(
         dialog.close();
         markStale(outcome.status === "confirmed"
           ? "Подпись принята. Обновите статус, чтобы увидеть результат."
-          : "Ответ на подпись потерялся. Обновите статус перед повтором.");
+          : "Не удалось проверить, принята ли подпись. Обновите статус перед повтором.");
         return;
       }
       renderStatus(outcome.active);
       if (outcome.status === "unknown") {
         dialog.close();
-        announce("Ответ на подпись потерялся. Проверьте действующие условия и доступ агента перед повтором.", true);
+        announce("Не удалось проверить, принята ли подпись. Проверьте условия и доступ агента перед повтором.", true);
       } else if (after) {
         await after();
       } else {
@@ -578,7 +578,7 @@ async function showEditor(
     }
     const pending = await app.prepareEnroll();
     confirm(pending, "Подтвердить ключ", "", [
-      element("p", "Ключ хранится на этом устройстве. После регистрации вы отдельно подтвердите действие."),
+      element("p", "Ключ останется на этом устройстве. После регистрации вы сможете подтвердить действие."),
     ], async () => {
       await next();
     });
@@ -586,7 +586,7 @@ async function showEditor(
 
   function markStale(message: string): void {
     active.hidden = false;
-    activeVersion.textContent = "Статус требует обновления";
+    activeVersion.textContent = "Обновите статус";
     activeDetails.hidden = true;
     refresh.hidden = false;
     publish.disabled = true;
@@ -614,9 +614,9 @@ async function showEditor(
     const backup = await createRecovery();
     const code = element("code", backup.code, { class: "recovery-code", dir: "ltr" });
     showDialog("Сохраните резервный код", [
-      element("p", "Сохраните код в менеджере паролей отдельно от Telegram. Он показывается один раз и позволяет заменить ключ владельца."),
+      element("p", "Код появится только один раз. Сохраните его в менеджере паролей вне Telegram, чтобы при необходимости заменить ключ владельца."),
       code,
-      element("p", "Код начнёт действовать после подтверждения.", { class: "muted" }),
+      element("p", "Подтвердите сохранение, чтобы активировать код.", { class: "muted" }),
     ], "Я сохранил код", async () => {
       const challenge = await api.challenge("set_recovery", { public_key: backup.publicKey });
       await api.confirm(challenge.id, await key.signChallenge(challenge));
@@ -643,7 +643,7 @@ async function showEditor(
       } catch (error) {
         if (error instanceof ApiError) throw error;
         dialog.close();
-        markStale("Ответ потерян. Обновите статус ключа перед повтором.");
+        markStale("Не удалось проверить, заменён ли ключ. Обновите статус перед повтором.");
         return;
       }
       dialog.close();
@@ -666,7 +666,7 @@ async function showEditor(
     } else {
       const setup = button("Создать резервный код");
       operation(setup, setupCode);
-      securityBody.append(element("p", "Создайте код заранее на устройстве с ключом, чтобы при его потере восстановить доступ к подписи."), setup);
+      securityBody.append(element("p", "Создайте резервный код на устройстве с ключом. Код поможет восстановить доступ к подписи, если ключ потеряется."), setup);
     }
   }
 
@@ -708,8 +708,8 @@ async function showEditor(
     const label = valid
       ? `Доступ к версии ${access.version} до ${formatDate(access.expires_at, DAY)}.`
       : access
-        ? "Прежний доступ больше не действует для текущих условий."
-        : "Доступ к переговорам не выдан.";
+        ? "Доступ агента больше не действует. Выдайте разрешение заново."
+        : "У агента пока нет доступа к переговорам.";
     agentContent.replaceChildren(element("p", label, { class: "muted" }));
 
     if (app.mode !== "sign") return;
@@ -724,7 +724,7 @@ async function showEditor(
     if (status.mandate?.attestation === "owner" && !valid) {
       const grant = button("Разрешить переговоры");
       operation(grant, () => withKey(async () => {
-        confirm(await app.prepare("delegate"), "Подписать доступ", "Доступ выдан.", [
+        confirm(await app.prepare("delegate"), "Подписать разрешение", "Доступ выдан.", [
           element("p", `Агент сможет вести переговоры по версии ${status.mandate!.version}.`),
         ]);
       }));
@@ -733,7 +733,7 @@ async function showEditor(
     if (access) {
       const revoke = button("Отозвать разрешение");
       operation(revoke, () => withKey(async () => {
-        confirm(await app.prepare("revoke_key"), "Подписать отзыв", "Доступ отозван.", [
+        confirm(await app.prepare("revoke_key"), "Подтвердить отзыв доступа", "Доступ отозван.", [
           element("p", "Агент потеряет выданный ему доступ к переговорам."),
         ]);
       }));
@@ -748,7 +748,7 @@ async function showEditor(
     content.append(element("p", SIGNING_UNAVAILABLE, { class: "notice" }));
   }
   if (!draftStorageAvailable) {
-    content.append(element("p", "Этот клиент Telegram не поддерживает сохранение черновиков.", { class: "notice" }));
+    content.append(element("p", "В этой версии Telegram черновики не сохраняются.", { class: "notice" }));
   } else {
     actions.append(save);
     operation(save, async () => {
@@ -766,7 +766,7 @@ async function showEditor(
   if (app.mode === "sign") {
     actions.append(publish);
     operation(publish, async () => {
-      if (syncingPreferences) throw new Error("Дождитесь синхронизации настроек.");
+      if (syncingPreferences) throw new Error("Дождитесь сохранения настроек.");
       editor.check();
       const draft = editor.current();
       const current = displayed;

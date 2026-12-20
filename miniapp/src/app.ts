@@ -6,7 +6,7 @@ import { buildMandate, describeChanges, type MeetingState } from "./mandate";
 export type Mode = "sign" | "view";
 
 export const SIGNING_UNAVAILABLE =
-  "Для подписи откройте Mini App в актуальной версии Telegram на устройстве с поддержкой защищённого хранилища.";
+  "Чтобы подписать условия, откройте Mini App в актуальной версии Telegram с поддержкой защищённого хранилища.";
 
 export interface PendingConfirmation {
   challenge: SigningChallenge;
@@ -92,8 +92,8 @@ export class MiniApp {
       challenge,
       title: TITLES.cancel_mandate,
       details: [
-        "Чтобы начать новые переговоры, нужно будет снова опубликовать условия.",
-        "Текущие переговоры и назначенные встречи сохранятся.",
+        "Чтобы начать новые переговоры, снова опубликуйте условия.",
+        "Текущие переговоры продолжатся, а назначенные встречи останутся в расписании.",
       ],
     };
   }
@@ -106,7 +106,7 @@ export class MiniApp {
     return {
       challenge,
       title: TITLES.mandate,
-      details: [`Вы подпишете условия версии ${current.version}. Они будут опубликованы как новая версия.`],
+      details: [`Envoy опубликует условия версии ${current.version} заново, с вашей подписью.`],
     };
   }
 

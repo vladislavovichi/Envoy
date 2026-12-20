@@ -40,7 +40,7 @@ function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => v
   const form = element("form", undefined, { class: "admin-form" });
   const enabled = element("input", undefined, { id: "summary-enabled", type: "checkbox" });
   const toggle = element("label", undefined, { class: "admin-toggle" });
-  toggle.append(enabled, document.createTextNode("Отправлять сводку"));
+  toggle.append(enabled, document.createTextNode("Отправлять сводку каждый день"));
   const schedule = element("select", undefined, { id: "summary-hour" });
   for (let hour = 0; hour < 24; hour++) {
     schedule.append(element("option", String(hour).padStart(2, "0") + ":00", { value: String(hour) }));
@@ -105,7 +105,7 @@ function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => v
       rel: "noopener noreferrer",
     }));
   } else {
-    metrics.append(element("p", "Ссылка на Grafana пока не настроена.", { class: "muted" }));
+    metrics.append(element("p", "Адрес Grafana не задан.", { class: "muted" }));
   }
 
   enabled.onchange = schedule.onchange = () => {
@@ -117,7 +117,7 @@ function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => v
     const patch = changes();
     if (save.disabled) return;
     enabled.disabled = schedule.disabled = save.disabled = true;
-    status.textContent = "Сохраняем изменения…";
+    status.textContent = "Сохраняем настройки…";
     try {
       render(await api.updateAdminSettings(patch));
       status.textContent = "Настройки сохранены.";
@@ -162,7 +162,7 @@ function cailaModelForm(api: ApiClient, initial: NonNullable<AdminSettings["cail
     try {
       current = (await api.updateCailaModel(select.value)).model;
       select.value = current;
-      status.textContent = "Модель сохранена для новых запросов.";
+      status.textContent = "Новые запросы будут использовать выбранную модель.";
     } catch (error) {
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
         accessLost();
@@ -192,7 +192,7 @@ export function adminDeviceReset(secure: TelegramStore, device: TelegramStore, d
   actions.append(back, submit);
   box.append(
     element("h2", "Удалить ключ и черновики?", { id: "device-reset-title" }),
-    element("p", "Ключ подписи и черновики будут удалены из Telegram на этом устройстве. Для дальнейшей подписи на нём может понадобиться резервный код."),
+    element("p", "Telegram удалит ключ подписи и черновики с этого устройства. Чтобы снова подписывать условия здесь, может понадобиться резервный код."),
     message,
     actions,
   );
@@ -224,7 +224,7 @@ export function adminDeviceReset(secure: TelegramStore, device: TelegramStore, d
     remaining = remaining.filter((_, index) => results[index]?.status === "rejected");
     message.classList.toggle("error", remaining.length > 0);
     message.textContent = remaining.length
-      ? `Telegram не подтвердил удаление ${remaining.map(({ label }) => label).join(" и ")}. Попробуйте ещё раз в актуальной версии Telegram.`
+      ? `Telegram не подтвердил удаление ${remaining.map(({ label }) => label).join(" и ")}. Обновите Telegram и попробуйте ещё раз.`
       : "Ключи и черновики удалены с этого устройства.";
     submit.hidden = remaining.length === 0;
     submit.disabled = false;

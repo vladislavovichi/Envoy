@@ -127,16 +127,16 @@ export function meetingEditor(
   const confirm = toggle("Согласовать со мной", "", state.confirm_before_agreeing);
   const describeConfirmation = () => {
     confirm.hint.textContent = confirm.input.checked
-      ? "Агент дождётся вашего решения."
-      : "Агент сможет подтвердить встречу сам.";
+      ? "Envoy попросит вас подтвердить встречу."
+      : "Envoy подтвердит встречу по вашим условиям.";
   };
   describeConfirmation();
-  const autoTitle = toggle("Назвать встречу автоматически", "Если тема не указана, Envoy подберёт название по месту или формату.", false);
-  const privacy = toggle("Скрыть расписание", "Оператору Envoy расписание доступно.", state.private_calendar ?? false);
-  const keep = toggle("Сохранять условия между неделями", "", state.keep_across_weeks ?? false);
+  const autoTitle = toggle("Подбирать название встречи", "Envoy подберёт название по месту или формату, если вы не указали тему.", false);
+  const privacy = toggle("Скрыть расписание от собеседника", "Оператор Envoy по-прежнему видит расписание.", state.private_calendar ?? false);
+  const keep = toggle("Продлевать условия каждую неделю", "", state.keep_across_weeks ?? false);
   const describeKeep = () => {
     keep.hint.textContent = keep.input.checked
-      ? "Условия действуют до отмены или следующей публикации."
+      ? "Условия действуют до отмены или публикации новых."
       : "Условия действуют до понедельника, 00:00 по часовому поясу встречи.";
   };
   const advanced = disclosure("Дополнительно");
@@ -179,7 +179,7 @@ export function meetingEditor(
         return;
       }
       input.setCustomValidity(duration.valueAsNumber < minimum.valueAsNumber
-        ? "Минимальная длительность должна быть не больше стандартной."
+        ? "Укажите минимальную длительность не больше стандартной."
         : "");
       const valid = input.reportValidity();
       input.setCustomValidity("");
@@ -197,8 +197,8 @@ export function meetingEditor(
     autoTitle.node,
     keep.node,
     field("Стандартная длительность, мин", duration),
-    field("Минимальная длительность, мин", minimum, "При согласовании двух агентов встреча может быть короче стандартной, до этого минимума."),
-    field("Время на подтверждение, мин", timeout, "Envoy учитывает более ранний срок у двух участников."),
+    field("Минимальная длительность, мин", minimum, "При согласовании через двух агентов встречу можно сократить до этого значения."),
+    field("Время на подтверждение, мин", timeout, "Envoy использует меньший срок из настроек обоих участников."),
     advanced,
   );
 
@@ -220,10 +220,10 @@ export function meetingEditor(
   const limits = element("div", undefined, { class: "field-grid" });
   limits.append(
     field("Минимальная оценка", reservation, "От 0 до 1. Чем выше, тем строже отбор."),
-    field("Лимит раундов", rounds, "Сколько обменов предложениями допускается."),
+    field("Лимит раундов", rounds, "Сколько раундов предложений может провести Envoy."),
   );
   extra.append(
-    field("Исключённые места", excluded, "Каждое место с новой строки."),
+    field("Исключённые места", excluded, "Укажите каждое место с новой строки."),
     field("Приоритет времени", weight),
     weighting,
     limits,

@@ -6,9 +6,9 @@ type Indicator = readonly [label: string, tone: "good" | "warn" | "bad" | "quiet
 
 const SERVICES = [
   ["telegram", "Бот Envoy", "Telegram Bot API"],
-  ["postgres", "PostgreSQL", "Проверка запроса к базе"],
-  ["redis", "Redis", "Проверка соединения"],
-  ["caila", "Caila", "Локальный сервис LLM"],
+  ["postgres", "PostgreSQL", "Запрос к базе данных"],
+  ["redis", "Redis", "Подключение к Redis"],
+  ["caila", "Caila", "Сервис языковых моделей"],
 ] as const;
 
 const AVAILABILITY: Record<Availability, Indicator> = {
@@ -23,20 +23,20 @@ const CONTAINER_STATE: Record<ContainerStatus["state"], Indicator> = {
   paused: ["На паузе", "warn"],
   restarting: ["Перезапуск", "warn"],
   exited: ["Остановлен", "bad"],
-  dead: ["Авария", "bad"],
+  dead: ["Аварийно остановлен", "bad"],
   removing: ["Удаляется", "warn"],
   unknown: ["Неизвестно", "quiet"],
 };
 
 const DOCKER_HEALTH: Record<NonNullable<ContainerStatus["health"]>, Indicator> = {
   healthy: ["Проверка пройдена", "good"],
-  unhealthy: ["Сбой проверки", "bad"],
+  unhealthy: ["Проверка не пройдена", "bad"],
   starting: ["Ожидает проверки", "warn"],
 };
 
 const KUBERNETES_HEALTH: typeof DOCKER_HEALTH = {
   healthy: ["Готов", "good"],
-  unhealthy: ["Сбой проверки", "bad"],
+  unhealthy: ["Проверка не пройдена", "bad"],
   starting: ["Запускается", "warn"],
 };
 
@@ -54,8 +54,8 @@ const CHECKS: Record<string, string> = {
 
 const DIAGNOSIS_STATE = {
   disabled: "Автоматическая диагностика отключена.",
-  pending: "Готовим разбор инцидента.",
-  unavailable: "Сервис диагностики недоступен. Повторим автоматически, если сбой сохранится.",
+  pending: "Готовим диагностику инцидента.",
+  unavailable: "Сервис диагностики недоступен. Если сбой сохранится, проверка повторится автоматически.",
   ready: "",
 };
 
@@ -153,7 +153,7 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
     const steps = element("ol");
     for (const step of diagnosis.next_steps) steps.append(element("li", step));
     incidentBody.append(
-      element("h3", "Разбор Caila"),
+      element("h3", "Диагностика Caila"),
       element("p", diagnosis.summary),
       element("h4", "Вероятная причина"),
       element("p", diagnosis.likely_cause),
@@ -177,7 +177,7 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
       : [];
     const alert = status.incident?.active || Object.values(status.services).includes("down")
       || rows.some(({ indicator, dockerHealth }) => indicator[1] === "bad" || dockerHealth?.[1] === "bad");
-    stamp.textContent = `${alert ? "Требуется внимание" : "Проверено"} · ${TIME.format(new Date(status.checked_at))}`;
+    stamp.textContent = `${alert ? "Требуется внимание" : "Обновлено"} · ${TIME.format(new Date(status.checked_at))}`;
     stamp.dataset.tone = alert ? "warn" : "quiet";
     services.replaceChildren(...SERVICES.flatMap(([id, name, caption]) => {
       const availability = status.services[id];
@@ -191,7 +191,7 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
       count.dataset.tone = "quiet";
       dockerStamp.textContent = state.state === "disabled"
         ? "Сбор статусов контейнеров не настроен."
-        : "Свежий снимок недоступен. Попробуйте обновить позже.";
+        : "Последнее состояние контейнеров недоступно. Попробуйте обновить позже.";
       containers.replaceChildren();
       return;
     }
@@ -200,7 +200,7 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
     count.textContent = attention ? `Внимание (${attention}/${rows.length})` : String(rows.length);
     count.dataset.tone = attention ? "warn" : "quiet";
     dockerStamp.textContent = rows.length
-      ? `Снимок ${TIME.format(new Date(state.checked_at))}`
+      ? `Обновлено ${TIME.format(new Date(state.checked_at))}`
       : "В проекте нет контейнеров.";
     containers.replaceChildren(...rows.map(({ container, indicator, dockerHealth, running }) => {
       const caption = container.reason
@@ -234,7 +234,7 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
         if (!loadedAt) stamp.textContent = "Нет данных";
         live.textContent = loadedAt
           ? "Не удалось обновить. Показаны результаты предыдущей проверки."
-          : "Не удалось получить состояние. Попробуйте обновить.";
+          : "Не удалось проверить сервисы. Нажмите «Обновить».";
       }
     } finally {
       refresh.disabled = false;

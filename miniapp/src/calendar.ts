@@ -3,9 +3,9 @@ import { ApiClient, ApiError } from "./api";
 import { button, element, field } from "./editor";
 
 const errors: Record<string, string> = {
-  subscription_required: "Для подключения нужна активная подписка. Откройте раздел «Профиль».",
-  invalid_calendar: "Проверьте ссылку CalDAV, логин и пароль приложения.",
-  calendar_unavailable: "Не удалось проверить календарь. Проверьте ссылку и доступ в Яндексе.",
+  subscription_required: "Чтобы подключить календарь, оформите подписку в разделе «Профиль».",
+  invalid_calendar: "Проверьте ссылку CalDAV, почту Яндекс ID и пароль приложения.",
+  calendar_unavailable: "Не удалось проверить календарь. Проверьте ссылку CalDAV и доступ к календарю в Яндексе.",
 };
 
 function input(id: string, type: string, autocomplete: string): HTMLInputElement {
@@ -40,7 +40,7 @@ export async function showCalendar(content: HTMLElement, status: HTMLElement, ap
     submit,
   );
   section.append(
-    element("p", "Envoy проверяет, свободно ли указанное время. Названия и описания событий остаются в календаре."),
+    element("p", "Envoy проверяет занятость. Названия и описания событий остаются в календаре."),
     form, disconnect, revoke, retry,
   );
   content.append(section);
@@ -76,7 +76,7 @@ export async function showCalendar(content: HTMLElement, status: HTMLElement, ap
   form.onsubmit = async (event) => {
     event.preventDefault();
     submit.disabled = true;
-    status.textContent = "Проверяем доступ к календарю…";
+    status.textContent = "Подключаем календарь…";
     try {
       render((await api.connectCalendar(url.value, login.value, password.value)).connected);
       form.reset();

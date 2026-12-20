@@ -16,8 +16,8 @@ export interface MeetingState {
 
 export const DEPOSIT_PROVIDER = "stars";
 export const DEPOSIT_WARNING =
-  "Залог удерживает платформа Envoy, не Telegram. При срыве второй стороной вы получите подарок; " +
-  "это не возврат суммы залога, а если подходящего подарка нет, компенсации не будет.";
+  "Envoy удерживает залог. Если собеседник нарушит договорённость, Envoy может отправить подарок " +
+  "в качестве компенсации. Сумма залога не возвращается. Если подходящего подарка нет, компенсации не будет.";
 
 export const SENSITIVE_FIELDS = ["time_weight", "reservation"] as const;
 
@@ -196,7 +196,7 @@ export function validate(state: MeetingState, savedRounds?: number): string[] {
     errors.push("Укажите минимальную оценку предложения от 0 до 1.");
   }
   if (!Number.isInteger(state.max_rounds) || state.max_rounds < bounds.maxRounds.min || state.max_rounds > bounds.maxRounds.max) {
-    errors.push("Укажите лимит раундов в доступном диапазоне.");
+    errors.push(`Укажите число раундов от ${bounds.maxRounds.min} до ${bounds.maxRounds.max}.`);
   }
   const deposit = state.deposit_stars ?? 0;
   if (!Number.isInteger(deposit) || deposit < bounds.deposit.min || deposit > bounds.deposit.max) {
@@ -314,7 +314,7 @@ export function describeChanges(
   before: Record<string, unknown> | null,
   after: Record<string, unknown>,
 ): string[] {
-  if (before === null) return ["Будут опубликованы новые условия встречи."];
+  if (before === null) return ["Envoy опубликует новые условия встречи."];
   const labels: Record<string, string> = {
     template: "тип встречи",
     meeting_timezone: "часовой пояс",
@@ -332,5 +332,5 @@ export function describeChanges(
   const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
     .map((key) => labels[key] ?? "дополнительные настройки");
-  return changed.length ? [`Изменения — ${[...new Set(changed)].join(", ")}.`] : [];
+  return changed.length ? [`Изменятся ${[...new Set(changed)].join(", ")}.`] : [];
 }

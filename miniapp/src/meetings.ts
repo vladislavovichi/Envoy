@@ -113,7 +113,7 @@ function card(
 
   const expand = button("", "meeting-control meeting-expand");
   expand.append(icon("chevron", 20));
-  expand.setAttribute("aria-label", `Детали встречи: ${title}`);
+  expand.setAttribute("aria-label", `Открыть детали встречи · ${title}`);
   expand.setAttribute("aria-controls", detailId);
   expand.setAttribute("aria-expanded", "false");
   expand.onclick = () => {
@@ -194,7 +194,7 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
   dialogContent.append(
     element("h2", "Отменить встречу?", { id: "meeting-cancel-title" }),
     details,
-    element("p", "Встреча будет отменена для обоих участников. Envoy попробует известить собеседника."),
+    element("p", "Встреча будет отменена для обоих участников. Envoy попробует сообщить об отмене собеседнику."),
     dialogError,
     dialogActions,
   );
@@ -302,7 +302,7 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
     filters.hidden = false;
     body.replaceChildren();
     if (!first) {
-      body.append(element("p", "В этот период встреч пока нет.", { class: "notice agenda-empty" }));
+      body.append(element("p", "Встреч на этот период нет.", { class: "notice agenda-empty" }));
       return;
     }
     body.append(meetingCard(first, true));
@@ -349,11 +349,11 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
       if (statusCode === 401) {
         status.textContent = "Откройте Mini App заново из Telegram.";
       } else if (statusCode === 403) {
-        status.textContent = "Для просмотра встреч нужен доступ к Envoy.";
+        status.textContent = "Откройте «Профиль», чтобы проверить доступ к Envoy.";
       } else {
         status.textContent = body.hasChildNodes()
-          ? "Не удалось обновить встречи. Показаны данные последней загрузки."
-          : "Не удалось загрузить встречи. Нажмите ↻ для повтора.";
+          ? "Не удалось обновить встречи. Показано последнее загруженное расписание."
+          : "Не удалось загрузить встречи. Нажмите «Обновить встречи».";
       }
     } finally {
       if (current === revision) refresh.disabled = false;
