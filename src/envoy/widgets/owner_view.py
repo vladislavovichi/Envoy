@@ -17,6 +17,7 @@ from envoy.app.ports import (
 )
 from envoy.domain.ids import SessionId
 from envoy.domain.telegram import ReplyMarkup
+from envoy.locale import tr
 from envoy.ports.clock import Clock
 from envoy.security.widget_projection import Dashboard, EscalationCard, IssueRow, SummaryRow
 from envoy.telegram.ports import SendRejected, WidgetTransport
@@ -250,7 +251,7 @@ class WidgetOwnerView:
         if rest:
             renderer = self._text.renderer
             lines = [
-                f"Ещё {len(rest)} из {len(rows)}:",
+                tr("summary.remaining", rest=len(rest), rows=len(rows)),
                 *(renderer.summary_row(row) for row in rest),
             ]
             await self._text.deliver(target, "\n".join(lines))

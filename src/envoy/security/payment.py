@@ -4,9 +4,10 @@ from collections.abc import Iterable, Sequence
 from stdnum import luhn
 
 from envoy.domain.telegram import TextEntity
+from envoy.locale import tr
 
-CARD_LABEL = "[карта]"
-TON_LABEL = "[TON-адрес]"
+CARD_LABEL = tr("redaction.card")
+TON_LABEL = tr("redaction.ton_address")
 DIGIT_RUN = re.compile(r"\d(?:[\d -]*\d)?")
 TON_PATTERNS = (
     re.compile(r"(?<![A-Za-z0-9_-])[EUk0]Q[A-Za-z0-9_-]{46}(?![A-Za-z0-9_-])"),

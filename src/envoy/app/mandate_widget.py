@@ -8,6 +8,7 @@ import structlog
 
 from envoy.domain.ids import MandateId, OwnerId, owner_for_user
 from envoy.domain.telegram import InlineButton, ReplyMarkup, WidgetQueryUpdate
+from envoy.locale import tr
 from envoy.mandate.ports import MandateNotFound, MandateStore
 from envoy.ports.rng import Rng
 from envoy.telegram.ports import MessageSender, QueryExpired, SendRejected, WidgetTransport
@@ -83,26 +84,25 @@ class MandateWidgetFlow:
 
     def _fallback(self) -> str:
         link = self._miniapp or "Mini App Envoy"
-        return f"Условия встречи\n\nИзмените черновик в Mini App.\n{link}"
+        return tr("terms_editor.widget_fallback", link=link)
 
     async def send_editor(self, user_id: int) -> None:
         if self._miniapp is not None and self._miniapp.startswith("https://"):
-            markup = ReplyMarkup(((InlineButton("Открыть редактор", web_app_url=self._miniapp),),))
-            await self._text(
-                user_id, "Задайте время и место, затем подпишите условия.", reply_markup=markup
+            markup = ReplyMarkup(
+                ((InlineButton(tr("terms_editor.open"), web_app_url=self._miniapp),),)
             )
+            await self._text(user_id, tr("terms_editor.editor_hint"), reply_markup=markup)
         else:
             await self._text(
                 user_id,
-                "Задайте время и место в разделе «Встречи». "
-                "Если раздел недоступен, проверьте подключение в «Настройках».",
+                tr("terms_editor.fallback"),
             )
 
     async def send(self, user_id: int) -> None:
         owner = owner_for_user(user_id)
         active = await self._mandates.active(owner)
         if active is None:
-            await self._text(user_id, "Напишите, когда и где вам удобно встретиться.")
+            await self._text(user_id, tr("terms_editor.fallback_prompt"))
             return
         draft = await self._mandates.save_draft(owner, active.mandate, self._rng.token_bytes(32))
         view = project(draft.mandate, draft.version, self._label)

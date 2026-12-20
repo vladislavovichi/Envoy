@@ -14,6 +14,7 @@ from envoy.app.steps import SessionSteps
 from envoy.domain.canonical import decode
 from envoy.domain.offer import Offer
 from envoy.domain.telegram import BusinessConnection, InlineButton, ReplyMarkup
+from envoy.locale import tr
 from envoy.telegram.formatting import heading_entities
 from envoy.telegram.ports import MessageEditor, SendRejected
 
@@ -96,15 +97,26 @@ class SharedMeetingCards:
         old, new = previous.values.get("time"), current.values.get("time")
         if isinstance(old, datetime) and isinstance(new, datetime) and old != new:
             lines.append(
-                f"Начало · {self._execution.meeting_moment(old)} "
-                f"→ {self._execution.meeting_moment(new)}."
+                tr(
+                    "meeting_review.time_changed",
+                    old=self._execution.meeting_moment(old),
+                    new=self._execution.meeting_moment(new),
+                )
             )
         old_place, new_place = previous.values.get("place"), current.values.get("place")
         if old_place != new_place:
-            lines.append(f"Место изменилось с «{old_place}» на «{new_place}».")
+            lines.append(
+                tr("meeting_review.place_changed", old_place=old_place, new_place=new_place)
+            )
         old_minutes, new_minutes = offer_minutes(previous), offer_minutes(current)
         if old_minutes != new_minutes:
-            lines.append(f"Длительность изменилась с {old_minutes} на {new_minutes} мин.")
+            lines.append(
+                tr(
+                    "meeting_review.duration_changed",
+                    old_minutes=old_minutes,
+                    new_minutes=new_minutes,
+                )
+            )
         return lines
 
     async def prompt(
@@ -128,43 +140,43 @@ class SharedMeetingCards:
                 continue
             needs_title = owner == agreement.initiator and agreement.title is None
             needs_answer = owner in agreement.required and owner not in agreement.approved
-            heading = "Ждём собеседника"
+            heading = tr("meeting_review.waiting")
             if agreement.ready:
-                heading = "Проверяем доступность"
+                heading = tr("meeting_review.checking")
             elif agreement.recovery:
-                heading = "Подбираем новое предложение"
+                heading = tr("meeting_review.searching")
             elif agreement.chooser == owner:
-                heading = "Выберите новое время"
+                heading = tr("meeting_review.choose_time")
             elif agreement.chooser is None and (needs_title or needs_answer):
-                heading = "Подтвердите встречу"
+                heading = tr("meeting_review.confirm_heading")
             lines = [self._execution.counterpart_card(offer, agreement.title, heading=heading)]
             deadline = self._execution.meeting_moment(agreement.review_deadline)
-            lines.append(f"Подтвердите до {deadline}.")
+            lines.append(tr("meeting_review.deadline", deadline=deadline))
             if previous is not None:
-                lines.append("\n".join(["Новый вариант", *self._difference(previous, offer)]))
+                lines.append(
+                    "\n".join([tr("meeting_review.new_offer"), *self._difference(previous, offer)])
+                )
             buttons: list[tuple[InlineButton, ...]] = []
             callback = f"meeting:{other}:{agreement.revision}"
             if agreement.recovery:
-                lines[0] = lines[0].replace("\n\n", "\n\nПредыдущий вариант\n", 1)
+                lines[0] = lines[0].replace("\n\n", tr("meeting_review.previous_offer"), 1)
                 notice, label = {
-                    "dates": ("У участников нет общего свободного времени.", "Добавить даты"),
+                    "dates": (tr("meeting_review.no_common_time"), tr("meeting_review.add_dates")),
                     "place": (
-                        "В условиях участников нет общего места.",
-                        "Попробовать другое место",
+                        tr("meeting_review.no_common_place"),
+                        tr("meeting_review.try_other_place"),
                     ),
                     "duration": (
-                        "Есть свободное время для более короткой встречи.",
-                        "Сократить встречу",
+                        tr("meeting_review.shorter_available"),
+                        tr("meeting_review.shorten"),
                     ),
-                    "retry": ("Не удалось проверить доступность участников.", "Проверить ещё раз"),
+                    "retry": (tr("meeting_review.check_error"), tr("meeting_review.retry")),
                 }[agreement.recovery]
                 lines.append(notice)
                 if agreement.recovery in {"dates", "place"} and self._miniapp_url:
-                    lines.append(
-                        "Опубликуйте обновлённые условия, затем нажмите «Проверить ещё раз»."
-                    )
+                    lines.append(tr("meeting_review.publish_then_retry"))
                     buttons.append((InlineButton(label, web_app_url=self._miniapp_url),))
-                    label = "Проверить ещё раз"
+                    label = tr("meeting_review.retry")
                 buttons.append((InlineButton(label, f"{callback}:retry"),))
             elif agreement.choices and agreement.chooser == owner:
                 for index, choice in enumerate(agreement.choices):
@@ -174,7 +186,11 @@ class SharedMeetingCards:
                     lines.append(
                         "\n".join(
                             [
-                                f"Вариант {index + 1} · {self._execution.meeting_moment(start)}",
+                                tr(
+                                    "meeting_review.option",
+                                    number=index + 1,
+                                    start=self._execution.meeting_moment(start),
+                                ),
                                 *self._difference(offer, candidate),
                             ]
                         )
@@ -182,33 +198,39 @@ class SharedMeetingCards:
                     buttons.append(
                         (
                             InlineButton(
-                                f"Выбрать вариант {index + 1}",
+                                tr("meeting_review.choose_option", number=index + 1),
                                 f"{callback}:pick:{index}",
                             ),
                         )
                     )
-                buttons.append((InlineButton("Вернуться к предложению", f"{callback}:back"),))
+                buttons.append((InlineButton(tr("meeting_review.back"), f"{callback}:back"),))
             elif not agreement.choices and not agreement.ready:
                 if needs_title:
-                    lines.append("Добавьте название встречи")
+                    lines.append(tr("meeting_review.name_hint"))
                     buttons.append(
-                        (InlineButton("Назвать встречу", f"{callback}:name", "primary"),)
+                        (InlineButton(tr("meeting_review.name"), f"{callback}:name", "primary"),)
                     )
                 if needs_answer:
                     buttons.extend(
                         (
                             (
-                                InlineButton("Подтвердить", f"{callback}:keep", "success"),
-                                InlineButton("Изменить длительность", f"{callback}:edit"),
+                                InlineButton(
+                                    tr("meeting_review.confirm"), f"{callback}:keep", "success"
+                                ),
+                                InlineButton(
+                                    tr("meeting_review.change_duration"), f"{callback}:edit"
+                                ),
                             ),
                             (
-                                InlineButton("Другое время", f"{callback}:time"),
-                                InlineButton("Другое место", f"{callback}:place"),
+                                InlineButton(tr("meeting_review.other_time"), f"{callback}:time"),
+                                InlineButton(tr("meeting_review.other_place"), f"{callback}:place"),
                             ),
                         )
                     )
             if not agreement.ready:
-                buttons.append((InlineButton("Отменить встречу", f"{callback}:cancel", "danger"),))
+                buttons.append(
+                    (InlineButton(tr("meeting.cancel"), f"{callback}:cancel", "danger"),)
+                )
             rich = all(button.web_app_url is None for row in buttons for button in row)
             markup = (
                 ReplyMarkup(tuple(buttons), rich=rich, allow_fallback=False) if buttons else None
@@ -225,7 +247,7 @@ class SharedMeetingCards:
                     await self._edit_card(
                         connection,
                         current_id,
-                        "Актуальное предложение в другой карточке.",
+                        tr("meeting_review.other_card"),
                         None,
                     )
                 agreement.cards[owner] = message_id
@@ -234,12 +256,16 @@ class SharedMeetingCards:
                 )
 
     async def expire(self, agreement: MeetingAgreement) -> None:
-        heading = "Срок подтверждения истёк."
+        heading = tr("meeting_review.expired")
         await self.finish(agreement, heading, notify=False)
         for connection_id in (agreement.connection, agreement.peer_connection):
             connection = await self._connections.get(connection_id)
             if connection is not None:
-                title = f" Встреча «{agreement.title}»." if agreement.title else ""
+                title = (
+                    tr("meeting_review.expired_title", title=agreement.title)
+                    if agreement.title
+                    else ""
+                )
                 await self._send(connection, heading + title, None)
 
     async def finish(

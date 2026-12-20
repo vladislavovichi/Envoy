@@ -12,6 +12,7 @@ import structlog
 from envoy.app.ports import SessionRecord
 from envoy.domain.ids import SessionId
 from envoy.domain.telegram import GuestMessageUpdate, InlineQueryUpdate, MessageUpdate
+from envoy.locale import tr
 from envoy.ports.clock import Clock
 from envoy.ports.rng import Rng
 from envoy.telegram.ports import BotIdentity, InviteSurface, MessageSender, SendRejected
@@ -19,10 +20,7 @@ from envoy.telegram.ports import BotIdentity, InviteSurface, MessageSender, Send
 logger = structlog.get_logger()
 HUMAN = "human"
 AGENT_PREFIX = "agent:"
-CARD_TEXT = (
-    "Envoy — ИИ-агент, который согласовывает встречи от имени владельца. "
-    "Итог подтверждает человек."
-)
+CARD_TEXT = tr("invitation.disclosure")
 
 
 class InvitationRejected(PermissionError):
@@ -186,11 +184,7 @@ class InvitationFlow:
     async def invite(self, record: SessionRecord) -> str:
         token = await self.issue(record.id, record.counterpart_chat_id, record.deadline)
         link = await self.link(token)
-        text = (
-            f"{CARD_TEXT} Если у вас есть свой агент, перешлите ему ссылку. "
-            "Чтобы дать агенту разрешение, отправьте /authorize <ID бота> в чате с Envoy."
-            f"\n\n{link}"
-        )
+        text = tr("invitation.invite", card_text=CARD_TEXT, link=link)
         try:
             await self._sender.send_message(
                 record.counterpart_chat_id, text, business_connection_id=record.connection_id
@@ -204,8 +198,8 @@ class InvitationFlow:
         card: dict[str, Any] = {
             "type": "article",
             "id": query_id[:64] or "envoy",
-            "title": "Envoy — ИИ-агент",
-            "description": "Помощник для согласования встреч",
+            "title": tr("invitation.inline_title"),
+            "description": tr("invitation.inline_description"),
         }
         if rich:
             card["input_message_content"] = {
@@ -213,14 +207,17 @@ class InvitationFlow:
                     "html": (
                         f"<h3>Envoy</h3><p>{escape(CARD_TEXT)}</p>"
                         '<tg-button-row><tg-button type="url" style="primary" '
-                        f'url="{escape(link)}">Открыть Envoy</tg-button></tg-button-row>'
+                        f'url="{escape(link)}">{escape(tr("profile.open_miniapp"))}'
+                        "</tg-button></tg-button-row>"
                     )
                 }
             }
         else:
             card["input_message_content"] = {"message_text": f"{CARD_TEXT}\n\n{link}"}
             card["reply_markup"] = {
-                "inline_keyboard": [[{"text": "Открыть Envoy", "url": link, "style": "primary"}]]
+                "inline_keyboard": [
+                    [{"text": tr("profile.open_miniapp"), "url": link, "style": "primary"}]
+                ]
             }
         return card
 
@@ -249,21 +246,21 @@ class InvitationFlow:
         command = parts[0] if parts else ""
         if command == "/authorize" and len(parts) == 2 and parts[1].isdigit():
             await self._repo.authorize(update.user_id, int(parts[1]))
-            reply = f"Агент {parts[1]} может продолжить переговоры от вашего имени."
+            reply = tr("invitation.authorized", bot_id=parts[1])
         elif command == "/start" and len(parts) == 2:
             try:
                 await self.claim_human(parts[1], update.user_id)
             except InvitationRejected as error:
                 reply = {
-                    "wrong_user": "Это приглашение предназначено другому участнику.",
-                    "token_used": "Это приглашение уже использовано.",
-                    "token_expired": "Срок приглашения истёк. Попросите новое.",
+                    "wrong_user": tr("invitation.wrong_user"),
+                    "token_used": tr("invitation.used"),
+                    "token_expired": tr("invitation.expired"),
                 }.get(
                     error.reason,
-                    "Приглашение недействительно. Попросите новое.",
+                    tr("invitation.invalid"),
                 )
             else:
-                reply = "Вернитесь в чат с собеседником, чтобы продолжить переговоры."
+                reply = tr("invitation.resume")
         else:
             reply = f"{CARD_TEXT} {await self.link()}"
         try:

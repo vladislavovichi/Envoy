@@ -1,14 +1,31 @@
+import json
+import re
 from functools import cache
+from html import escape
 from importlib.resources import files
 from typing import Literal
+
+from envoy.locale import DEFAULT_LOCALE, message_template, resolve_locale
 
 type WidgetKind = Literal["dashboard", "escalation", "summary", "mandate", "meeting"]
 
 CURRENT_VERSION = 1
 WIDGET_KINDS: tuple[WidgetKind, ...] = ("dashboard", "escalation", "summary", "mandate", "meeting")
+_MESSAGE = re.compile(r"\{\{(html|js):([a-z0-9_.]+)\}\}")
 
 
 @cache
-def load_widget(kind: WidgetKind, version: int = CURRENT_VERSION) -> str:
+def load_widget(
+    kind: WidgetKind, version: int = CURRENT_VERSION, *, locale: str = DEFAULT_LOCALE
+) -> str:
     resource = files("envoy.widgets").joinpath("resources", f"{kind}-v{version}.html")
-    return resource.read_text("utf-8")
+
+    def render(match: re.Match[str]) -> str:
+        value = message_template(match[2], locale=locale)
+        if match[1] == "html":
+            return escape(value)
+        # Keep script tags in translated text from ending the inline script.
+        return json.dumps(value, ensure_ascii=False).replace("<", "\\u003c")
+
+    html = resource.read_text("utf-8").replace("{{lang}}", resolve_locale(locale))
+    return _MESSAGE.sub(render, html)

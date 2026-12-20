@@ -3,6 +3,7 @@ from html import escape
 from itertools import pairwise
 
 from envoy.domain.telegram import InlineButton, ReplyMarkup, TextEntity
+from envoy.locale import tr
 
 _INLINE_TAGS = {
     "bold": "b",
@@ -17,7 +18,7 @@ _FIELD = re.compile(r"([\w @/()]{1,28} — )(\S.*)")
 
 def miniapp_markup(url: str, *, rich: bool = False) -> ReplyMarkup:
     return ReplyMarkup(
-        ((InlineButton("Открыть Envoy", style="primary", web_app_url=url),),),
+        ((InlineButton(tr("profile.open_miniapp"), style="primary", web_app_url=url),),),
         rich=rich,
         allow_fallback=not rich,
     )

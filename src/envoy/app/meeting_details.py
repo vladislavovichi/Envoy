@@ -2,16 +2,17 @@ from datetime import datetime, timedelta
 
 from envoy.domain.meeting import MAX_MEETING_MINUTES, meeting_title
 from envoy.domain.offer import Offer
+from envoy.locale import tr
 from envoy.mandate.schema import Cmp, DatetimeIssue, Mandate
 
 
 def suggested_meeting_title(offer: Offer) -> str:
     place = offer.values.get("place")
     if not isinstance(place, str) or not place.strip():
-        return "Встреча"
+        return tr("meeting.title")
     if "://" in place or place.lower().startswith(("www.", "онлайн", "online")):
-        return "Онлайн-встреча"
-    return meeting_title(f"Встреча · {place}") or "Встреча"
+        return tr("meeting.online_title")
+    return meeting_title(tr("meeting.title_with_place", place=place)) or tr("meeting.title")
 
 
 def offer_minutes(offer: Offer) -> int | None:

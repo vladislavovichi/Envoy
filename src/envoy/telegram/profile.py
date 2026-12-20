@@ -6,15 +6,19 @@ from typing import Annotated
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
+from envoy.locale import tr
+
 logger = structlog.get_logger()
 
 
 class TelegramProfile(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    description: Annotated[str, Field(min_length=1, max_length=512)]
-    menu_text: Annotated[str, Field(min_length=1)]
-    commands: dict[str, Annotated[str, Field(min_length=1, max_length=256)]]
+    description: Annotated[str, Field(min_length=1, max_length=512)] = tr("profile.description")
+    menu_text: Annotated[str, Field(min_length=1)] = tr("profile.open_miniapp")
+    commands: dict[str, Annotated[str, Field(min_length=1, max_length=256)]] = Field(
+        default_factory=dict
+    )
 
 
 def load_profile() -> TelegramProfile | None:

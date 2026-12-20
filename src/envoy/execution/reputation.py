@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, Protocol
 
+from envoy.locale import tr
+
 type ReputationKind = Literal["fulfilled", "breached", "disputed"]
 
 DISPUTE_WEIGHT = 0.5
@@ -61,9 +63,12 @@ class DecayingCounters:
 
 def describe(score: ReputationScore) -> str:
     if not score.known:
-        return "новый собеседник · сделок пока нет"
+        return tr("reputation.new_peer")
     fulfilled, breached, disputed = score.counts
-    return (
-        f"выполнено {fulfilled} · сорвано {breached} · оспорено {disputed}\n"
-        f"оценка с учётом давности · {score.value:.2f} из 1"
+    return tr(
+        "reputation.score",
+        fulfilled=fulfilled,
+        breached=breached,
+        disputed=disputed,
+        value=score.value,
     )

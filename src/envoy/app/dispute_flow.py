@@ -21,6 +21,7 @@ from envoy.journal.bundle import (
     join_parts,
     verify_bundle,
 )
+from envoy.locale import tr
 from envoy.ports.clock import Clock
 from envoy.ports.rng import Rng
 from envoy.telegram.ports import CallbackAnswerer, MessageSender, SendRejected
@@ -36,13 +37,13 @@ CHOICES: dict[str, Outcome] = {
     "c": "favor_counterpart",
     "b": "refund_both",
 }
-UNKNOWN_CLAIM = "Ссылка на компенсацию недействительна."
+UNKNOWN_CLAIM = tr("dispute.invalid_claim")
 CLAIM_REPLIES = {
-    "sent": "Подарок отправлен в качестве компенсации. Залог не возвращается.",
-    "skipped": "Подходящего подарка нет. Компенсация недоступна.",
-    "failed": "Не удалось отправить подарок. Откройте /paysupport, чтобы связаться с поддержкой.",
+    "sent": tr("dispute.gift_sent"),
+    "skipped": tr("dispute.gift_unavailable"),
+    "failed": tr("dispute.gift_failed"),
 }
-CLAIM_PENDING = "Заявка принята. Откройте ссылку позже, чтобы проверить статус подарка."
+CLAIM_PENDING = tr("dispute.gift_pending")
 
 type VerdictListener = Callable[[DisputeCase], Awaitable[None]]
 
@@ -55,15 +56,13 @@ class Arbiter(Protocol):
 
 def _summary(report: BundleReport) -> str:
     if report.verified:
-        return (
-            f"проверена · раскрыто сообщений {report.disclosed} · скрыто записей {report.withheld}"
-        )
+        return tr("dispute.report_verified", disclosed=report.disclosed, withheld=report.withheld)
     problems = list(report.problems)
     if not report.chain_ok:
         problems.append("broken_chain")
     if not report.signatures_ok:
         problems.append("bad_signature")
-    return "не прошла проверку · " + ", ".join(problems)
+    return tr("dispute.report_unverified") + ", ".join(problems)
 
 
 class AdminArbiter:
@@ -79,24 +78,26 @@ class AdminArbiter:
         if self._admin is None:
             logger.warning("dispute_without_arbiter", sid=str(case.sid))
             return
-        who = "владелец Envoy" if case.opened_by_me else "собеседник"
-        peer = "ещё не получена" if case.peer_report is None else _summary(case.peer_report)
+        who = tr("dispute.opened_by_owner") if case.opened_by_me else tr("dispute.opened_by_peer")
+        peer = (
+            tr("dispute.missing_report") if case.peer_report is None else _summary(case.peer_report)
+        )
         text = "\n".join(
             [
-                f"Решение по спору\n\nСделка {case.sid.hex}\nСпор открыл {who}.",
-                f"Условия — {case.terms}",
-                f"Выгрузка журнала владельца · {_summary(case.own_report)}",
-                f"Выгрузка журнала собеседника · {peer}",
-                f"Примите решение до {case.deadline:%d.%m.%Y %H:%M} UTC. Затем залог вернётся.",
-                "Это решение касается залога владельца Envoy.",
+                tr("dispute.heading", hex=case.sid.hex, who=who),
+                tr("dispute.terms", terms=case.terms),
+                tr("dispute.owner_journal", report=_summary(case.own_report)),
+                tr("dispute.peer_journal", peer=peer),
+                tr("dispute.deadline", deadline=case.deadline),
+                tr("dispute.deposit_scope"),
             ]
         )
         data = f"{ARBITER_PREFIX}{{}}:{case.sid.hex}"
         markup = ReplyMarkup(
             (
-                (InlineButton("В пользу владельца", data.format("o"), "success"),),
-                (InlineButton("В пользу собеседника", data.format("c"), "danger"),),
-                (InlineButton("Вернуть залог", data.format("b")),),
+                (InlineButton(tr("dispute.favor_owner"), data.format("o"), "success"),),
+                (InlineButton(tr("dispute.favor_peer"), data.format("c"), "danger"),),
+                (InlineButton(tr("dispute.refund"), data.format("b")),),
             ),
             rich=True,
         )
@@ -222,21 +223,21 @@ class DisputeFlow:
     async def decide(self, data: str, user_id: int) -> str:
         parts = data.removeprefix(ARBITER_PREFIX).split(":")
         if len(parts) != 2 or parts[0] not in CHOICES:
-            return "Неизвестная команда"
+            return tr("common.unknown_command")
         if self._arbiter.user_id is None or user_id != self._arbiter.user_id:
-            return "Недостаточно прав"
+            return tr("dispute.forbidden")
         try:
             sid = SessionId(UUID(hex=parts[1]))
         except ValueError:
-            return "Неизвестная команда"
+            return tr("common.unknown_command")
         async with self._lock:
             case = await self._repo.get(sid)
             if case is None:
-                return "Спор не найден"
+                return tr("dispute.not_found")
             first = case.outcome is None
             if first:
                 if self._clock.now() >= case.deadline:
-                    return "Срок решения истёк"
+                    return tr("dispute.expired")
                 case = replace(case, outcome=CHOICES[parts[0]], decided_by=user_id)
                 if case.outcome == "favor_counterpart":
                     token = base64.urlsafe_b64encode(self._rng.token_bytes(24)).decode("ascii")
@@ -248,7 +249,7 @@ class DisputeFlow:
                     )
                 case = await self._repo.save(case)
         await self._enforce(case)
-        return "Решение принято" if first else "Решение уже принято"
+        return tr("dispute.decided") if first else tr("dispute.already_decided")
 
     async def _enforce(self, case: DisputeCase) -> None:
         if self._deposits is not None:
@@ -273,7 +274,7 @@ class DisputeFlow:
                 return UNKNOWN_CLAIM
             record = await self._deposits.get(case.sid, case.owner_user)
             if record is None:
-                return "Компенсация доступна только для сделок с залогом."
+                return tr("dispute.no_deposit")
             if case.claimed_by is None:
                 case = await self._repo.save(replace(case, claimed_by=user_id))
         record = await self._deposits.claim(case.sid, case.owner_user, user_id)

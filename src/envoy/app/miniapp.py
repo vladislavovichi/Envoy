@@ -50,6 +50,7 @@ from envoy.app.system_status import SystemStatus
 from envoy.crypto.keys import PublicKey
 from envoy.domain.ids import AgentId, MandateId, OfferHash, OwnerId, SessionId, owner_for_user
 from envoy.domain.meeting import DEFAULT_MEETING_MINUTES
+from envoy.locale import tr
 from envoy.mandate.commitment import commitment_digest
 from envoy.mandate.ports import MandateNotFound, MandateStore, StoredMandate
 from envoy.mandate.schema import Mandate
@@ -779,10 +780,7 @@ class OwnerApi:
         entry = self._grafana_tickets.pop(request.headers.get("X-Envoy-Grafana-Ticket", ""), None)
         if entry is None or entry[1] <= self._clock.now():
             raise web.HTTPUnauthorized(
-                text=(
-                    "Ссылка просрочена или уже использована. "
-                    "Вернитесь в Mini App и снова откройте Grafana."
-                ),
+                text=tr("grafana.expired_link"),
                 headers=GRAFANA_LOGIN_HEADERS,
             )
         user_id, _ = entry

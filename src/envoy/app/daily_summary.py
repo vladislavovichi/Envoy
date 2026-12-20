@@ -9,6 +9,7 @@ from envoy.app.ports import BusinessConnectionRepository, OwnerTarget, OwnerView
 from envoy.app.steps import SessionSteps
 from envoy.app.summary_settings import SummarySettings
 from envoy.domain.ids import OwnerId
+from envoy.locale import tr
 from envoy.observability.metrics import observe
 from envoy.security.widget_projection import SummaryRow, deal_status
 from envoy.telegram.links import topic_link
@@ -16,7 +17,7 @@ from envoy.telegram.ports import BotIdentity, TopicCreator, TopicUnavailable
 
 logger = structlog.get_logger()
 SUMMARY_HOUR = 20
-SUMMARY_TOPIC = "Сводка Envoy"
+SUMMARY_TOPIC = tr("summary.topic")
 RUN_INTERVAL = timedelta(minutes=1)
 
 
@@ -92,7 +93,11 @@ class DailySummary:
                 if username is None:
                     username = await self._identity.bot_username()
                 url = topic_link(username, record.topic_id)
-            row = SummaryRow(f"Чат {record.counterpart_chat_id}", deal_status(ctx.view), url)
+            row = SummaryRow(
+                tr("summary.chat_title", counterpart_chat_id=record.counterpart_chat_id),
+                deal_status(ctx.view),
+                url,
+            )
             ordered.append((due, str(record.id), row))
         ordered.sort(key=lambda item: (item[0], item[1]))
         return tuple(row for _, _, row in ordered)

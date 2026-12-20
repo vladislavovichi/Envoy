@@ -59,6 +59,7 @@ from envoy.journal.chain import JournalAuthor
 from envoy.journal.verifier import JournalVerifier
 from envoy.llm.caila import CailaLanguageModel
 from envoy.llm.ports import LanguageModel
+from envoy.locale import tr
 from envoy.observability.logging import configure_logging
 from envoy.observability.metrics import metrics_server
 from envoy.payments.registry import compensators, payment_providers
@@ -300,7 +301,7 @@ def _telegram_startup(
         if pipeline.agent_flow is not None:
             suffix = fingerprint_description(signing_key.public(), "")
             description = description[: 512 - len(suffix)].rstrip() + suffix
-        commands = {"start": profile.commands.get("start", "Начать работу с Envoy")}
+        commands = {"start": profile.commands.get("start", tr("profile.start_command"))}
 
         hooks: list[Callable[[], Awaitable[None]]] = [
             partial(_publish_telegram_setting, raw_sender.set_private_commands, commands),

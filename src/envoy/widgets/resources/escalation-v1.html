@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -18,17 +18,17 @@ button:disabled{opacity:var(--tg-button-disabled-opacity,.5)}
 </style>
 </head>
 <body>
-<h1>Подтверждение встречи</h1>
+<h1>{{html:widget_escalation.title}}</h1>
 <div id="issues"></div>
 <div class="t" id="timer"></div>
-<div class="b"><button id="a" type="button">Подтвердить</button><button id="d" class="no" type="button">Отказаться</button></div>
+<div class="b"><button id="a" type="button">{{html:widget_escalation.confirm}}</button><button id="d" class="no" type="button">{{html:widget_escalation.decline}}</button></div>
 <div class="m" id="msg"></div>
 <script>
 (function(){
 var W=window.TelegramWidget,R=-1,D=null,busy=false,ticks=0,unlock=0;
-var O={approved:"Одобрено",declined:"Отклонено",timeout:"Срок подтверждения истёк"};
-var A={ok:"Решение принято",stale:"Решение уже не требуется",expired:"Срок подтверждения истёк",no:"Действие недоступно",wait:"Решение обрабатывается…",error:"Не удалось сохранить решение. Попробуйте ещё раз."};
-var E={BUSY:"Предыдущее решение ещё обрабатывается",TIMEOUT:"Ответ не пришёл. Попробуйте ещё раз.",RATE_LIMITED:"Подождите немного и попробуйте ещё раз.",NOT_ALLOWED:"Действие недоступно здесь"};
+var O={approved:{{js:widget_escalation.approved}},declined:{{js:widget_escalation.declined}},timeout:{{js:widget_escalation.timeout}}};
+var A={ok:{{js:widget_escalation.decided}},stale:{{js:widget_escalation.stale}},expired:{{js:widget_escalation.timeout}},no:{{js:widget_escalation.action_unavailable}},wait:{{js:widget_escalation.processing}},error:{{js:widget_escalation.save_error}}};
+var E={BUSY:{{js:widget_escalation.busy}},TIMEOUT:{{js:widget_escalation.response_timeout}},RATE_LIMITED:{{js:widget_escalation.rate_limited}},NOT_ALLOWED:{{js:widget_escalation.not_allowed}}};
 function $(i){return document.getElementById(i)}
 function clock(){return typeof Date==="function"&&typeof Date.now==="function"}
 function left(){
@@ -41,9 +41,9 @@ var s=left(),open=!!D&&D.outcome==="pending"&&s>0;
 $("a").disabled=$("d").disabled=busy||!open;
 var t=$("timer");
 if(!D)t.textContent="";
-else if(D.outcome!=="pending")t.textContent="Итог — "+(O[D.outcome]||D.outcome);
-else if(s>0)t.textContent="Осталось "+Math.floor(s/60)+":"+("0"+s%60).slice(-2);
-else t.textContent="Срок истёк. Обновляем итог…";
+else if(D.outcome!=="pending")t.textContent={{js:widget_escalation.outcome}}.replace("{outcome}",()=>O[D.outcome]||D.outcome);
+else if(s>0)t.textContent={{js:widget_escalation.remaining}}.replace("{time}",Math.floor(s/60)+":"+("0"+s%60).slice(-2));
+else t.textContent={{js:widget_escalation.refreshing}};
 }
 function draw(){
 var d;try{d=JSON.parse(W.chatData||"null")}catch(e){return}
@@ -57,13 +57,13 @@ if(d.outcome!=="pending"){busy=false;msg("")}
 sync()}
 function send(k){
 if(busy||!D||D.outcome!=="pending"||left()<=0)return;
-busy=true;sync();msg("Отправляем решение…");
+busy=true;sync();msg({{js:widget_escalation.sending}});
 var keep=function(){unlock=setTimeout(function(){busy=false;sync()},15000)};
 try{W.request(k+":"+D.cause).then(function(a){
 var r=a&&a.result;msg(A[r]||"");
 if(r==="ok"||r==="wait")keep();else busy=false;sync()},function(e){
-busy=false;msg(E[e&&e.code]||"Не удалось отправить решение. Попробуйте ещё раз.");sync()})}
-catch(e){busy=false;msg("Не удалось отправить решение. Попробуйте ещё раз.");sync()}}
+busy=false;msg(E[e&&e.code]||{{js:widget_escalation.send_error}});sync()})}
+catch(e){busy=false;msg({{js:widget_escalation.send_error}});sync()}}
 $("a").onclick=function(){send("a")};
 $("d").onclick=function(){send("d")};
 setInterval(function(){ticks++;sync()},1000);

@@ -16,6 +16,7 @@ from envoy.llm.translator import (
     Translator,
     UnsupportedTemplate,
 )
+from envoy.locale import tr
 from envoy.mandate.commitment import attestation_bytes, commitment_digest
 from envoy.mandate.ports import MandateNotFound, MandateStateError, MandateStore
 from envoy.ports.clock import Clock
@@ -23,29 +24,14 @@ from envoy.ports.rng import Rng
 from envoy.telegram.formatting import heading_entities, miniapp_markup
 from envoy.telegram.ports import CallbackAnswerer, MessageEditor, MessageSender, SendRejected
 
-ONBOARDING = (
-    "Добро пожаловать в Envoy\n\n"
-    "Envoy помогает договориться о встрече в Telegram.\n\n"
-    "1. Напишите, когда и где вам удобно. Проверьте и сохраните условия.\n"
-    "2. Добавьте Envoy через настройки Telegram для бизнеса → Чат-боты.\n"
-    "3. Отправьте /envoy в чате с собеседником. Для остановки отправьте /stop.\n\n"
-    "Конфиденциальность\n"
-    "Собеседник видит варианты, которые предлагает Envoy. Данные переговоров хранит оператор Envoy."
-    "\n\nЕсли понадобится ваше решение, Envoy напишет сюда."
-)
-UNSUPPORTED = "Envoy помогает договариваться о встречах. Напишите, когда и где вам удобно."
-NOT_PARSED = "Не удалось разобрать время и место. Напишите, когда и где вам удобно встретиться."
-MISSING_TIME = "В какой день и во сколько вам удобно встретиться? Ответьте отдельным сообщением."
-MISSING_PLACE = "Где вам удобно встретиться? Ответьте отдельным сообщением."
-MISSING_TIME_AND_PLACE = (
-    "Укажите, когда и где вам удобно встретиться. Например, завтра с 18:00 до 19:00 в кафе «Север»."
-)
+ONBOARDING = tr("owner.welcome")
+UNSUPPORTED = tr("owner.unsupported")
+NOT_PARSED = tr("owner.invalid_terms")
+MISSING_TIME = tr("owner.ask_time")
+MISSING_PLACE = tr("owner.ask_place")
+MISSING_TIME_AND_PLACE = tr("owner.ask_time_and_place")
 _CONTEXT_TTL = timedelta(minutes=30)
-MINIAPP_WELCOME = (
-    "Добро пожаловать в Envoy\n\n"
-    "Выберите удобное время и место, а Envoy обсудит варианты с собеседником.\n\n"
-    "Задайте условия в Mini App. Итоги и напоминания придут в этот чат."
-)
+MINIAPP_WELCOME = tr("owner.miniapp_welcome")
 
 
 class OwnerFlow:
@@ -86,25 +72,23 @@ class OwnerFlow:
         )
 
     async def on_admin_invite_redeemed(self, user_id: int, accepted: bool, *, member: bool) -> None:
-        title = "Доступ к Envoy получен" if member else "Права администратора активированы"
-        invalid = "Код недействителен, уже использован или просрочен. Попросите новое приглашение."
+        title = tr("owner.member_granted") if member else tr("owner.admin_granted")
+        invalid = tr("owner.invalid_invite")
         if self.miniapp_url is not None:
             if accepted:
-                await self._miniapp_message(
-                    user_id, f"{title}\n\nВстречи и настройки доступны в Mini App."
-                )
+                await self._miniapp_message(user_id, tr("owner.invite_success", title=title))
             else:
-                text = f"Приглашение не принято\n\n{invalid}"
+                text = tr("owner.invite_failure", invalid=invalid)
                 await self._sender.send_message(user_id, text, entities=heading_entities(text))
             return
         await self._sender.send_message(
-            user_id, f"{title}. Откройте /menu." if accepted else invalid
+            user_id, tr("owner.invite_menu", title=title) if accepted else invalid
         )
 
     async def on_subscription_required(self, user_id: int) -> None:
         await self._miniapp_message(
             user_id,
-            "Нужна подписка\n\nОткройте раздел «Профиль» в Mini App, чтобы оформить подписку.",
+            tr("owner.subscription_required"),
         )
 
     async def _miniapp_message(
@@ -214,9 +198,7 @@ class OwnerFlow:
         }
         if text.strip() == "/cancel":
             self._pending.pop(key, None)
-            await self._sender.send_message(
-                chat_id, "Черновик сброшен. Когда и где вам удобно встретиться?"
-            )
+            await self._sender.send_message(chat_id, tr("owner.draft_reset"))
             return
         pending = self._pending.get(key)
         try:
@@ -256,35 +238,31 @@ class OwnerFlow:
         try:
             draft = await self._mandates.get(MandateId(UUID(raw_id)))
         except ValueError, MandateNotFound:
-            await self._answerer.answer_callback(callback.callback_id, "Черновик не найден")
+            await self._answerer.answer_callback(callback.callback_id, tr("owner.draft_missing"))
             return
         if draft.owner != owner:
-            await self._answerer.answer_callback(callback.callback_id, "Черновик не найден")
+            await self._answerer.answer_callback(callback.callback_id, tr("owner.draft_missing"))
             return
         try:
             if action == "mandate_cancel":
                 await self._mandates.discard(draft.id)
-                await self._answerer.answer_callback(callback.callback_id, "Черновик отменён")
+                await self._answerer.answer_callback(
+                    callback.callback_id, tr("owner.draft_cancelled")
+                )
                 return
             signature = self._signing_key.sign(attestation_bytes(draft.mandate))
             active = await self._mandates.activate(draft.id, signature)
         except MandateStateError:
-            await self._answerer.answer_callback(
-                callback.callback_id, "Этот черновик уже обработан"
-            )
+            await self._answerer.answer_callback(callback.callback_id, tr("owner.draft_processed"))
             return
         await self._journal.append(
             owner_stream(owner),
             MandateAttested(mandate_id=active.id, version=active.version),
             commitment_digest(active.mandate, active.salt),
         )
-        await self._answerer.answer_callback(callback.callback_id, "Условия сохранены")
+        await self._answerer.answer_callback(callback.callback_id, tr("owner.terms_saved"))
         if callback.chat_id is not None:
-            text = (
-                "Условия сохранены\n\n"
-                "Чтобы начать переговоры, отправьте /envoy в чате с собеседником.\n\n"
-                f"Версия {active.version} действует для новых встреч."
-            )
+            text = tr("owner.terms_saved_details", version=active.version)
             await self._sender.send_message(
                 callback.chat_id, text, entities=heading_entities(text, ("/envoy",))
             )

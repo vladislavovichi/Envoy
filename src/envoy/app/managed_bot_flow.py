@@ -11,15 +11,14 @@ import structlog
 from envoy.crypto.aead import ContentCipher
 from envoy.domain.ids import OwnerId, owner_for_user
 from envoy.domain.telegram import ManagedBotUpdate, Update
+from envoy.locale import tr
 from envoy.ports.rng import Rng
 from envoy.telegram.inbox import deliveries, retry_delivery
 from envoy.telegram.ports import BotManager, ManagedBotProfile
 
 logger = structlog.get_logger()
 MAX_TRUSTED = 10
-DISCLOSURE = (
-    "Envoy — ИИ-агент, который ведёт переговоры от имени владельца. Итог подтверждает человек."
-)
+DISCLOSURE = tr("managed_agent.disclosure")
 
 type ManagedStatus = Literal["requested", "token", "configured", "detached"]
 type UpdateHandler = Callable[[Update], Awaitable[None]]
@@ -131,7 +130,7 @@ class ManagedBotFlow:
         )
         await self._repo.put(record)
         await self._manager.request_managed_bot(
-            user, record.request_id, "Мой агент Envoy", f"envoy{user}_bot"
+            user, record.request_id, tr("managed_agent.requested_name"), f"envoy{user}_bot"
         )
         return record
 
@@ -168,8 +167,10 @@ class ManagedBotFlow:
     async def _configure(self, record: ManagedBotRecord, token: str) -> None:
         assert record.bot_id is not None
         client = self._clients(token, record)
-        await client.set_name("Агент Envoy")
-        await client.set_description(f"{DISCLOSURE} Ключ агента · {self._fingerprint}")
+        await client.set_name(tr("managed_agent.name"))
+        await client.set_description(
+            tr("managed_agent.description", disclosure=DISCLOSURE, fingerprint=self._fingerprint)
+        )
         await self._manager.set_managed_bot_access(record.bot_id, True, record.trusted)
         configured = replace(record, status="configured")
         await self._repo.put(configured)

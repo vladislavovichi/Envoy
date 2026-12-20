@@ -81,6 +81,7 @@ from envoy.execution.deposit_terms import (
 )
 from envoy.execution.reputation import ReputationKind
 from envoy.journal.bundle import BundleReport, encode_bundle, split_parts, verify_bundle
+from envoy.locale import tr
 from envoy.mandate.commitment import commitment_digest
 from envoy.mandate.compiler import CompiledMandate, compile_mandate
 from envoy.mandate.ports import MandateStore, StoredMandate
@@ -175,7 +176,7 @@ REQUIRED_CAPABILITY = "issue:datetime"
 LOCAL_CAPABILITIES = Capabilities.parse(["issue:datetime@1", "issue:place@1"])
 RECOVERY_TYPES = frozenset({"decision_request", "decision"})
 CALLBACK_PREFIX = "ag:"
-DEPOSIT_TITLE = "Залог за бронирование"
+DEPOSIT_TITLE = tr("agent.deposit_title")
 UNJOURNALED_TYPES = frozenset({"dispute_part"})
 MEETING_COUNTER_LIMIT = 5
 MEETING_CHOICE_TIMEOUT = 5.0
@@ -185,25 +186,25 @@ REPUTATION_OF: dict[str, ReputationKind] = {
 }
 UNEXPECTED_IN_BUNDLE = frozenset({"dispute", "dispute_part", "claim"})
 VERDICTS = {
-    "favor_owner": "в пользу вашей стороны",
-    "favor_counterpart": "в пользу собеседника",
-    "refund_both": "залог вернуть",
+    "favor_owner": tr("agent.verdict_owner"),
+    "favor_counterpart": tr("agent.verdict_counterpart"),
+    "refund_both": tr("agent.verdict_refund"),
 }
 AGENT_ALERTS = {
-    "revoke_too_late": "Договорённость подтверждена до получения отмены.",
-    "decision_overdue": "Агент не подтвердил решение вовремя. Envoy запросит ответ ещё раз.",
-    "revoked_after_commit": "Участник отозвал подтверждение. По договорённости открыт спор.",
-    "peer_dispute": "Собеседник открыл спор.",
-    "conflicting_decision": "Агенты получили разные решения. По договорённости открыт спор.",
+    "revoke_too_late": tr("agent.revoke_late"),
+    "decision_overdue": tr("agent.decision_overdue"),
+    "revoked_after_commit": tr("agent.revoked_after_commit"),
+    "peer_dispute": tr("agent.peer_dispute"),
+    "conflicting_decision": tr("agent.conflicting_decision"),
 }
-DEPOSIT_NOTICE = f"Залог удерживает Envoy. {GIFT_WARNING}"
+DEPOSIT_NOTICE = tr("agent.deposit_notice", gift_warning=GIFT_WARNING)
 DEPOSIT_STATUS = {
-    DepositState.RESERVED: "ожидает оплаты",
-    DepositState.PAID: "оплачен",
-    DepositState.HELD: "удерживается до завершения сделки",
-    DepositState.REFUNDED: "возвращён",
-    DepositState.FORFEITED: "удержан по итогам сделки",
-    DepositState.VOID: "отменён",
+    DepositState.RESERVED: tr("agent.deposit_reserved"),
+    DepositState.PAID: tr("agent.deposit_paid"),
+    DepositState.HELD: tr("agent.deposit_held"),
+    DepositState.REFUNDED: tr("agent.deposit_refunded"),
+    DepositState.FORFEITED: tr("agent.deposit_forfeited"),
+    DepositState.VOID: tr("agent.deposit_void"),
 }
 TERMINAL_OUTCOMES = {
     "rejected": Outcome.rejected,
@@ -537,9 +538,7 @@ class AgentFlow:
             case OpenChecklist(hash=hash):
                 self._open_checklist(step, hash)
             case Escalate(reason=reason):
-                step.notices.append(
-                    (AGENT_ALERTS.get(reason, "Переговоры требуют внимания."), None)
-                )
+                step.notices.append((AGENT_ALERTS.get(reason, tr("agent.attention")), None))
 
     def _send_effect(self, step: Step, send: Send) -> None:
         session = step.session
@@ -590,16 +589,18 @@ class AgentFlow:
             self._journal_event(step, ChecklistOpened(items=items))
         terms = self._renderer.terms(offer.values)
         lines = [
-            f"Договорённость с агентом подтверждена\n\n{terms}",
+            tr("agent.agreement_confirmed", terms=terms),
             *(f"• {item}" for item in items),
         ]
         buttons = []
         data = f"{CALLBACK_PREFIX}{{}}:{step.session.id.hex}:0"
         if step.session.deposit_opened:
-            buttons.append((InlineButton("Подтвердить выполнение", data.format("f"), "success"),))
-            lines.append("Подтвердите выполнение, чтобы вернуть залог собеседнику.")
+            buttons.append(
+                (InlineButton(tr("agent.confirm_fulfillment"), data.format("f"), "success"),)
+            )
+            lines.append(tr("agent.fulfillment_hint"))
         if self._disputes is not None:
-            buttons.append((InlineButton("Открыть спор", data.format("x"), "danger"),))
+            buttons.append((InlineButton(tr("agent.open_dispute"), data.format("x"), "danger"),))
         markup = ReplyMarkup(tuple(buttons), rich=True) if buttons else None
         step.notices.append(("\n".join(lines), markup))
 
@@ -612,7 +613,7 @@ class AgentFlow:
         outcome = TERMINAL_OUTCOMES.get(state.outcome or "rejected", Outcome.rejected)
         self._journal_event(step, Closed(outcome=outcome, reason=state.outcome or "closed"))
         step.session = replace(step.session, closed=True, timers=MappingProxyType({}))
-        step.notices.append(("Переговоры с агентом завершились без договорённости.", None))
+        step.notices.append((tr("agent.negotiation_failed"), None))
 
     def _announce_capabilities(self, step: Step) -> None:
         items = list(self._advertised(step.compiled).items())
@@ -622,14 +623,14 @@ class AgentFlow:
         self, peer_bot_id: int, owner: OwnerId, *, peer_username: str | None = None
     ) -> SessionId:
         if owner != self._owner:
-            raise PermissionError("Этот агент подключён к другому аккаунту")
+            raise PermissionError(tr("agent.wrong_owner"))
         now = self._clock.now()
         own = await self._delegation(now)
         if own is None:
-            raise PermissionError("Разрешите агенту вести переговоры по действующим условиям")
+            raise PermissionError(tr("agent.delegation_required"))
         delegation, stored = own
         if await self._pair_full(peer_bot_id, now):
-            raise PermissionError("Достигнут лимит активных переговоров с этим агентом")
+            raise PermissionError(tr("agent.session_limit"))
         sid = SessionId(self._new_id())
         session = AgentSession(
             id=sid,
@@ -831,7 +832,7 @@ class AgentFlow:
         self._announce_capabilities(step)
         step.notices.append(
             (
-                f"Агент {update.from_bot_id} начал переговоры от имени своего владельца.",
+                tr("agent.peer_started", from_bot_id=update.from_bot_id),
                 None,
             )
         )
@@ -933,8 +934,7 @@ class AgentFlow:
         self._announce_capabilities(step)
         step.notices.append(
             (
-                f"Агент собеседника из чата {record.counterpart_chat_id} подключился "
-                "к переговорам. История и условия сохранены.",
+                tr("agent.peer_joined", counterpart_chat_id=record.counterpart_chat_id),
                 None,
             )
         )
@@ -958,14 +958,14 @@ class AgentFlow:
             timers=MappingProxyType({}),
             outbox=(),
         )
-        text = "Агент не ответил вовремя. Можем продолжить в этом чате."
+        text = tr("agent.peer_timeout_message")
         try:
             await self._sender.send_message(
                 session.human_chat, text, business_connection_id=session.human_connection
             )
         except SendRejected:
             logger.warning("agent_switch_notice_failed", sid=str(session.id))
-        step.notices.append(("Агент собеседника не ответил. Переговоры продолжатся в чате.", None))
+        step.notices.append((tr("agent.peer_timeout_notice"), None))
         return True
 
     async def _key_changed(self, bot_id: int, presented: bytes) -> None:
@@ -973,10 +973,7 @@ class AgentFlow:
             return
         self._key_alerts.add((bot_id, presented))
         fingerprint = PublicKey.from_bytes(presented).fingerprint()
-        text = (
-            f"У агента {bot_id} новый ключ {fingerprint}. Смена ключа не подтверждена. "
-            "Сверьте отпечаток по независимому каналу, прежде чем начать переговоры."
-        )
+        text = tr("agent.key_changed", bot_id=bot_id, fingerprint=fingerprint)
         try:
             await self._sender.send_message(self._owner_user, text)
         except SendRejected:
@@ -1135,7 +1132,7 @@ class AgentFlow:
             try:
                 await self._refresh_calendar(step)
             except CalendarUnavailable:
-                step.notices.append(("Не удалось проверить Яндекс Календарь.", None))
+                step.notices.append((tr("agent.calendar_unavailable"), None))
                 if step.session.phase is Phase.HANDSHAKE:
                     self._apply(step, Opened())
                 self._apply(step, LocalReject("no_feasible_offer"))
@@ -1587,7 +1584,16 @@ class AgentFlow:
         if record.deposit.state is DepositState.HELD:
             self._apply(step, LocalReady(offer.hash()))
         else:
-            step.notices.append((f"Внесите залог в размере {terms.amount}. {DEPOSIT_NOTICE}", None))
+            step.notices.append(
+                (
+                    tr(
+                        "agent.deposit_requested",
+                        amount=terms.amount,
+                        deposit_notice=DEPOSIT_NOTICE,
+                    ),
+                    None,
+                )
+            )
 
     async def on_deposit(self, record: DepositRecord) -> None:
         if record.deposit.payer != self._owner_user:
@@ -1605,7 +1611,9 @@ class AgentFlow:
                     payer=record.deposit.payer, state=state.value, amount=record.deposit.amount
                 ),
             )
-            text = f"Залог · {record.deposit.amount} — {DEPOSIT_STATUS[state]}."
+            text = tr(
+                "agent.deposit_state", amount=record.deposit.amount, status=DEPOSIT_STATUS[state]
+            )
             step.notices.append((text, None))
             await self._react_to_deposit(step, state)
             await self._persist(step, base, None)
@@ -1645,9 +1653,7 @@ class AgentFlow:
         step.session = replace(step.session, bundle_sent=True)
         if len(parts) > MAX_PARTS:
             logger.error("dispute_bundle_too_large", sid=str(session.id), parts=len(parts))
-            step.notices.append(
-                ("Не удалось отправить журнал собеседнику. Файл слишком большой.", None)
-            )
+            step.notices.append((tr("agent.journal_too_large"), None))
             return report
         header = {
             "offer_hash": session.state.agreed,
@@ -1672,7 +1678,7 @@ class AgentFlow:
         if self._reputation is None or not step.session.peer_agent_key:
             return
         summary = await self._reputation.describe(agent_counterpart(step.session.peer_agent_key))
-        step.notices.append((f"Репутация агента собеседника · {summary}", None))
+        step.notices.append((tr("agent.reputation", summary=summary), None))
 
     async def _note(self, session: AgentSession, kind: ReputationKind) -> None:
         if self._reputation is not None and session.peer_agent_key:
@@ -1688,7 +1694,7 @@ class AgentFlow:
         terms = self._renderer.terms(offer.values)
         if self._reputation is not None:
             peer = await self._reputation.describe(agent_counterpart(session.peer_agent_key))
-            terms = f"{terms}\nРепутация собеседника: {peer}"
+            terms = tr("agent.reputation_in_case", terms=terms, peer=peer)
         await self._disputes.open(
             session.id,
             self._bot_id,
@@ -1703,17 +1709,17 @@ class AgentFlow:
         async with self._locks.for_key(sid):
             session = await self._repo.get(sid)
             if session is None or session.bot_id != self._bot_id or self._disputes is None:
-                return "Решение уже не требуется"
+                return tr("common.decision_stale")
             agreed = session.state.agreed
             if session.phase is not Phase.EXECUTING or agreed is None:
-                return "Решение уже не требуется"
+                return tr("common.decision_stale")
             step = await self._load(session, self._clock.now())
             base = len(step.events)
             step.session = replace(step.session, disputed_by_me=True)
             self._journal_event(step, DisputeOpened(by="owner"))
             self._apply(step, LocalDispute(agreed))
             await self._persist(step, base, None)
-        return "Спор открыт"
+        return tr("agent.dispute_opened")
 
     async def _peer_dispute(self, step: Step, body: DisputeBody, seq: int, ack: int) -> None:
         agreed = step.session.state.agreed
@@ -1759,9 +1765,7 @@ class AgentFlow:
         link = f"https://t.me/{body.bot_username}?start=claim_{body.token}"
         step.notices.append(
             (
-                "Арбитр на стороне собеседника решил спор в вашу пользу.\n\n"
-                f"Откройте бота собеседника, чтобы получить подарок.\n{link}\n\n"
-                "Компенсация доступна только в виде подарка. Не сообщайте боту реквизиты и коды.",
+                tr("agent.compensation", link=link),
                 None,
             )
         )
@@ -1782,7 +1786,7 @@ class AgentFlow:
             )
             self._apply(step, Resolved())
             step.session = replace(step.session, verdict_applied=True)
-            step.notices.append((f"Решение по спору · {VERDICTS[case.outcome]}", None))
+            step.notices.append((tr("agent.verdict", verdict=VERDICTS[case.outcome]), None))
             await self._send_claim(step, case)
             await self._persist(step, base, None)
             if case.outcome != "favor_counterpart":
@@ -1814,15 +1818,15 @@ class AgentFlow:
         if self._deposits is None or not step.session.deposit_opened:
             return
         await self._deposits.fulfilled(step.session.id, self._owner_user)
-        step.notices.append(("Собеседник подтвердил выполнение. Ваш залог возвращается.", None))
+        step.notices.append((tr("agent.fulfillment_refund"), None))
 
     async def _confirm_counterpart(self, sid: SessionId) -> str:
         async with self._locks.for_key(sid):
             session = await self._repo.get(sid)
             if session is None or session.bot_id != self._bot_id:
-                return "Решение уже не требуется"
+                return tr("common.decision_stale")
             if session.phase is not Phase.EXECUTING or session.confirmed_peer:
-                return "Решение уже не требуется"
+                return tr("common.decision_stale")
             agreed = session.state.agreed
             step = await self._load(session, self._clock.now())
             base = len(step.events)
@@ -1830,7 +1834,7 @@ class AgentFlow:
             self._enqueue(step, "fulfilled", {"offer_hash": agreed})
             await self._persist(step, base, None)
             await self._note(step.session, "fulfilled")
-        return "Подтверждение отправлено"
+        return tr("agent.fulfillment_sent")
 
     def _escalate(self, step: Step, offer: Offer, cause: int, kind: Any) -> None:
         if step.view.state is SessionState.NEGOTIATING:
@@ -1850,18 +1854,18 @@ class AgentFlow:
         if step.compiled.template == "meeting":
             minutes = offer_minutes(offer)
             if minutes is not None:
-                terms += f"\nДлительность — {minutes} мин."
+                terms += tr("agent.duration", minutes=minutes)
             if step.view.title:
-                terms += f"\nНазвание — {step.view.title}"
+                terms += tr("agent.title", title=step.view.title)
         data = f"{CALLBACK_PREFIX}{{}}:{step.session.id.hex}:{cause}"
         step.notices.append(
             (
-                f"Подтвердите договорённость с агентом\n\n{terms}",
+                tr("agent.confirm_agreement", terms=terms),
                 ReplyMarkup(
                     (
                         (
-                            InlineButton("Одобрить", data.format("a"), "success"),
-                            InlineButton("Отклонить", data.format("d"), "danger"),
+                            InlineButton(tr("common.approve"), data.format("a"), "success"),
+                            InlineButton(tr("common.decline"), data.format("d"), "danger"),
                         ),
                     ),
                     rich=True,
@@ -1885,13 +1889,13 @@ class AgentFlow:
     async def on_owner_decision(self, data: str, user_id: int) -> str:
         parts = data.removeprefix(CALLBACK_PREFIX).split(":")
         if len(parts) != 3 or parts[0] not in ("a", "d", "f", "x") or not parts[2].isdigit():
-            return "Неизвестная команда"
+            return tr("common.unknown_command")
         if owner_for_user(user_id) != self._owner:
-            return "Решение уже не требуется"
+            return tr("common.decision_stale")
         try:
             sid = SessionId(UUID(hex=parts[1]))
         except ValueError:
-            return "Неизвестная команда"
+            return tr("common.unknown_command")
         if parts[0] == "f":
             return await self._confirm_counterpart(sid)
         if parts[0] == "x":
@@ -1900,19 +1904,19 @@ class AgentFlow:
         async with self._locks.for_key(sid):
             session = await self._repo.get(sid)
             if session is None or session.pending is None or session.pending.cause != cause:
-                return "Решение уже не требуется"
+                return tr("common.decision_stale")
             step = await self._load(session, self._clock.now())
             base = len(step.events)
             pending = session.pending
             expires = step.view.pending.expires_at if step.view.pending is not None else None
             if expires is not None and step.now >= expires:
-                return "Время на решение истекло"
+                return tr("common.decision_expired")
             approve = parts[0] == "a"
             if approve:
                 try:
                     await self._refresh_calendar(step)
                 except CalendarUnavailable:
-                    return "Не удалось проверить Яндекс Календарь. Попробуйте ещё раз."
+                    return tr("agent.calendar_retry")
             if step.view.pending is not None:
                 self._journal_event(
                     step,
@@ -1929,7 +1933,7 @@ class AgentFlow:
             else:
                 self._apply(step, LocalRevoke(pending.hash))
             await self._persist(step, base, None)
-        return "Одобрено" if approve else "Отклонено"
+        return tr("common.approved") if approve else tr("common.declined")
 
     async def on_callback(self, update: CallbackUpdate) -> None:
         text = await self.on_owner_decision(update.data, update.user_id)
@@ -1940,16 +1944,16 @@ class AgentFlow:
         arguments = " ".join((update.text or "").split()[1:])
         target = fullmatch(r"([0-9]{1,16})(?: @([A-Za-z0-9_]{5,32}))?", arguments)
         if target is None or int(target[1]) == 0:
-            reply = "Отправьте /agent <ID бота>. При необходимости добавьте @username агента."
+            reply = tr("agent.command_help")
         else:
             try:
                 await self.open(
                     int(target[1]), owner_for_user(update.user_id), peer_username=target[2]
                 )
             except PermissionError as error:
-                reply = f"Не удалось начать переговоры с агентом: {error}."
+                reply = tr("agent.start_error", error=error)
             else:
-                reply = "Переговоры с агентом начались."
+                reply = tr("agent.started")
         try:
             await self._sender.send_message(update.chat_id, reply)
         except SendRejected:
@@ -2019,7 +2023,7 @@ class AgentFlow:
             try:
                 await self._refresh_calendar(step)
             except CalendarUnavailable:
-                step.notices.append(("Не удалось проверить Яндекс Календарь.", None))
+                step.notices.append((tr("agent.calendar_unavailable"), None))
                 self._apply(step, LocalReject("no_feasible_offer"))
             else:
                 await self._open_bargaining(step)

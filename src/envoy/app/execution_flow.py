@@ -15,6 +15,7 @@ from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState, fold
 from envoy.domain.telegram import BusinessMessageUpdate, InlineButton, ReplyMarkup
 from envoy.execution.checklist import Commitment, is_complete, meeting_time, plan_commitments
+from envoy.locale import tr
 from envoy.telegram.outbound import RetryAfter, TransientSendError
 from envoy.telegram.ports import BotIdentity, MessageEditor, SendRejected, WidgetTransport
 from envoy.widgets.resources import load_widget
@@ -56,10 +57,10 @@ class ExecutionFlow:
             _, _, terms = text.partition("\n\n")
             text = f"{heading}\n\n{terms}"
         if title:
-            text = f"{text}\nНазвание — {title}"
+            text = tr("meeting.details_with_title", text=text, title=title)
         if (minutes := offer_minutes(public)) is not None:
-            text = f"{text}\nДлительность — {minutes} мин"
-        return f"{text}\nЧасовой пояс — {self._zone.key}"
+            text = tr("meeting.details_with_duration", text=text, minutes=minutes)
+        return tr("meeting.details_with_timezone", text=text, key=self._zone.key)
 
     def meeting_moment(self, value: datetime) -> str:
         return value.astimezone(self._zone).strftime("%d.%m.%Y %H:%M")
@@ -74,7 +75,7 @@ class ExecutionFlow:
         except SendRejected, RetryAfter, TransientSendError:
             return None
         url = f"https://t.me/{username}?start={MEETING_CARD_PREFIX}{record.id.hex}"
-        return ReplyMarkup(((InlineButton("Открыть встречу", url=url, style="primary"),),))
+        return ReplyMarkup(((InlineButton(tr("meeting.open"), url=url, style="primary"),),))
 
     async def open_counterpart_card(self, user_id: int, code: str) -> None:
         try:
@@ -82,7 +83,7 @@ class ExecutionFlow:
         except ValueError:
             session = None
         record = None if session is None else await self._steps.sessions.get(session)
-        text = "Эта встреча больше недоступна."
+        text = tr("meeting.unavailable")
         if (
             record is not None
             and record.counterpart_chat_id == user_id
@@ -124,16 +125,21 @@ class ExecutionFlow:
         message_id: int | None = None,
     ) -> None:
         if title:
-            text = f"{text}\nНазвание — {title}"
-        details = f"{text}\nЧасовой пояс — {self._zone.key}\nID чата — {record.counterpart_chat_id}"
+            text = tr("meeting.details_with_title", text=text, title=title)
+        details = tr(
+            "meeting.details_with_chat",
+            text=text,
+            key=self._zone.key,
+            counterpart_chat_id=record.counterpart_chat_id,
+        )
         buttons: list[tuple[InlineButton, ...]] = []
         username = await self._counterpart_username(record)
         if username:
             buttons.append((InlineButton(f"@{username}", url=f"https://t.me/{username}"),))
         if self._meetings_url is not None:
-            buttons.append((InlineButton("Встречи", web_app_url=self._meetings_url),))
+            buttons.append((InlineButton(tr("meeting.list"), web_app_url=self._meetings_url),))
         buttons.append(
-            (InlineButton("Отменить встречу", f"meeting:cancel:{record.id.hex}", "danger"),)
+            (InlineButton(tr("meeting.cancel"), f"meeting:cancel:{record.id.hex}", "danger"),)
         )
         markup = ReplyMarkup(tuple(buttons), rich=not reminder, allow_fallback=reminder)
         sender = self._steps.sender
@@ -175,7 +181,7 @@ class ExecutionFlow:
         await steps.close(ctx, Outcome.rejected, "owner_stopped")
 
         title = f" «{ctx.view.title}»" if ctx.view.title else ""
-        text = f"Встреча{title} отменена."
+        text = tr("meeting.cancelled", title=title)
         if not ctx.view.undelivered:
             await self._notify_cancellation(record, peer, text)
         try:
@@ -328,16 +334,14 @@ class ExecutionFlow:
                 await self._steps.append(ctx, CommitmentDone(party=party, index=index))
         if is_complete(ctx.view, self.plan(ctx)):
             await self._steps.close(ctx, Outcome.fulfilled, "all_commitments_done")
-            await self._steps.notify_owner(record, "Встреча состоялась. Все задачи выполнены.")
+            await self._steps.notify_owner(record, tr("meeting.fulfilled"))
 
     async def on_deadline(self, ctx: SessionContext) -> None:
         if ctx.view.state is SessionState.AGREED:
             await self._steps.close(ctx, Outcome.agreed, "meeting_started")
         elif ctx.view.state is SessionState.EXECUTING:
             await self._steps.close(ctx, Outcome.expired, "execution_deadline")
-            await self._steps.notify_owner(
-                ctx.record, "Время встречи прошло. В списке остались невыполненные задачи."
-            )
+            await self._steps.notify_owner(ctx.record, tr("meeting.expired"))
 
     async def on_reminder(self, ctx: SessionContext, *, owner_only: bool = False) -> None:
         if ctx.view.state not in (SessionState.AGREED, SessionState.EXECUTING):
@@ -357,7 +361,11 @@ class ExecutionFlow:
             try:
                 await self._steps.sender.send_message(
                     ctx.record.counterpart_chat_id,
-                    f"{text}\nНазвание — {ctx.view.title}" if ctx.view.title else text,
+                    (
+                        tr("meeting.details_with_title", text=text, title=ctx.view.title)
+                        if ctx.view.title
+                        else text
+                    ),
                     business_connection_id=ctx.record.connection_id,
                 )
             except SendRejected:

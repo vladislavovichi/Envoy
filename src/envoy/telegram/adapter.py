@@ -32,6 +32,7 @@ from envoy.domain.telegram import (
     TextEntity,
     Update,
 )
+from envoy.locale import tr
 from envoy.observability.metrics import observe
 from envoy.payments.stars_api import (
     Gift,
@@ -425,14 +426,14 @@ class AiogramAdapter:
         self, chat_id: int, request_id: int, name: str, username: str
     ) -> None:
         button = {
-            "text": "Создать агента",
+            "text": tr("managed_agent.create_button"),
             "request_managed_bot": {
                 "request_id": request_id,
                 "suggested_name": name,
                 "suggested_username": username,
             },
         }
-        text = "Ваш агент Envoy\n\nСоздайте бота, который сможет вести переговоры от вашего имени."
+        text = tr("managed_agent.create_prompt")
         await self._write_chat_text(
             {"chat_id": chat_id},
             text,
