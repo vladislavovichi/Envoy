@@ -265,18 +265,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     footer.append(apply);
     form.append(body, footer);
     dialog.replaceChildren(form);
-    const viewport = window.visualViewport;
-    const fitViewport = () => {
-      if (!viewport) return;
-      dialog.style.setProperty("--sheet-height", `${viewport.height}px`);
-      dialog.style.setProperty("--sheet-bottom", `${Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)}px`);
-    };
-    fitViewport();
-    viewport?.addEventListener("resize", fitViewport);
-    viewport?.addEventListener("scroll", fitViewport);
     dialog.addEventListener("close", () => {
-      viewport?.removeEventListener("resize", fitViewport);
-      viewport?.removeEventListener("scroll", fitViewport);
       const cell = strip.querySelector<HTMLButtonElement>(`[data-day="${day}"]:not(:disabled)`);
       const row = list.querySelector<HTMLButtonElement>(`[data-day="${day}"]`);
       const target = trigger === add ? add : trigger.classList.contains("availability-row") ? row : cell;

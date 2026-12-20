@@ -13,6 +13,7 @@ import { buildMandate, readMeetingMandate, type MeetingState } from "./mandate";
 import { StorageUnavailable } from "./storage";
 import { stores, webApp } from "./telegram";
 import { systemStatusPanel } from "./system-status";
+import { trackVisualViewport } from "./viewport";
 
 const DEFAULTS: MeetingState = {
   slots: [],
@@ -137,6 +138,7 @@ function statusText(status: ActiveStatus): string {
 }
 
 async function start(root: HTMLElement): Promise<void> {
+  trackVisualViewport();
   const telegram = webApp();
   const theme = () => {
     const scheme = telegram?.colorScheme;
@@ -156,6 +158,7 @@ async function start(root: HTMLElement): Promise<void> {
     page(root, title, "Откройте Mini App из чата с ботом Envoy.");
     return;
   }
+  if (telegram.isVersionAtLeast("7.7")) telegram.disableVerticalSwipes?.();
 
   const api = new ApiClient(location.origin, telegram.initData, (input, init) => fetch(input, init));
   if (calendar) {
@@ -166,6 +169,7 @@ async function start(root: HTMLElement): Promise<void> {
 
   const editor = element("div", undefined, { class: "app-screen" });
   const viewport = element("div", undefined, { class: "app-views" });
+  const shell = element("div", undefined, { class: "app-shell" });
   const { secure, device } = stores(telegram);
   const drafts = new DraftStore(device, secure);
   const entry = new URLSearchParams(location.search).get("view");
@@ -183,8 +187,6 @@ async function start(root: HTMLElement): Promise<void> {
     await editorLoad;
   }
   const tabs = element("nav", undefined, { class: "app-tabs", "aria-label": "Разделы Envoy" });
-  const tabHighlight = element("span", undefined, { class: "tab-highlight", "aria-hidden": "true", hidden: "" });
-  tabs.append(tabHighlight);
   const profile = element("section", undefined, { class: "content profile-panel" });
   const user = telegram.initDataUnsafe?.user;
   const name = [user?.first_name, user?.last_name].filter(Boolean).join(" ");
@@ -267,11 +269,11 @@ async function start(root: HTMLElement): Promise<void> {
     const heading = editor.querySelector("h1");
     if (heading) {
       heading.tabIndex = -1;
-      heading.focus();
+      heading.focus({ preventScroll: true });
     }
   });
-  const views: { label: string; panel: HTMLElement; tab: HTMLButtonElement }[] = [];
-  let selected: HTMLElement | undefined;
+  const views: { label: string; panel: HTMLElement; tab: HTMLButtonElement; scrollTop: number }[] = [];
+  let selected: typeof views[number] | undefined;
   let openAdmin: (() => void) | undefined;
 
   function addView(label: string, panel: HTMLElement, symbol: Parameters<typeof icon>[0]): void {
@@ -282,35 +284,31 @@ async function start(root: HTMLElement): Promise<void> {
     tabs.append(tab);
     panel.hidden = true;
     viewport.append(panel);
-    views.push({ label, panel, tab });
-    updateHighlight();
-  }
-
-  function updateHighlight(): void {
-    const index = views.findIndex(view => view.panel === selected);
-    tabs.style.setProperty("--tab-count", String(views.length));
-    tabs.style.setProperty("--tab-index", String(Math.max(0, index)));
-    tabHighlight.hidden = index < 0;
+    views.push({ label, panel, tab, scrollTop: 0 });
   }
 
   function select(panel: HTMLElement): void {
-    selected = panel;
+    const next = views.find(view => view.panel === panel);
+    if (!next || next === selected) return;
+    const scroller = getComputedStyle(viewport).overflowY === "auto" ? viewport : shell;
+    if (selected) selected.scrollTop = scroller.scrollTop;
+    selected = next;
     for (const view of views) {
       const active = view.panel === panel;
       view.panel.hidden = !active;
       view.tab.setAttribute("aria-pressed", String(active));
       if (active) document.title = `Envoy · ${view.label}`;
     }
-    updateHighlight();
     meetings.quickAdd.hidden = panel !== meetings.panel;
-    viewport.scrollTop = 0;
+    scroller.scrollTop = next.scrollTop;
     if (panel === editor) void openEditor();
     if (panel === meetings.panel) void meetings.load();
     if (panel === adminPanel) openAdmin?.();
   }
 
   meetings.quickAdd.hidden = true;
-  root.replaceChildren(tabs, viewport, meetings.quickAdd);
+  shell.append(tabs, viewport, meetings.quickAdd);
+  root.replaceChildren(shell);
   addView("Встречи", meetings.panel, "calendar");
   addView("Условия", editor, "tune");
   addView("Профиль", profile, "person");
@@ -324,8 +322,7 @@ async function start(root: HTMLElement): Promise<void> {
     adminPanel.remove();
     adminPanel.replaceChildren();
     openAdmin = undefined;
-    if (selected === adminPanel) select(meetings.panel);
-    else updateHighlight();
+    if (selected?.panel === adminPanel) select(meetings.panel);
   }
 
   async function checkAdmin(): Promise<void> {
@@ -357,8 +354,8 @@ async function start(root: HTMLElement): Promise<void> {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     void checkAdmin();
-    if (selected === editor) void openEditor();
-    if (selected === adminPanel) openAdmin?.();
+    if (selected?.panel === editor) void openEditor();
+    if (selected?.panel === adminPanel) openAdmin?.();
   });
 }
 
