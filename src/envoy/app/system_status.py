@@ -39,6 +39,9 @@ class ContainerSnapshot(TypedDict):
     containers: list[ContainerStatus]
 
 
+type SnapshotReader = Callable[[], ContainerSnapshot | None]
+
+
 SNAPSHOT = TypeAdapter(ContainerSnapshot)
 
 
@@ -62,12 +65,14 @@ class SystemStatus:
         kubernetes: Path | None = None,
         caila: Probe | None = None,
         model: LanguageModel | None = None,
+        local_docker: SnapshotReader | None = None,
     ) -> None:
         self._telegram = telegram
         self._postgres = postgres
         self._redis = redis
         self._containers = kubernetes if kubernetes is not None else containers
         self._kubernetes = kubernetes is not None
+        self._local_docker = local_docker
         self._caila = caila
         self.diagnostics = (
             IncidentDiagnostics(model) if self._kubernetes or model is not None else None
@@ -85,9 +90,11 @@ class SystemStatus:
             return "down"
 
     async def _snapshot(self) -> ContainerSnapshot | None:
-        if self._containers is None:
-            return None
-        return await asyncio.to_thread(read_snapshot, self._containers)
+        if self._containers is not None:
+            return await asyncio.to_thread(read_snapshot, self._containers)
+        if self._local_docker is not None:
+            return await asyncio.to_thread(self._local_docker)
+        return None
 
     async def _services(self) -> dict[str, Availability]:
         probes = {"telegram": self._telegram, "postgres": self._postgres, "redis": self._redis}
@@ -127,7 +134,7 @@ class SystemStatus:
     async def check(self) -> dict[str, object]:
         services, snapshot = await asyncio.gather(self._services(), self._snapshot())
         containers: dict[str, object] = {"state": "disabled"}
-        if self._containers is not None:
+        if self._containers is not None or self._local_docker is not None:
             containers["state"] = "unavailable"
         if snapshot is not None:
             containers = {

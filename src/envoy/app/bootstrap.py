@@ -48,7 +48,7 @@ from envoy.app.runtime import Runtime
 from envoy.app.settings import Settings
 from envoy.app.storage import Resources, Storage, stores_registry
 from envoy.app.summary_settings import SummarySettings
-from envoy.app.system_status import SystemStatus
+from envoy.app.system_status import SnapshotReader, SystemStatus
 from envoy.caila_service import caila_ready
 from envoy.crypto.aead import ContentCipher
 from envoy.crypto.keys import SigningKey
@@ -464,6 +464,7 @@ def build_application(
     registries: ApplicationRegistries | None = None,
     model: LanguageModel | None = None,
     caila_socket: str | None = None,
+    local_docker: SnapshotReader | None = None,
 ) -> Application:
     factories = registries if registries is not None else default_registries()
     resources: Resources = []
@@ -695,6 +696,7 @@ def build_application(
                     kubernetes=settings.kubernetes_status_snapshot,
                     caila=None if caila_socket is None else check_caila,
                     model=model if settings.incident_diagnostics else None,
+                    local_docker=local_docker,
                 ),
             ),
             *_telegram_startup(settings, pipeline, surface, raw_sender, signing_key),

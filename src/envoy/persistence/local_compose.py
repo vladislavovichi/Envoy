@@ -1,14 +1,15 @@
 import os
 import subprocess
-from hashlib import sha256
 from pathlib import Path
+
+from envoy.local_docker import compose_project
 
 
 class LocalComposeService:
     def __init__(self, directory: Path, service: str, project_name: str, password: str) -> None:
         self._password = password
         self._service = service
-        project = f"envoy-{project_name}-{sha256(os.fsencode(directory)).hexdigest()[:16]}"
+        project = compose_project(directory, project_name)
         self._compose = [
             "docker",
             "compose",
