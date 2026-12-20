@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -95,7 +95,7 @@ class DialogMachine:
     @asynccontextmanager
     async def _run(
         self, key: ChatKey, *, stop: bool, admission: DialogAdmission | None
-    ) -> AsyncIterator[None]:
+    ) -> AsyncGenerator[None]:
         state = self._state
         token = uuid4().hex
         start, renew, finish = (

@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
@@ -48,7 +48,7 @@ class StarsHarness:
 
 
 @asynccontextmanager
-async def stars_harness(server) -> AsyncIterator[StarsHarness]:
+async def stars_harness(server) -> AsyncGenerator[StarsHarness]:
     adapter = AiogramAdapter("123456:TEST", server.base_url)
     try:
         yield StarsHarness(server, adapter)

@@ -247,7 +247,7 @@ def _map(raw: dict[str, Any], received_at: datetime) -> Update:
 
 def map_business_connection(connection: dict[str, Any]) -> BusinessConnection:
     rights = {str(key): bool(value) for key, value in (connection.get("rights") or {}).items()}
-    rights.setdefault("can_reply", bool(connection.get("can_reply")))
+    rights.setdefault("can_reply", False)
     return BusinessConnection(
         id=str(connection["id"]),
         owner_user_id=int(connection["user"]["id"]),

@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from time import perf_counter
@@ -65,7 +65,7 @@ def record_operation(component: str, operation: str, outcome: str, duration: flo
 
 
 @contextmanager
-def observe(component: str, operation: str) -> Iterator[OperationResult]:
+def observe(component: str, operation: str) -> Generator[OperationResult]:
     start = perf_counter()
     result = OperationResult()
     with IN_FLIGHT.labels(component, operation).track_inprogress():
@@ -120,7 +120,7 @@ def metrics_app(collect: Callable[[], Awaitable[None]] | None = None) -> web.App
 @asynccontextmanager
 async def metrics_server(
     host: str, port: int | None, *, collect: Callable[[], Awaitable[None]] | None = None
-) -> AsyncIterator[None]:
+) -> AsyncGenerator[None]:
     if port is None:
         yield
         return

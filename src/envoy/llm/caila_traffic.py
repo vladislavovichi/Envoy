@@ -2,7 +2,7 @@ import json
 import os
 import sqlite3
 from base64 import b64encode
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,7 +19,7 @@ class CailaTraffic:
         self.path = path
 
     @contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
+    def _transaction(self) -> Generator[sqlite3.Connection]:
         with closing(sqlite3.connect(self.path)) as connection, connection:
             yield connection
 
