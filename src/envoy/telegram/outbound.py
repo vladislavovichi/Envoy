@@ -10,9 +10,10 @@ from aiolimiter import AsyncLimiter
 from tenacity import (
     AsyncRetrying,
     RetryCallState,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
-    wait_exponential,
+    stop_before_delay,
+    wait_random_exponential,
 )
 
 from envoy.domain.telegram import ReplyMarkup, SentMessage, TextEntity
@@ -31,12 +32,16 @@ class TransientSendError(Exception):
     pass
 
 
-def bounded_retry_wait(state: RetryCallState, maximum: float) -> float:
+class TelegramConnectError(TransientSendError):
+    """The request could not be sent."""
+
+
+def telegram_retry_wait(state: RetryCallState, maximum_backoff: float) -> float:
     error = state.outcome.exception() if state.outcome is not None else None
     if isinstance(error, RetryAfter):
-        seconds = error.seconds if isfinite(error.seconds) else maximum
-        return min(max(seconds, 0.001), maximum)
-    return min(float(wait_exponential(multiplier=0.1, min=0.001)(state)), maximum)
+        seconds = error.seconds if isfinite(error.seconds) else maximum_backoff
+        return max(seconds, 0.001)
+    return float(wait_random_exponential(multiplier=0.1, max=maximum_backoff)(state))
 
 
 @dataclass
@@ -44,6 +49,7 @@ class PendingCall:
     operation: Callable[[], Awaitable[Any]]
     result: asyncio.Future[Any]
     queued_at: float
+    replay_safe: bool
     running: asyncio.Task[Any] | None = None
 
 
@@ -99,12 +105,18 @@ class OutboundQueue:
 
         return await self.call(chat_id, send)
 
-    async def call[T](self, chat_id: int | str, operation: Callable[[], Awaitable[T]]) -> T:
+    async def call[T](
+        self,
+        chat_id: int | str,
+        operation: Callable[[], Awaitable[T]],
+        *,
+        replay_safe: bool = False,
+    ) -> T:
         if self._closing:
             raise RuntimeError("Outbound queue is closed")
         result: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         queue = self._queues.setdefault(chat_id, asyncio.Queue())
-        pending = PendingCall(operation, result, perf_counter())
+        pending = PendingCall(operation, result, perf_counter(), replay_safe)
         queue.put_nowait(pending)
         QUEUE_DEPTH.inc()
         worker = self._workers.get(chat_id)
@@ -118,8 +130,12 @@ class OutboundQueue:
                 await asyncio.gather(pending.running, return_exceptions=True)
             raise
 
-    def _wait(self, state: RetryCallState) -> float:
-        return bounded_retry_wait(state, self._max_retry_after)
+    def _can_retry(self, error: BaseException, *, replay_safe: bool) -> bool:
+        if isinstance(error, RetryAfter):
+            return isfinite(error.seconds) and error.seconds <= self._max_retry_after
+        return isinstance(error, TelegramConnectError) or (
+            replay_safe and isinstance(error, TransientSendError)
+        )
 
     async def _admit(self, limiter: AsyncLimiter) -> None:
         while not (limiter.has_capacity() and self._global.has_capacity()):
@@ -158,9 +174,11 @@ class OutboundQueue:
     async def _execute(self, pending: PendingCall, limiter: AsyncLimiter) -> Any:
         with observe("telegram_outbound", "call"):
             async for attempt in AsyncRetrying(
-                retry=retry_if_exception_type((RetryAfter, TransientSendError)),
-                stop=stop_after_attempt(5),
-                wait=self._wait,
+                retry=retry_if_exception(
+                    lambda error: self._can_retry(error, replay_safe=pending.replay_safe)
+                ),
+                stop=stop_after_attempt(5) | stop_before_delay(self._max_retry_after + 10),
+                wait=lambda state: telegram_retry_wait(state, self._max_retry_after),
                 reraise=True,
             ):
                 with attempt:
@@ -216,7 +234,7 @@ class QueuedWidgetTransport:
         async def edit() -> None:
             await transport.edit_widget(chat_id, message_id, state)
 
-        await self._queue.call(chat_id, edit)
+        await self._queue.call(chat_id, edit, replay_safe=True)
 
     async def answer_widget(self, query_id: str, data: str, *, deadline: datetime) -> None:
         await self._transport.answer_widget(query_id, data, deadline=deadline)

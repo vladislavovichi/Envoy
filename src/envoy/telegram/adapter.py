@@ -18,7 +18,7 @@ from aiogram.exceptions import (
     TelegramServerError,
 )
 from aiogram.methods import TelegramMethod
-from aiohttp import web
+from aiohttp import ClientConnectorDNSError, ClientConnectorError, ClientSSLError, web
 from tenacity import AsyncRetrying, retry_if_exception_type
 
 from envoy.domain.telegram import (
@@ -50,13 +50,21 @@ from envoy.telegram.inbox import (
     retry_delivery,
 )
 from envoy.telegram.mapping import ALLOWED_UPDATES, map_business_connection, map_update
-from envoy.telegram.outbound import RetryAfter, TransientSendError, bounded_retry_wait
+from envoy.telegram.outbound import (
+    RetryAfter,
+    TelegramConnectError,
+    TransientSendError,
+    telegram_retry_wait,
+)
 from envoy.telegram.ports import QueryExpired, SendRejected, TopicUnavailable, WidgetRejected
 
 logger = structlog.get_logger()
 
 NOT_MODIFIED = "message is not modified"
 EXPIRED_QUERY_MARKERS = ("query is too old", "query id is invalid", "query_id_invalid")
+_REQUEST_TIMEOUT = 10
+_LONG_POLL_TIMEOUT = 20
+_POLL_REQUEST_TIMEOUT = _LONG_POLL_TIMEOUT + 10
 
 
 class BotApiError(SendRejected):
@@ -111,11 +119,21 @@ class AiogramAdapter:
         object.__setattr__(request, "__api_method__", method)
         with observe("telegram_api", method) as result:
             try:
-                return await self._bot(request)
+                timeout = _POLL_REQUEST_TIMEOUT if method == "getUpdates" else _REQUEST_TIMEOUT
+                return await self._bot(request, request_timeout=timeout)
             except TelegramRetryAfter as exc:
                 result.outcome = "rate_limited"
                 raise RetryAfter(float(exc.retry_after)) from None
-            except TelegramNetworkError, TelegramServerError:
+            except TelegramNetworkError as exc:
+                cause = exc.__cause__
+                if isinstance(cause, ClientConnectorError) and not isinstance(
+                    cause, ClientSSLError | ClientConnectorDNSError
+                ):
+                    result.outcome = "connect_error"
+                    raise TelegramConnectError("Could not connect to Telegram") from None
+                result.outcome = "transient_error"
+                raise TransientSendError("Telegram transport temporarily unavailable") from None
+            except TelegramServerError:
                 result.outcome = "transient_error"
                 raise TransientSendError("Telegram transport temporarily unavailable") from None
             except TelegramAPIError as exc:
@@ -531,7 +549,7 @@ class AiogramAdapter:
     async def _poll(self, offset: int) -> list[dict[str, Any]]:
         async for attempt in AsyncRetrying(
             retry=retry_if_exception_type((RetryAfter, TransientSendError)),
-            wait=lambda state: bounded_retry_wait(state, 60),
+            wait=lambda state: telegram_retry_wait(state, 60),
             sleep=self._poll_sleep,
             reraise=True,
         ):
@@ -541,7 +559,7 @@ class AiogramAdapter:
                 result: list[dict[str, Any]] = await self.call_raw(
                     "getUpdates",
                     offset=offset,
-                    timeout=20,
+                    timeout=_LONG_POLL_TIMEOUT,
                     allowed_updates=list(ALLOWED_UPDATES),
                 )
                 return result
