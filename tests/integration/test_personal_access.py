@@ -137,7 +137,7 @@ async def test_personal_limit_holds_across_chats_and_stop_frees_a_place() -> Non
     sessions = harness.pipeline.stores.sessions
     active = await sessions.list_active()
     assert len(active) == 1
-    assert any("Одна активная встреча" in text for text in harness.to_owner())
+    assert any("У вас уже есть активная встреча" in text for text in harness.to_owner())
     await harness.feed(command(active[0].counterpart_chat_id, "/stop"))
     await harness.feed(command(12))
     assert [record.counterpart_chat_id for record in await sessions.list_active()] == [12]
@@ -180,7 +180,7 @@ async def test_read_only_connection_cannot_start_a_meeting_and_disconnect_frees_
     harness = build_harness()
     await connect(harness, rights={"can_reply": False})
     await private(harness, "/start")
-    assert "разрешение отвечать" in harness.transport.messages[-1].text
+    assert "разрешите боту отвечать" in harness.transport.messages[-1].text
     mandates = harness.pipeline.stores.mandates
     draft = await mandates.save_draft(owner_for_user(USER), meeting_mandate(), b"s")
     await callback(harness, f"mandate_confirm:{draft.id}")
@@ -214,7 +214,7 @@ async def test_subscription_unlocks_personal_bot_and_expires() -> None:
         callback(harness, "personal:pay", message_id=message_id),
         callback(harness, "personal:pay", message_id=message_id),
     )
-    assert "Подписка активна" in harness.transport.messages[-1].text
+    assert "Активна до" in harness.transport.messages[-1].text
     assert "Баланс — 0 ₽" in harness.transport.messages[-1].text
     await callback(harness, "personal:meetings", message_id=message_id)
     assert harness.transport.messages[-1].text.startswith("Встречи")
@@ -253,7 +253,7 @@ async def test_subscription_unlocks_personal_bot_and_expires() -> None:
     message_id = harness.transport.messages[-1].message_id
     await callback(harness, "personal:meetings", message_id=message_id)
     assert "199 ₽" in harness.transport.messages[-1].text
-    assert "Оплатить" in harness.transport.sent[-1].reply_markup.buttons[0][0].text
+    assert "Тестовая оплата" in harness.transport.sent[-1].reply_markup.buttons[0][0].text
     await callback(harness, "personal:subscription", USER + 1)
     assert "Доступ администратора" in harness.transport.messages[-1].text
 
@@ -270,7 +270,9 @@ async def test_admin_can_issue_a_private_single_use_invitation() -> None:
         message_id=admin_menu_id,
     )
     buttons = harness.transport.sent[-1].reply_markup.buttons
-    invite = next(button for row in buttons for button in row if "Админ-приглашение" in button.text)
+    invite = next(
+        button for row in buttons for button in row if button.text == "Приглашение администратора"
+    )
     await callback(harness, invite.data, admin, chat=-100)
     assert "/start admin_" not in harness.transport.messages[-1].text
     await callback(harness, invite.data, admin, message_id=admin_menu_id)
@@ -403,12 +405,12 @@ async def test_miniapp_is_the_only_personal_cabinet(admin) -> None:
     assert not harness.transport.sent
     await private(harness, "/start")
     welcome = harness.transport.sent[-1]
-    assert "помощник для встреч" in welcome.message.text
-    assert "Условия, встречи и настройки" in welcome.message.text
+    assert "Добро пожаловать в Envoy" in welcome.message.text
+    assert "Задайте условия в Mini App" in welcome.message.text
     [row] = welcome.reply_markup.buttons
     [open_app] = row
     assert (open_app.text, open_app.web_app_url, open_app.style) == (
-        "Открыть Mini App",
+        "Открыть Envoy",
         url,
         "primary",
     )

@@ -1,3 +1,4 @@
+import { appendMessage, dateLocale, locale, t } from "./locale";
 import { ApiClient, ApiError, type ActiveStatus, type MeetingPreferences } from "./api";
 import { adminConfiguration, adminDeviceReset } from "./admin";
 import { adminAccess } from "./admin-access";
@@ -28,37 +29,39 @@ const DEFAULTS: MeetingState = {
   deposit_stars: 0,
 };
 
-const DATE = new Intl.DateTimeFormat("ru", { dateStyle: "long", timeStyle: "short", timeZone: "UTC" });
-const LOCAL_DATE = new Intl.DateTimeFormat("ru", { dateStyle: "long", timeStyle: "short" });
-const DAY = new Intl.DateTimeFormat("ru", { dateStyle: "long" });
+const DATE = new Intl.DateTimeFormat(dateLocale, { dateStyle: "long", timeStyle: "short", timeZone: "UTC" });
+const LOCAL_DATE = new Intl.DateTimeFormat(dateLocale, { dateStyle: "long", timeStyle: "short" });
+const DAY = new Intl.DateTimeFormat(dateLocale, { dateStyle: "long" });
 
 function explain(error: unknown): string {
-  if (error instanceof StorageUnavailable && error.area === "SecureStorage" && error.code === "UNSUPPORTED") {
-    return SIGNING_UNAVAILABLE;
+  if (error instanceof StorageUnavailable) {
+    return error.area === "SecureStorage" && error.code === "UNSUPPORTED"
+      ? SIGNING_UNAVAILABLE
+      : t("app.storage_unavailable");
   }
   if (error instanceof ApiError) {
     if (error.reason === "subscription_required") {
-      return "Для редактирования условий нужна активная подписка. Откройте раздел «Профиль».";
+      return t("app.edit_subscription");
     }
     if (error.status === 401 || error.status === 403) {
-      return "Откройте Mini App заново из чата с ботом владельца.";
+      return t("app.reopen");
     }
     if (error.status >= 500) {
-      return "Envoy временно недоступен. Попробуйте ещё раз.";
+      return t("app.unavailable");
     }
     const messages: Record<string, string> = {
-      bad_recovery: "Резервный код неверен или уже использован. Обновите статус.",
-      recovery_exists: "Код уже создан. Обновите статус.",
-      stale_key: "Ключ изменился. Откройте приложение заново.",
-      already_enrolled: "Ключ владельца уже зарегистрирован. Используйте устройство, на котором он был создан.",
-      invalid_mandate: "Проверьте время, места и ограничения, затем попробуйте ещё раз.",
-      challenge_expired: "Время на подпись истекло. Закройте окно и запустите проверку снова.",
-      stale_version: "Условия уже изменились. Обновите статус и проверьте действующую версию.",
+      bad_recovery: t("app.recovery_invalid"),
+      recovery_exists: t("app.recovery_exists"),
+      stale_key: t("app.stale_key"),
+      already_enrolled: t("app.already_enrolled"),
+      invalid_mandate: t("app.invalid_terms"),
+      challenge_expired: t("app.expired_signature"),
+      stale_version: t("app.stale_terms"),
     };
-    return messages[error.reason] ?? "Envoy отклонил действие. Обновите статус и попробуйте снова.";
+    return messages[error.reason] ?? t("app.action_error");
   }
-  if (error instanceof TypeError) return "Не удалось связаться с Envoy. Проверьте подключение и повторите.";
-  return error instanceof Error ? error.message : "Попробуйте ещё раз.";
+  if (error instanceof TypeError) return t("app.network_error");
+  return error instanceof Error ? error.message : t("app.retry_hint");
 }
 
 function formatDate(value: string, formatter: Intl.DateTimeFormat): string {
@@ -80,23 +83,23 @@ function review(state: MeetingState): HTMLElement {
     }
     node.append(details);
   };
-  row("Когда", state.slots.map((slot) => {
+  row(t("app.review_when"), state.slots.map((slot) => {
     const [start, end] = slot.split("/");
     return end ? `${formatDate(`${start}Z`, DATE)} — ${end.includes("T") ? formatDate(`${end}Z`, DATE) : end}` : formatDate(`${start}Z`, DATE);
   }));
-  row("Часовой пояс", [state.timezone]);
-  row("Где", state.places);
-  row("Срок действия", [state.keep_across_weeks ? "До отмены или новой публикации" : "До понедельника, 00:00 по часовому поясу встречи"]);
-  if (state.excluded.length) row("Исключённые места", state.excluded);
+  row(t("common.timezone"), [state.timezone]);
+  row(t("common.where"), state.places);
+  row(t("app.validity"), [state.keep_across_weeks ? t("app.until_replaced") : t("app.until_monday")]);
+  if (state.excluded.length) row(t("common.excluded_places"), state.excluded);
 
-  row("Подтверждение", [state.confirm_before_agreeing ? "Вручную" : "По правилам встречи"]);
-  row("Расписание", [state.private_calendar ? "Скрыто от собеседника" : "Доступно собеседнику"]);
-  if (state.deposit_stars) row("Залог", [`${state.deposit_stars} Stars`]);
+  row(t("app.confirmation"), [state.confirm_before_agreeing ? t("app.manual") : t("app.auto")]);
+  row(t("app.schedule"), [state.private_calendar ? t("app.hidden_schedule") : t("app.visible_schedule")]);
+  if (state.deposit_stars) row(t("common.deposit"), [`${state.deposit_stars} Stars`]);
   const result = element("div");
-  const extra = disclosure("Параметры переговоров");
+  const extra = disclosure(t("app.negotiation_parameters"));
   extra.append(
-    element("p", `Время ${state.time_weight}%, место ${100 - state.time_weight}%`),
-    element("p", `Оценка от ${state.reservation}, до ${state.max_rounds} раундов`),
+    element("p", t("app.weighting", { time: state.time_weight, place: 100 - state.time_weight })),
+    element("p", t("app.limits", { score: state.reservation, rounds: state.max_rounds })),
   );
   extra.open = state.time_weight !== DEFAULTS.time_weight || state.reservation !== DEFAULTS.reservation
     || state.max_rounds !== DEFAULTS.max_rounds;
@@ -108,7 +111,7 @@ function activeChoices(mandate: NonNullable<ActiveStatus["mandate"]>): HTMLEleme
   const issues = mandate.body.issues;
   if (!Array.isArray(issues)) return null;
   const node = element("div", undefined, { class: "active-choices" });
-  for (const [id, label] of [["time", "Когда"], ["place", "Где"]]) {
+  for (const [id, label] of [["time", t("app.review_when")], ["place", t("common.where")]]) {
     const issue = issues.find((issue: unknown) =>
       issue && typeof issue === "object" && "id" in issue && issue.id === id && "choices" in issue,
     );
@@ -132,12 +135,13 @@ function activeChoices(mandate: NonNullable<ActiveStatus["mandate"]>): HTMLEleme
 }
 
 function statusText(status: ActiveStatus): string {
-  if (!status.mandate) return "Нет действующих условий";
-  const signer = status.mandate.attestation === "owner" ? "ваша подпись" : "подпись Envoy";
-  return `Версия ${status.mandate.version} · ${signer}`;
+  if (!status.mandate) return t("app.no_terms");
+  const signer = status.mandate.attestation === "owner" ? t("app.signed_by_you") : t("app.signed_by_envoy");
+  return t("app.version", { version: status.mandate.version, signer });
 }
 
 async function start(root: HTMLElement): Promise<void> {
+  document.documentElement.lang = locale;
   trackVisualViewport();
   const telegram = webApp();
   const theme = () => {
@@ -154,15 +158,15 @@ async function start(root: HTMLElement): Promise<void> {
 
   const calendar = location.hash === "#calendar";
   if (!telegram?.initData) {
-    const title = calendar ? "Яндекс Календарь" : "Условия встречи";
-    page(root, title, "Откройте Mini App из чата с ботом Envoy.");
+    const title = calendar ? t("common.calendar") : t("app.editor_title");
+    page(root, title, t("app.open_from_chat"));
     return;
   }
   if (telegram.isVersionAtLeast("7.7")) telegram.disableVerticalSwipes?.();
 
   const api = new ApiClient(location.origin, telegram.initData, (input, init) => fetch(input, init));
   if (calendar) {
-    const { content, loading } = page(root, "Яндекс Календарь", "Проверяем подключение…");
+    const { content, loading } = page(root, t("common.calendar"), t("common.loading_connection"));
     await showCalendar(content, loading, api);
     return;
   }
@@ -186,7 +190,7 @@ async function start(root: HTMLElement): Promise<void> {
     });
     await editorLoad;
   }
-  const tabs = element("nav", undefined, { class: "app-tabs", "aria-label": "Разделы Envoy" });
+  const tabs = element("nav", undefined, { class: "app-tabs", "aria-label": t("app.navigation") });
   const profile = element("section", undefined, { class: "content profile-panel" });
   const user = telegram.initDataUnsafe?.user;
   const name = [user?.first_name, user?.last_name].filter(Boolean).join(" ");
@@ -196,31 +200,34 @@ async function start(root: HTMLElement): Promise<void> {
   const avatar = element("span", initials, { class: "profile-avatar", "aria-hidden": "true" });
   if (!initials) avatar.append(icon("person", 24));
   const account = element("div");
-  account.append(element("h2", name || "Пользователь Telegram"));
+  account.append(element("h2", name || t("common.telegram_user")));
   if (user?.username) account.append(element("p", "@" + user.username, { class: "muted" }));
   identity.append(avatar, account);
-  const business = disclosure("Telegram Business");
+  const business = disclosure(t("app.business_title"));
   const businessContent = element("div", undefined, { class: "disclosure-content" });
   const commands = element("p");
-  commands.append("В переписке откройте меню Envoy в верхней панели и выберите ",
-    element("strong", "Управлять ботом"), ". В личном чате с Envoy нажмите ",
-    element("strong", "Согласовать встречу"), " или ", element("strong", "Остановить согласование"), ".");
+  appendMessage(commands, "app.business_steps", {
+    manage: element("strong", t("app.business_manage")),
+    start: element("strong", t("app.business_start")),
+    stop: element("strong", t("app.business_stop")),
+  });
   const shortcuts = element("p");
-  shortcuts.append("Для запуска из переписки используйте ", element("code", "/envoy"),
-    ", для остановки — ", element("code", "/stop"),
-    ". Эти команды можно сохранить в настройках Telegram для бизнеса → Быстрые ответы.");
+  appendMessage(shortcuts, "app.quick_commands", {
+    start: element("code", "/envoy"),
+    stop: element("code", "/stop"),
+  });
   businessContent.append(
-    element("p", "Откройте настройки Telegram → Telegram для бизнеса → Чат-боты. Добавьте Envoy, выберите чаты и разрешите боту отвечать от вашего имени."),
+    element("p", t("app.business_setup")),
     commands,
     shortcuts,
   );
   business.append(businessContent);
-  const subscription = disclosure("Подписка");
+  const subscription = disclosure(t("app.subscription"));
   const subscriptionContent = element("div", undefined, { class: "disclosure-content" });
-  const status = element("p", "Проверяем подписку…", { role: "status" });
-  const pay = button("Тестовая оплата", "primary");
+  const status = element("p", t("app.checking_subscription"), { role: "status" });
+  const pay = button(t("app.test_payment"), "primary");
   pay.hidden = true;
-  const retrySubscription = button("Повторить");
+  const retrySubscription = button(t("common.retry"));
   retrySubscription.hidden = true;
   subscriptionContent.append(status, pay, retrySubscription);
   subscription.append(subscriptionContent);
@@ -231,12 +238,12 @@ async function start(root: HTMLElement): Promise<void> {
       const state = activate ? await api.paySubscription() : await api.subscription();
       pay.hidden = state.included || state.active;
       if (state.included) {
-        status.textContent = "Доступ уже предоставлен.";
+        status.textContent = t("app.access_active");
       } else if (state.active && state.expires_at) {
-        status.textContent = `Подписка активна до ${formatDate(state.expires_at, DAY)}.`;
+        status.textContent = t("app.subscription_active", { date: formatDate(state.expires_at, DAY) });
       } else {
-        status.textContent = `${state.price} ₽ в месяц. В тестовом режиме деньги не списываются.`;
-        pay.textContent = `Тестовая оплата · ${state.price} ₽`;
+        status.textContent = t("app.subscription_price", { price: state.price });
+        pay.textContent = t("app.test_payment_amount", { price: state.price });
       }
       if (activate && await editorLoad === undefined) editorLoad = undefined;
     } catch (error) {
@@ -253,17 +260,17 @@ async function start(root: HTMLElement): Promise<void> {
   };
   pay.onclick = () => void loadSubscription(true);
   retrySubscription.onclick = () => void loadSubscription();
-  const connection = disclosure("Яндекс Календарь");
+  const connection = disclosure(t("common.calendar"));
   const connectionContent = element("div", undefined, { class: "disclosure-content" });
   connection.append(connectionContent);
   connection.ontoggle = () => {
     if (!connection.open) return;
     connection.ontoggle = null;
-    const loading = element("p", "Проверяем подключение…", { role: "status", class: "notice" });
+    const loading = element("p", t("common.loading_connection"), { role: "status", class: "notice" });
     connectionContent.append(loading);
     void showCalendar(connectionContent, loading, api);
   };
-  profile.append(element("h1", "Профиль", { class: "page-header" }), identity, business, subscription, connection);
+  profile.append(element("h1", t("app.profile"), { class: "page-header" }), identity, business, subscription, connection);
   const meetings = meetingsPanel(api, () => {
     select(editor);
     const heading = editor.querySelector("h1");
@@ -309,9 +316,9 @@ async function start(root: HTMLElement): Promise<void> {
   meetings.quickAdd.hidden = true;
   shell.append(tabs, viewport, meetings.quickAdd);
   root.replaceChildren(shell);
-  addView("Встречи", meetings.panel, "calendar");
-  addView("Условия", editor, "tune");
-  addView("Профиль", profile, "person");
+  addView(t("app.meetings"), meetings.panel, "calendar");
+  addView(t("app.terms"), editor, "tune");
+  addView(t("app.profile"), profile, "person");
   const adminPanel = element("section", undefined, { class: "content admin-panel" });
   let revision = 0;
   function accessLost(): void {
@@ -337,9 +344,9 @@ async function start(root: HTMLElement): Promise<void> {
         system.open();
         void configuration.load();
       };
-      adminPanel.append(element("h1", "Админ-панель", { class: "page-header" }),
+      adminPanel.append(element("h1", t("app.admin_panel"), { class: "page-header" }),
         system.panel, access, configuration.placeholder, adminDeviceReset(secure, device, drafts));
-      addView("Админ", adminPanel, "shield");
+      addView(t("app.admin"), adminPanel, "shield");
       if (!selected && entry === "admin") select(adminPanel);
     } catch (error) {
       if (revision === current && error instanceof ApiError && [401, 403].includes(error.status)) accessLost();
@@ -378,7 +385,7 @@ async function showEditor(
   draftStorageAvailable: boolean,
   retryLoad: () => void,
 ): Promise<(() => Promise<void>) | undefined> {
-  const { content, header, loading } = page(root, "Условия встречи", "Загружаем условия…");
+  const { content, header, loading } = page(root, t("app.editor_title"), t("app.loading_terms"));
   const app = new MiniApp(api, key, drafts);
   let initial: ActiveStatus;
   let preferences: MeetingPreferences;
@@ -386,7 +393,7 @@ async function showEditor(
     [initial, preferences] = await Promise.all([app.init(), api.meetingPreferences()]);
   } catch (error) {
     loading.textContent = explain(error);
-    const retry = button("Повторить загрузку");
+    const retry = button(t("app.retry_load"));
     retry.onclick = retryLoad;
     content.append(retry);
     return;
@@ -400,24 +407,24 @@ async function showEditor(
     try {
       state = await app.loadDraft(DEFAULTS);
     } catch {
-      draftProblem = "Черновик не удалось прочитать. Можно заполнить условия заново.";
+      draftProblem = t("app.draft_error");
     }
   }
 
   loading.remove();
   const active = element("div", undefined, { class: "active-status" });
   const activeVersion = element("p");
-  const refresh = button("Обновить статус", "text-button");
+  const refresh = button(t("app.refresh_status"), "text-button");
   refresh.hidden = true;
   active.append(activeVersion, refresh);
-  const activeDetails = disclosure("Действующие условия");
+  const activeDetails = disclosure(t("app.active_terms"));
   activeDetails.classList.add("active-details");
   const controls = element("footer", undefined, { class: "action-bar" });
   const controlContent = element("div", undefined, { class: "action-content" });
   const feedback = element("p", draftProblem, { class: "feedback", role: "status" });
   const actions = element("div", undefined, { class: "actions" });
-  const save = button("Сохранить черновик", "text-button");
-  const publish = button("Проверить условия", "primary glass-button");
+  const save = button(t("app.save_draft"), "text-button");
+  const publish = button(t("app.review_terms"), "primary glass-button");
   controlContent.append(feedback, actions);
   controls.append(controlContent);
 
@@ -452,28 +459,28 @@ async function showEditor(
     syncingPreferences = true;
     editor.setPreferencesDisabled(true);
     preferenceFeedback.classList.remove("error");
-    preferenceFeedback.textContent = changes ? "Сохраняем настройки…" : "";
+    preferenceFeedback.textContent = changes ? t("common.settings_saving") : "";
     try {
       preferences = await (changes ? api.updateMeetingPreferences(changes) : api.meetingPreferences());
       editor.setPreferences(changes
         ? Object.fromEntries(Object.keys(changes).map(key => [key, preferences[key as keyof MeetingPreferences]]))
         : preferences);
-      preferenceFeedback.textContent = changes ? "Настройки сохранены." : "";
+      preferenceFeedback.textContent = changes ? t("common.settings_saved") : "";
     } catch (error) {
       if (changes) editor.setPreferences(
         Object.fromEntries(Object.keys(changes).map(key => [key, preferences[key as keyof MeetingPreferences]]))
       );
       preferenceFeedback.classList.add("error");
       preferenceFeedback.textContent = changes
-        ? `Не удалось подтвердить сохранение. ${explain(error)}`
-        : `Не удалось обновить настройки. ${explain(error)}`;
+        ? t("app.preferences_uncertain", { error: explain(error) })
+        : t("app.preferences_error", { error: explain(error) });
     } finally {
       editor.setPreferencesDisabled(false);
       syncingPreferences = false;
     }
   }
 
-  const agent = disclosure("Переговоры между агентами");
+  const agent = disclosure(t("app.agent_negotiation"));
   const agentContent = element("div", undefined, { class: "disclosure-content" });
   agent.append(agentContent);
   const dialog = element("dialog", undefined, { "aria-labelledby": "dialog-title", class: "confirmation" });
@@ -496,13 +503,13 @@ async function showEditor(
     const heading = element("h2", title, { id: "dialog-title", tabindex: "-1" });
     const error = element("p", undefined, { class: "feedback error", role: "alert" });
     const buttons = element("div", undefined, { class: "actions dialog-actions" });
-    const close = button("Назад");
+    const close = button(t("common.back"));
     const next = button(actionLabel, "primary");
     close.onclick = () => dialog.close();
     next.onclick = async () => {
       busy = true;
       close.disabled = next.disabled = true;
-      next.textContent = "Подождите…";
+      next.textContent = t("app.wait");
       error.textContent = "";
       try {
         await run();
@@ -539,14 +546,14 @@ async function showEditor(
       if (!outcome.active) {
         dialog.close();
         markStale(outcome.status === "confirmed"
-          ? "Подпись принята. Обновите статус, чтобы увидеть результат."
-          : "Ответ на подпись потерялся. Обновите статус перед повтором.");
+          ? t("app.signed_refresh")
+          : t("app.signature_uncertain"));
         return;
       }
       renderStatus(outcome.active);
       if (outcome.status === "unknown") {
         dialog.close();
-        announce("Ответ на подпись потерялся. Проверьте действующие условия и доступ агента перед повтором.", true);
+        announce(t("app.signature_review"), true);
       } else if (after) {
         await after();
       } else {
@@ -572,13 +579,13 @@ async function showEditor(
 
   async function withKey(next: () => Promise<void>): Promise<void> {
     if (app.status?.enrolled) {
-      if (!(await key.exists())) throw new Error("Для подписи используйте устройство, на котором создан ключ владельца.");
+      if (!(await key.exists())) throw new Error(t("app.owner_key_required"));
       await next();
       return;
     }
     const pending = await app.prepareEnroll();
-    confirm(pending, "Подтвердить ключ", "", [
-      element("p", "Ключ хранится на этом устройстве. После регистрации вы отдельно подтвердите действие."),
+    confirm(pending, t("app.confirm_key"), "", [
+      element("p", t("app.key_hint")),
     ], async () => {
       await next();
     });
@@ -586,11 +593,11 @@ async function showEditor(
 
   function markStale(message: string): void {
     active.hidden = false;
-    activeVersion.textContent = "Статус требует обновления";
+    activeVersion.textContent = t("app.refresh");
     activeDetails.hidden = true;
     refresh.hidden = false;
     publish.disabled = true;
-    agentContent.replaceChildren(element("p", "Обновите статус, чтобы проверить доступ.", { class: "muted" }));
+    agentContent.replaceChildren(element("p", t("app.refresh_access"), { class: "muted" }));
     announce(message, true);
   }
 
@@ -602,39 +609,39 @@ async function showEditor(
       editor = replacement;
     }
     renderStatus(status);
-    announce("Статус обновлён.");
+    announce(t("app.refreshed"));
   });
 
-  const security = disclosure("Ключ владельца");
+  const security = disclosure(t("common.owner_key"));
   const securityBody = element("div", undefined, { class: "disclosure-content" });
   security.append(securityBody);
 
   async function setupCode(): Promise<void> {
-    if (!await key.exists()) throw new Error("Создайте резервный код на устройстве с действующим ключом.");
+    if (!await key.exists()) throw new Error(t("app.create_code_device"));
     const backup = await createRecovery();
     const code = element("code", backup.code, { class: "recovery-code", dir: "ltr" });
-    showDialog("Сохраните резервный код", [
-      element("p", "Сохраните код в менеджере паролей отдельно от Telegram. Он показывается один раз и позволяет заменить ключ владельца."),
+    showDialog(t("app.save_code_title"), [
+      element("p", t("app.save_code_body")),
       code,
-      element("p", "Код начнёт действовать после подтверждения.", { class: "muted" }),
-    ], "Я сохранил код", async () => {
+      element("p", t("app.save_code_confirm"), { class: "muted" }),
+    ], t("app.code_saved"), async () => {
       const challenge = await api.challenge("set_recovery", { public_key: backup.publicKey });
       await api.confirm(challenge.id, await key.signChallenge(challenge));
       dialog.close();
       renderStatus(await app.init());
-      announce("Резервный код активирован.");
+      announce(t("app.code_active"));
     });
   }
 
   function recoverOwner(recoveryKey: string): void {
     const input = element("input", undefined, {
       type: "password", autocomplete: "off", autocapitalize: "none", spellcheck: "false",
-      placeholder: "Резервный код", "aria-label": "Резервный код",
+      placeholder: t("common.recovery_code"), "aria-label": t("common.recovery_code"),
     });
-    showDialog("Отозвать ключ владельца?", [
-      element("p", "Старый ключ перестанет работать. Новый ключ сохранится на этом устройстве. Разрешения агента и ожидающие подписи будут отозваны. Условия встреч сохранятся."),
+    showDialog(t("app.revoke_owner_title"), [
+      element("p", t("app.revoke_owner_body")),
       input,
-    ], "Отозвать и заменить", async () => {
+    ], t("app.revoke_and_replace"), async () => {
       const replacement = await key.stageRecovery(input.value, recoveryKey);
       input.value = "";
       const challenge = await api.challenge("recover_owner", { public_key: replacement.publicKey });
@@ -643,13 +650,13 @@ async function showEditor(
       } catch (error) {
         if (error instanceof ApiError) throw error;
         dialog.close();
-        markStale("Ответ потерян. Обновите статус ключа перед повтором.");
+        markStale(t("app.revoke_uncertain"));
         return;
       }
       dialog.close();
       const updated = await app.init();
       renderStatus(updated);
-      announce("Старый ключ отозван. Создайте новый резервный код.");
+      announce(t("app.owner_revoked"));
       security.open = true;
     });
   }
@@ -660,13 +667,13 @@ async function showEditor(
     if (security.hidden) return;
     if (status.recovery_key) {
       const recoveryKey = status.recovery_key;
-      const revoke = button("Отозвать ключ по коду", "secondary error");
+      const revoke = button(t("app.revoke_with_code"), "secondary error");
       revoke.onclick = () => recoverOwner(recoveryKey);
-      securityBody.append(element("p", "Резервный код активен.", { class: "muted" }), revoke);
+      securityBody.append(element("p", t("app.recovery_active"), { class: "muted" }), revoke);
     } else {
-      const setup = button("Создать резервный код");
+      const setup = button(t("app.create_code"));
       operation(setup, setupCode);
-      securityBody.append(element("p", "Создайте код заранее на устройстве с ключом, чтобы при его потере восстановить доступ к подписи."), setup);
+      securityBody.append(element("p", t("app.recovery_hint")), setup);
     }
   }
 
@@ -679,22 +686,22 @@ async function showEditor(
     active.hidden = Boolean(mandate);
     activeVersion.textContent = statusText(status);
     activeDetails.hidden = !mandate;
-    activeDetails.replaceChildren(element("summary", "Действующие условия"));
+    activeDetails.replaceChildren(element("summary", t("app.active_terms")));
     if (mandate) {
       activeDetails.append(element("p", statusText(status), { class: "muted" }));
       if (mandate.expires_at) {
         const zone = typeof mandate.body.meeting_timezone === "string" ? mandate.body.meeting_timezone : undefined;
-        const expiryFormat = new Intl.DateTimeFormat("ru", { dateStyle: "long", timeStyle: "short", timeZone: zone });
-        activeDetails.append(element("p", `Действуют до ${formatDate(mandate.expires_at, expiryFormat)}`, { class: "muted" }));
+        const expiryFormat = new Intl.DateTimeFormat(dateLocale, { dateStyle: "long", timeStyle: "short", timeZone: zone });
+        activeDetails.append(element("p", t("app.expiry", { date: formatDate(mandate.expires_at, expiryFormat) }), { class: "muted" }));
       }
       const choices = activeChoices(mandate);
       if (choices) activeDetails.append(choices);
       if (app.mode === "sign") {
-        const cancel = button("Отменить условия", "text-button error");
+        const cancel = button(t("app.cancel_terms"), "text-button error");
         operation(cancel, () => withKey(async () => {
           const pending = await app.prepareCancel(mandate);
           const preview = activeChoices(mandate);
-          confirm(pending, "Отменить условия", "Условия отменены.", preview ? [preview] : []);
+          confirm(pending, t("app.cancel_terms"), t("app.terms_cancelled"), preview ? [preview] : []);
         }));
         activeDetails.append(cancel);
       }
@@ -706,41 +713,41 @@ async function showEditor(
     const valid = access && access.mandate_id === status.mandate?.id
       && access.version === status.mandate?.version && Date.parse(access.expires_at) > Date.now();
     const label = valid
-      ? `Доступ к версии ${access.version} до ${formatDate(access.expires_at, DAY)}.`
+      ? t("app.agent_access", { version: access.version, date: formatDate(access.expires_at, DAY) })
       : access
-        ? "Прежний доступ больше не действует для текущих условий."
-        : "Доступ к переговорам не выдан.";
+        ? t("app.agent_access_expired")
+        : t("app.agent_access_missing");
     agentContent.replaceChildren(element("p", label, { class: "muted" }));
 
     if (app.mode !== "sign") return;
     if (status.mandate?.attestation === "platform") {
-      const copy = button("Подписать действующие условия");
+      const copy = button(t("app.sign_current"));
       operation(copy, () => withKey(async () => {
         const values = activeChoices(status.mandate!);
-        confirm(await app.prepareCopy(), "Подписать и опубликовать", "Условия опубликованы с вашей подписью.", values ? [values] : []);
+        confirm(await app.prepareCopy(), t("app.publish"), t("app.published_signed"), values ? [values] : []);
       }));
       agentContent.append(copy);
     }
     if (status.mandate?.attestation === "owner" && !valid) {
-      const grant = button("Разрешить переговоры");
+      const grant = button(t("app.allow_agent"));
       operation(grant, () => withKey(async () => {
-        confirm(await app.prepare("delegate"), "Подписать доступ", "Доступ выдан.", [
-          element("p", `Агент сможет вести переговоры по версии ${status.mandate!.version}.`),
+        confirm(await app.prepare("delegate"), t("app.sign_access"), t("app.access_granted"), [
+          element("p", t("app.agent_version", { version: status.mandate!.version })),
         ]);
       }));
       agentContent.append(grant);
     }
     if (access) {
-      const revoke = button("Отозвать разрешение");
+      const revoke = button(t("app.revoke_access"));
       operation(revoke, () => withKey(async () => {
-        confirm(await app.prepare("revoke_key"), "Подписать отзыв", "Доступ отозван.", [
-          element("p", "Агент потеряет выданный ему доступ к переговорам."),
+        confirm(await app.prepare("revoke_key"), t("app.confirm_revoke"), t("app.access_revoked"), [
+          element("p", t("app.revoked_agent_hint")),
         ]);
       }));
       agentContent.append(revoke);
     }
     if (!status.mandate) {
-      agentContent.append(element("p", "Сначала подпишите и опубликуйте условия встречи.", { class: "muted" }));
+      agentContent.append(element("p", t("app.sign_terms_first"), { class: "muted" }));
     }
   }
 
@@ -748,36 +755,36 @@ async function showEditor(
     content.append(element("p", SIGNING_UNAVAILABLE, { class: "notice" }));
   }
   if (!draftStorageAvailable) {
-    content.append(element("p", "Этот клиент Telegram не поддерживает сохранение черновиков.", { class: "notice" }));
+    content.append(element("p", t("app.no_draft_storage"), { class: "notice" }));
   } else {
     actions.append(save);
     operation(save, async () => {
       const draft = editor.current();
       if (![draft.reservation, draft.max_rounds, draft.deposit_stars].every(Number.isFinite)) {
-        throw new Error("Заполните числовые поля в настройках или верните их исходные значения.");
+        throw new Error(t("app.numeric_fields"));
       }
       const edited = feedback.textContent;
       await app.saveDraft(draft);
       if (feedback.textContent === edited && JSON.stringify(editor.current()) === JSON.stringify(draft)) {
-        announce("Черновик сохранён на устройстве.");
+        announce(t("app.draft_saved"));
       }
     });
   }
   if (app.mode === "sign") {
     actions.append(publish);
     operation(publish, async () => {
-      if (syncingPreferences) throw new Error("Дождитесь синхронизации настроек.");
+      if (syncingPreferences) throw new Error(t("app.wait_preferences"));
       editor.check();
       const draft = editor.current();
       const current = displayed;
       buildMandate(draft, current?.body, DEFAULTS.timezone);
       const signDraft = async () => {
-        confirm(await app.preparePublish(draft, current, DEFAULTS.timezone), "Подписать и опубликовать", "Условия опубликованы.", [review(draft)]);
+        confirm(await app.preparePublish(draft, current, DEFAULTS.timezone), t("app.publish"), t("app.published"), [review(draft)]);
       };
       if (app.status?.enrolled) {
         await withKey(signDraft);
       } else {
-        showDialog("Проверка условий", [review(draft)], "Создать ключ и продолжить", () => withKey(signDraft));
+        showDialog(t("app.review_title"), [review(draft)], t("app.create_key_continue"), () => withKey(signDraft));
       }
     });
   }

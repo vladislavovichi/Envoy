@@ -192,7 +192,7 @@ async def test_no_active_mandate_tells_owner_and_opens_nothing() -> None:
     await harness.counterpart("привет", IntentWire(kind="unclear"))
     await harness.owner_in_chat("/envoy")
     assert await harness.session() is None
-    assert "Сначала задайте условия встречи" in harness.to_owner()[-1]
+    assert "Сохраните условия" in harness.to_owner()[-1]
     assert harness.to_counterpart() == []
 
 
@@ -206,7 +206,7 @@ async def test_cancelled_mandate_keeps_current_chat_but_blocks_the_next_session(
     await harness.owner_in_chat("/stop")
     await harness.owner_in_chat("/envoy")
     assert await harness.pipeline.stores.sessions.list_active() == []
-    assert "Сначала задайте условия встречи" in harness.to_owner()[-1]
+    assert "Сохраните условия" in harness.to_owner()[-1]
 
 
 async def test_second_envoy_in_same_chat_does_not_open_twice() -> None:
@@ -214,7 +214,7 @@ async def test_second_envoy_in_same_chat_does_not_open_twice() -> None:
     await harness.owner_in_chat("/envoy")
     await harness.owner_in_chat("/envoy")
     assert len(await harness.pipeline.stores.sessions.list_active()) == 1
-    assert "уже идут переговоры" in harness.to_owner()[-1]
+    assert "уже согласовывает встречу" in harness.to_owner()[-1]
 
 
 async def test_start_routes_to_owner_or_personal_onboarding() -> None:
@@ -223,6 +223,6 @@ async def test_start_routes_to_owner_or_personal_onboarding() -> None:
     await harness.feed(MessageUpdate(harness.update_id(), 99, 99, text="/start"))
     owner, personal = harness.transport.sent
     assert owner.message.chat_id == OWNER_USER
-    assert "Модель доверия" in owner.message.text
+    assert "Конфиденциальность" in owner.message.text
     assert personal.message.chat_id == 99
     assert personal.reply_markup.buttons[0][0].data == "personal:setup"

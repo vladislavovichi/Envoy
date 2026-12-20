@@ -5,6 +5,7 @@ from typing import Literal, Protocol
 
 import structlog
 
+from envoy.locale import tr
 from envoy.payments.ports import (
     GIFT_WARNING,
     Charge,
@@ -36,7 +37,7 @@ PAGE = 100
 MAX_PAGES = 100
 ALREADY_REFUNDED = "CHARGE_ALREADY_REFUNDED"
 CLOCK_SKEW = timedelta(minutes=10)
-GIFT_TEXT = "Компенсация от Envoy за сорванную договорённость."
+GIFT_TEXT = tr("payment.gift_caption")
 
 type StarsChargeState = Literal["unsent", "pending", "paid", "refunded", "captured"]
 type GiftState = Literal["sending", "sent", "failed"]

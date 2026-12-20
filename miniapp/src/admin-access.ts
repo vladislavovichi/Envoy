@@ -1,38 +1,39 @@
+import { t } from "./locale";
 import { ApiError, type AccessRole, type ApiClient, type DirectoryUser } from "./api";
 import { button, disclosure, element } from "./dom";
 
 function identity(user: DirectoryUser): HTMLElement {
   const block = element("span", undefined, { class: "access-person" });
-  const title = user.name || (user.username ? `@${user.username}` : "Пользователь Telegram");
+  const title = user.name || (user.username ? `@${user.username}` : t("common.telegram_user"));
   const handle = user.name && user.username ? `@${user.username} · ` : "";
   block.append(element("bdi", title), element("small", `${handle}ID ${user.user_id}`, { class: "muted" }));
   return block;
 }
 
 export function adminAccess(api: ApiClient, accessLost: () => void): HTMLDetailsElement {
-  const section = disclosure("Управление доступом");
+  const section = disclosure(t("access.heading"));
   const content = element("div", undefined, { class: "disclosure-content" });
   const feedback = element("p", undefined, { class: "feedback", role: "status" });
-  const grant = button("Выдать доступ", "primary");
-  const revoke = button("Отозвать доступ");
+  const grant = button(t("access.grant"), "primary");
+  const revoke = button(t("access.revoke"));
   const actions = element("div", undefined, { class: "actions" });
-  const reset = button("Сбросить приглашения");
-  const picker = element("select", undefined, { id: "access-role", "aria-label": "Уровень доступа" });
-  picker.append(element("option", "Пользователь", { value: "user" }),
-    element("option", "Администратор", { value: "admin" }));
+  const reset = button(t("access.reset"));
+  const picker = element("select", undefined, { id: "access-role", "aria-label": t("access.role") });
+  picker.append(element("option", t("access.member"), { value: "user" }),
+    element("option", t("access.admin"), { value: "admin" }));
   const description = element("p", undefined, { class: "muted" });
   let role: AccessRole = "user";
   function selectRole(): void {
     role = picker.value === "admin" ? "admin" : "user";
     feedback.textContent = "";
     description.textContent = role === "user"
-      ? "Пользователь сможет планировать встречи и подключить календарь без подписки."
-      : "Администратор сможет выдавать и отзывать доступ, менять настройки бота и смотреть метрики.";
+      ? t("access.member_description")
+      : t("access.admin_description");
   }
   picker.onchange = selectRole;
   selectRole();
   actions.append(grant, revoke);
-  content.append(element("label", "Уровень доступа", { for: "access-role" }), picker, description, actions, feedback, reset);
+  content.append(element("label", t("access.role"), { for: "access-role" }), picker, description, actions, feedback, reset);
   const dialog = element("dialog", undefined, { class: "confirmation" });
   const box = element("div", undefined, { class: "dialog-content" });
   dialog.append(box);
@@ -70,8 +71,8 @@ export function adminAccess(api: ApiClient, accessLost: () => void): HTMLDetails
   }
 
   function confirm(user: DirectoryUser, enable: boolean, query: string): void {
-    const back = button("Назад");
-    const submit = button(enable ? "Выдать доступ" : "Отозвать доступ", enable ? "primary" : "secondary error");
+    const back = button(t("common.back"));
+    const submit = button(enable ? t("access.grant") : t("access.revoke"), enable ? "primary" : "secondary error");
     const controls = element("div", undefined, { class: "actions dialog-actions" });
     const error = element("p", undefined, { class: "feedback error", role: "alert" });
     controls.append(back, submit);
@@ -82,64 +83,64 @@ export function adminAccess(api: ApiClient, accessLost: () => void): HTMLDetails
       try {
         await api.setAccess(user.user_id, enable, role);
         dialog.close();
-        feedback.textContent = `${enable ? "Доступ выдан" : "Доступ отозван"} · ID ${user.user_id}`;
+        feedback.textContent = `${enable ? t("access.granted") : t("access.revoked")} · ID ${user.user_id}`;
       } catch (failure) {
-        if (!lost(failure)) error.textContent = "Не удалось изменить права. Вернитесь к списку и проверьте доступ.";
+        if (!lost(failure)) error.textContent = t("access.change_error");
       } finally {
         busy = back.disabled = submit.disabled = false;
       }
     };
     if (role === "user") {
-      show(enable ? "Выдать доступ к Envoy?" : "Отозвать обычный доступ?", identity(user),
-        element("p", enable ? "Пользователь сможет пользоваться приложением без подписки."
-          : "Действующая подписка и права администратора сохранятся, если они есть."), error, controls);
+      show(enable ? t("access.grant_member_title") : t("access.revoke_member_title"), identity(user),
+        element("p", enable ? t("access.grant_member_body")
+          : t("access.revoke_member_body")), error, controls);
       return;
     }
     const effect = enable
-      ? "Пользователь сможет менять настройки бота, открывать метрики и управлять правами других администраторов."
-      : "Пользователь потеряет права администратора. Сохранится доступ по подписке или ранее выданный обычный доступ.";
-    show(enable ? "Назначить администратором?" : "Отозвать права администратора?",
+      ? t("access.grant_admin_body")
+      : t("access.revoke_admin_body");
+    show(enable ? t("access.grant_admin_title") : t("access.revoke_admin_title"),
       identity(user), element("p", effect), error, controls);
   }
 
   function invite(username: string): void {
-    const back = button("Назад");
+    const back = button(t("common.back"));
     back.onclick = () => choose(true, "@" + username);
-    const create = button("Создать приглашение", "primary");
+    const create = button(t("access.create_invite"), "primary");
     const error = element("p", undefined, { class: "feedback error", role: "alert" });
     const controls = element("div", undefined, { class: "actions dialog-actions" });
     controls.append(back, create);
-    show(`Пригласить @${username}?`,
-      element("p", role === "user" ? "Получатель сможет пользоваться Envoy без подписки. Права администратора не выдаются." : "После активации приглашения пользователь сможет менять настройки бота и управлять правами других администраторов."),
+    show(t("access.invite_title", { username }),
+      element("p", role === "user" ? t("access.invite_member_body") : t("access.invite_admin_body")),
       error, controls);
     create.onclick = async () => {
       busy = back.disabled = create.disabled = true;
       error.textContent = "";
       try {
         const { command } = await api.invite(username, role);
-        const field = element("textarea", undefined, { readonly: "", rows: "3", "aria-label": "Команда для активации" });
+        const field = element("textarea", undefined, { readonly: "", rows: "3", "aria-label": t("access.activation_command") });
         field.value = command;
         field.onclick = () => field.select();
-        const close = button("Закрыть");
+        const close = button(t("common.close"));
         close.onclick = () => dialog.close();
-        const copy = button("Скопировать", "primary");
+        const copy = button(t("access.copy"), "primary");
         const status = element("p", undefined, { role: "status", class: "muted" });
         copy.onclick = async () => {
           try {
             await navigator.clipboard.writeText(command);
-            status.textContent = "Команда скопирована.";
+            status.textContent = t("access.copied");
           } catch {
             field.focus();
             field.select();
-            status.textContent = "Скопируйте выделенную команду вручную.";
+            status.textContent = t("access.copy_manually");
           }
         };
         controls.replaceChildren(close, copy);
-        show(`${role === "user" ? "Пользователь" : "Администратор"} · @${username}`,
-          element("p", `Отправьте команду лично @${username}. Права появятся, когда получатель отправит её в чат с Envoy. Код одноразовый и действует 24 часа.`),
+        show(`${role === "user" ? t("access.member") : t("access.admin")} · @${username}`,
+          element("p", t("access.send_invite", { username })),
           field, status, controls);
       } catch (failure) {
-        if (!lost(failure)) error.textContent = "Не удалось создать приглашение. Попробуйте ещё раз.";
+        if (!lost(failure)) error.textContent = t("access.invite_error");
       } finally {
         busy = back.disabled = create.disabled = false;
       }
@@ -149,7 +150,7 @@ export function adminAccess(api: ApiClient, accessLost: () => void): HTMLDetails
   function choose(enable: boolean, query = ""): void {
     feedback.textContent = "";
     const search = element("input", undefined, {
-      type: "search", placeholder: "Имя, @username или ID", "aria-label": "Поиск пользователей",
+      type: "search", placeholder: t("access.search_hint"), "aria-label": t("access.search"),
       maxlength: "160", autocomplete: "off",
     });
     search.value = query;
@@ -157,8 +158,8 @@ export function adminAccess(api: ApiClient, accessLost: () => void): HTMLDetails
     const message = element("p", undefined, { class: "muted", role: "status" });
     const inviteUser = button("", "primary access-invite");
     inviteUser.hidden = true;
-    const more = button("Показать ещё", "text-button");
-    const close = button("Закрыть");
+    const more = button(t("access.more"), "text-button");
+    const close = button(t("common.close"));
     const controls = element("div", undefined, { class: "actions dialog-actions" });
     controls.append(close);
     close.onclick = () => dialog.close();
@@ -168,7 +169,7 @@ export function adminAccess(api: ApiClient, accessLost: () => void): HTMLDetails
     async function load(): Promise<void> {
       const current = ++revision;
       more.hidden = true;
-      message.textContent = "Загружаем…";
+      message.textContent = t("access.loading");
       try {
         const page = await api.adminUsers(!enable, search.value.trim(), after, role);
         if (!dialog.open || current !== revision) return;
@@ -184,20 +185,20 @@ export function adminAccess(api: ApiClient, accessLost: () => void): HTMLDetails
         inviteUser.hidden = true;
         if (enable && !exactUsername && /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(username)) {
           inviteUser.hidden = false;
-          inviteUser.textContent = `Пригласить @${username}`;
+          inviteUser.textContent = t("access.invite_user", { username });
           inviteUser.onclick = () => invite(username);
         }
         more.hidden = !page.more;
-        more.textContent = "Показать ещё";
+        more.textContent = t("access.more");
         message.textContent = list.childElementCount ? "" : search.value.trim()
-          ? !inviteUser.hidden ? "В списке нет такого пользователя. Можно отправить адресное приглашение."
-            : "Никого не нашли. Проверьте имя или Telegram ID."
-          : enable ? "Введите @username, чтобы создать приглашение."
-            : role === "user" ? "Нет пользователей с выданным обычным доступом." : "Нет администраторов, у которых можно отозвать права.";
+          ? !inviteUser.hidden ? t("access.user_missing")
+            : t("access.no_results")
+          : enable ? t("access.invite_hint")
+            : role === "user" ? t("access.no_members") : t("access.no_admins");
       } catch (error) {
         if (current !== revision || !dialog.open || lost(error)) return;
-        message.textContent = "Не удалось загрузить список.";
-        more.textContent = "Повторить";
+        message.textContent = t("access.load_error");
+        more.textContent = t("common.retry");
         more.hidden = false;
       }
     }
@@ -209,19 +210,19 @@ export function adminAccess(api: ApiClient, accessLost: () => void): HTMLDetails
       after = 0;
       exactUsername = false;
       more.hidden = true;
-      message.textContent = "Ищем…";
+      message.textContent = t("access.searching");
       timer = setTimeout(() => void load(), 250);
     };
-    const hint = enable ? "Выберите пользователя или введите его @username для приглашения." : "Если имя изменилось, найдите человека по Telegram ID. Владельцы и ваш аккаунт скрыты.";
-    show(`${enable ? "Выдать доступ" : "Отозвать доступ"} · ${role === "user" ? "Пользователь" : "Администратор"}`,
+    const hint = enable ? t("access.grant_hint") : t("access.revoke_hint");
+    show(`${enable ? t("access.grant") : t("access.revoke")} · ${role === "user" ? t("access.member") : t("access.admin")}`,
       element("p", hint, { class: "muted" }), search, list, message, more, inviteUser, controls);
     void load();
   }
 
   reset.onclick = () => {
     feedback.textContent = "";
-    const cancel = button("Отмена");
-    const submit = button("Аннулировать все", "secondary error");
+    const cancel = button(t("common.cancel"));
+    const submit = button(t("access.reset_confirm"), "secondary error");
     const controls = element("div", undefined, { class: "actions dialog-actions" });
     const error = element("p", undefined, { class: "feedback error", role: "alert" });
     controls.append(cancel, submit);
@@ -232,15 +233,15 @@ export function adminAccess(api: ApiClient, accessLost: () => void): HTMLDetails
       try {
         await api.resetInvites();
         dialog.close();
-        feedback.textContent = "Неиспользованные приглашения аннулированы.";
+        feedback.textContent = t("access.reset_done");
       } catch (failure) {
-        if (!lost(failure)) error.textContent = "Не удалось сбросить приглашения. Попробуйте ещё раз.";
+        if (!lost(failure)) error.textContent = t("access.reset_error");
       } finally {
         busy = cancel.disabled = submit.disabled = false;
       }
     };
-    show("Сбросить приглашения?",
-      element("p", "Все неиспользованные приглашения от всех администраторов перестанут работать. Действующие администраторы сохранят права."),
+    show(t("access.reset_title"),
+      element("p", t("access.reset_body")),
       error, controls);
   };
 

@@ -213,7 +213,7 @@ async def test_model_chooses_only_available_alternatives_that_keep_the_requested
     options = payload["options"]
     assert payload["latest_reply"] == text
     assert payload["history"][-1]["text"] == (
-        "Когда и где вам удобно встретиться? Сколько времени вам нужно на встречу?"
+        "Когда и где вам удобно встретиться? Сколько времени выделить на встречу?"
     )
     assert all(item["terms"]["place"] == "cafe" for item in options)
     assert all(datetime.fromisoformat(item["terms"]["time"]) != busy[0] for item in options)
@@ -465,10 +465,7 @@ async def test_date_place_and_hour_in_separate_replies_complete_one_offer() -> N
             assert view.last_decision.missing == missing
             assert view.clarifications == 0
             where = " и где" if "place" in missing else ""
-            assert (
-                harness.to_counterpart()[-1]
-                == f"Уточните, пожалуйста, во сколько{where} вам удобно встретиться."
-            )
+            assert harness.to_counterpart()[-1] == f"Во сколько{where} вам удобно встретиться?"
     assert "Сколько времени" in harness.to_counterpart()[-1]
     await harness.counterpart("30 минут")
     view = await harness.view()
@@ -494,18 +491,13 @@ async def test_short_weekday_and_clock_replies_keep_meeting_details(clock_text: 
     await harness.counterpart("бебебе", IntentWire(kind="unclear"))
     await harness.counterpart("Среда", IntentWire(kind="unclear"))
     assert (await harness.view()).partial == {"time": "2026-12-02"}
-    assert (
-        harness.to_counterpart()[-1]
-        == "Уточните, пожалуйста, во сколько и где вам удобно встретиться."
-    )
+    assert harness.to_counterpart()[-1] == "Во сколько и где вам удобно встретиться?"
 
     await harness.counterpart(
         place, IntentWire(kind="propose", values=[WireValue(issue="place", value=place)])
     )
     assert (await harness.view()).partial == {"time": "2026-12-02", "place": place}
-    assert (
-        harness.to_counterpart()[-1] == "Уточните, пожалуйста, во сколько вам удобно встретиться."
-    )
+    assert harness.to_counterpart()[-1] == "Во сколько вам удобно встретиться?"
 
     await harness.counterpart(clock_text, IntentWire(kind="unclear"))
     await harness.counterpart("30")
@@ -646,7 +638,7 @@ async def test_decline_rejects_and_closes() -> None:
     view = await harness.view()
     assert view.state is SessionState.CLOSED
     assert view.outcome is Outcome.rejected
-    assert "встречу согласовать не удалось" in harness.to_counterpart()[-1]
+    assert "согласовать встречу не удалось" in harness.to_counterpart()[-1]
 
 
 async def test_escalation_timeout_job_denies_and_closes_expired() -> None:

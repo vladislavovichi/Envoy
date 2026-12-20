@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -20,20 +20,20 @@ body{margin:0;padding:10px 12px;font:var(--tg-text-font-size,14px)/1.35 system-u
 </head>
 <body>
 <div class="h"><span id="round"></span><span class="st" id="status"></span></div>
-<div class="row hd"><span></span><span>Вы</span><span>Собеседник</span></div>
+<div class="row hd"><span></span><span>{{html:widget_dashboard.you}}</span><span>{{html:widget_dashboard.peer}}</span></div>
 <div id="issues"></div>
 <div class="f" id="prox" hidden><span id="pt"></span><div class="bar"><i id="pb"></i></div></div>
 <div class="f" id="ver" hidden></div>
 <script>
 (function(){
 var W=window.TelegramWidget,R=-1;
-var S={counterpart:"ждёт ответа собеседника",owner:"ждёт вашего решения",agreed:"согласовано",fulfilled:"встреча состоялась",rejected:"без договорённости",expired:"время переговоров истекло"};
+var S={counterpart:{{js:renderer.status_counterpart}},owner:{{js:renderer.status_owner}},agreed:{{js:renderer.status_agreed}},fulfilled:{{js:renderer.status_fulfilled}},rejected:{{js:renderer.status_rejected}},expired:{{js:renderer.status_expired}}};
 function $(i){return document.getElementById(i)}
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;e.textContent=x==null?"—":String(x);return e}
 function draw(){
 var d;try{d=JSON.parse(W.chatData||"null")}catch(e){return}
 if(!d||typeof d.r!=="number"||d.r<R)return;R=d.r;
-$("round").textContent="Раунд "+d.round+" из "+d.max;
+$("round").textContent={{js:widget_dashboard.round}}.replace("{round}",d.round).replace("{total}",d.max);
 $("status").textContent=S[d.status]||String(d.status);
 var box=$("issues");box.textContent="";
 (d.issues||[]).forEach(function(x){
@@ -42,9 +42,9 @@ var same=x.ours!=null&&x.ours===x.theirs;
 r.appendChild(el("span","n",x.name));r.appendChild(el("span",same?"eq":"",x.ours));r.appendChild(el("span",same?"eq":"",x.theirs));
 box.appendChild(r)});
 var p=typeof d.proximity==="number";$("prox").hidden=!p;
-if(p){$("pt").textContent="Совпадение условий — "+d.proximity+"%";$("pb").style.width=Math.max(0,Math.min(100,d.proximity))+"%"}
+if(p){$("pt").textContent={{js:widget_dashboard.proximity}}.replace("{percent}",d.proximity);$("pb").style.width=Math.max(0,Math.min(100,d.proximity))+"%"}
 var v=$("ver");v.hidden=typeof d.verified!=="boolean";
-v.textContent=d.verified?"Журнал проверен":"Проверка журнала не пройдена";
+v.textContent=d.verified?{{js:widget_dashboard.journal_verified}}:{{js:widget_dashboard.journal_unverified}};
 }
 W.onEvent("chatDataChanged",draw);draw();if(W.ready)W.ready();
 })();

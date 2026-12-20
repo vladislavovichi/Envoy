@@ -140,7 +140,7 @@ async def test_payment_commands_explain_the_gift_rule(world, command: str) -> No
     _, _, updates, outbox = world
     assert await updates.on_command(MessageUpdate(1, PAYER, PAYER, text=command))
     assert "подарок" in outbox.messages[-1][1]
-    assert "не возврат суммы залога" in outbox.messages[-1][1]
+    assert "Сумма залога не возвращается" in outbox.messages[-1][1]
 
 
 async def test_other_messages_are_not_payment_commands(world) -> None:

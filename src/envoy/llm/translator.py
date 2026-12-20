@@ -134,6 +134,7 @@ class NegotiationContext:
     history: Sequence[ConversationTurn]
     last_question: str | None
     active_offer: Offer | None
+    expects_duration: bool = False
 
 
 class WireValue(BaseModel):
@@ -424,11 +425,7 @@ class LlmTranslator:
         minutes = (
             meeting_minutes(
                 text,
-                bare_minutes=bool(
-                    context
-                    and context.last_question
-                    and context.last_question.startswith("Сколько")
-                ),
+                bare_minutes=context is not None and context.expects_duration,
             )
             if "end" in {issue.id for issue in issues}
             else None

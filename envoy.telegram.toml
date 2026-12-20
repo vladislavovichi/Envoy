@@ -1,5 +1,6 @@
-description = "Envoy договаривается о встречах в Telegram. В Mini App можно задать удобное время и место, посмотреть встречи и изменить настройки."
-menu_text = "Открыть Envoy"
+# Optional Telegram profile overrides. Defaults come from the bot locale catalog.
+# description = "..."
+# menu_text = "..."
 
 [commands]
-start = "Начать работу с Envoy"
+# start = "..."

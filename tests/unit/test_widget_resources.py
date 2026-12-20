@@ -3,6 +3,7 @@ import subprocess
 import sys
 import zlib
 from html.parser import HTMLParser
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
@@ -46,7 +47,9 @@ def kind(request):
 
 
 def test_packaged_resource_matches_source_tree(kind) -> None:
-    assert load_widget(kind) == (SOURCE / f"{kind}-v{CURRENT_VERSION}.html").read_text("utf-8")
+    name = f"{kind}-v{CURRENT_VERSION}.html"
+    packaged = files("envoy.widgets").joinpath("resources", name)
+    assert packaged.read_text("utf-8") == (SOURCE / name).read_text("utf-8")
 
 
 def test_resource_limits(kind) -> None:
@@ -58,6 +61,8 @@ def test_resource_limits(kind) -> None:
 
 def test_resource_is_valid_offline_html_without_inputs(kind) -> None:
     html = load_widget(kind)
+    assert "{{" not in html
+    assert '<html lang="ru">' in html
     checker = Checker()
     checker.feed(html)
     checker.close()

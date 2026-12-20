@@ -2,6 +2,7 @@ import structlog
 
 from envoy.app.deposit_flow import DepositFlow
 from envoy.domain.telegram import MessageUpdate, PaymentUpdate, PreCheckoutUpdate
+from envoy.locale import tr
 from envoy.payments.ports import GIFT_WARNING
 from envoy.payments.stars import PreCheckout, StarsProvider
 from envoy.payments.stars_api import StarsApi, StarsRejected, StarsUnavailable
@@ -9,19 +10,9 @@ from envoy.telegram.ports import MessageSender, SendRejected
 
 logger = structlog.get_logger()
 
-CHECKOUT_REFUSED = "Этот счёт больше не действует. Если Stars списались, откройте /paysupport."
-RULES = (
-    "Залог — это оплата бронирования. Сумму удерживает Envoy. "
-    "Если договорённость выполнена и это подтвердила вторая сторона, залог возвращается "
-    "полностью. Он также возвращается, если сделка отменена до закрепления или если никто "
-    "не открыл спор до окончания срока удержания. "
-    f"{GIFT_WARNING} Сумма вашего сорванного залога остаётся у платформы."
-)
-SUPPORT = (
-    "Поддержка по платежам\n\nСообщите оператору бота номер сделки и дату оплаты. "
-    "Возврат Stars выполняется через Telegram на тот же аккаунт. Поддержка Telegram и "
-    "@BotSupport по покупкам в этом боте не отвечают.\n\n" + RULES
-)
+CHECKOUT_REFUSED = tr("payment.checkout_expired")
+RULES = tr("payment.rules", gift_warning=GIFT_WARNING)
+SUPPORT = tr("payment.support") + RULES
 COMMANDS = {"/paysupport": SUPPORT, "/terms": RULES}
 
 

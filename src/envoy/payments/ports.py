@@ -3,16 +3,15 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal, Protocol
 
+from envoy.locale import tr
+
 type GoodsKind = Literal["digital_service", "physical_goods"]
 type OperationStatus = Literal["done", "unknown"]
 type PaymentEventKind = Literal["paid", "refunded", "subscription_canceled", "failed"]
 type CompensationStatus = Literal["sent", "skipped", "failed", "unknown"]
 
 
-GIFT_WARNING = (
-    "При срыве второй стороной вы получите подарок; это не возврат суммы залога, "
-    "а если подходящего подарка нет, компенсации не будет."
-)
+GIFT_WARNING = tr("payment.gift_warning")
 
 
 class PaymentError(Exception):

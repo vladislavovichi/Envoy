@@ -5,6 +5,7 @@ from datetime import datetime
 from envoy.domain.events import PartyRole
 from envoy.domain.offer import Offer
 from envoy.domain.session import SessionView
+from envoy.locale import tr
 
 
 @dataclass(frozen=True)
@@ -22,17 +23,21 @@ def plan_commitments(
         return (
             Commitment(
                 "counterpart",
-                f"Исполнитель: сдать результат ({offer.values['format']}) до {due}{suffix}",
+                tr(
+                    "checklist.delivery_task", format=offer.values["format"], due=due, suffix=suffix
+                ),
             ),
-            Commitment("owner", "Заказчик: подтвердить приёмку результата"),
+            Commitment("owner", tr("checklist.review_task")),
         )
     if template != "meeting":
         raise ValueError(f"Unsupported template {template}")
     place = offer.values["place"]
     when = _moment(offer.values["time"])
     return (
-        Commitment("owner", f"Владелец: прийти в «{place}» {when}{suffix}"),
-        Commitment("counterpart", f"Собеседник: прийти в «{place}» {when}{suffix}"),
+        Commitment("owner", tr("checklist.host_task", place=place, when=when, suffix=suffix)),
+        Commitment(
+            "counterpart", tr("checklist.guest_task", place=place, when=when, suffix=suffix)
+        ),
     )
 
 

@@ -62,7 +62,13 @@ async def test_start_mentions_trust_model_and_business_setup(parts) -> None:
     flow, _, transport, *_ = parts
     await flow.on_start(1)
     text = transport.messages[0].text
-    for phrase in ("Модель доверия", "Telegram для бизнеса", "/envoy", "/stop", "Оператор"):
+    for phrase in (
+        "Конфиденциальность",
+        "Telegram для бизнеса",
+        "/envoy",
+        "/stop",
+        "оператор Envoy",
+    ):
         assert phrase in text
     heading, *_ = transport.message_entities[transport.messages[0].message_id]
     assert heading.type == "bold"
@@ -105,7 +111,7 @@ async def test_confirm_activates_and_journals_platform_attestation(parts) -> Non
     JournalVerifier().verify(entries, {AGENT: key.public()})
     assert transport.callback_answers[-1] == ("cb", "Условия сохранены")
     await flow.on_callback(OWNER, callback(f"mandate_confirm:{identity}"))
-    assert transport.callback_answers[-1] == ("cb", "Уже обработано")
+    assert transport.callback_answers[-1] == ("cb", "Этот черновик уже обработан")
     assert len(await journal.events(owner_stream(OWNER))) == 1
 
 
@@ -152,13 +158,13 @@ async def test_translation_failure_reports_without_saving(parts) -> None:
             "Могу встретиться завтра в 18:00 или 19:00",
             ["2026-12-03T18:00:00+03:00", "2026-12-03T19:00:00+03:00"],
             [],
-            "Время понял. Где вам удобно встретиться?",
+            "Где вам удобно встретиться?",
         ),
         (
             "Давайте встретимся в кафе Север",
             [],
             ["кафе Север"],
-            "Место понял. В какой день и во сколько вам удобно встретиться?",
+            "В какой день и во сколько вам удобно встретиться?",
         ),
         (
             "Давайте встретимся",
@@ -200,7 +206,7 @@ async def test_time_then_zoom_produces_one_draft(parts) -> None:
     translator.draft_mandate.side_effect = LlmTranslator(model).draft_mandate
 
     await flow.on_text(OWNER, 1, "завтра в 19:00")
-    assert transport.messages[-1].text.startswith("Время понял. Где")
+    assert transport.messages[-1].text.startswith("Где")
     await flow.on_text(OWNER, 1, "в зуме")
 
     record = transport.sent[-1]
@@ -230,7 +236,7 @@ async def test_place_then_date_preserves_place(parts) -> None:
     translator.draft_mandate.side_effect = LlmTranslator(model).draft_mandate
 
     await flow.on_text(OWNER, 1, "кафе Север")
-    assert transport.messages[-1].text.startswith("Место понял.")
+    assert transport.messages[-1].text.startswith("В какой день")
     await flow.on_text(OWNER, 1, "завтра в 19:00")
 
     assert "кафе Север" in transport.messages[-1].text
@@ -245,7 +251,7 @@ async def test_failed_follow_up_still_asks_for_the_missing_detail(parts) -> None
     await flow.on_text(OWNER, 1, "завтра в 19:00")
     await flow.on_text(OWNER, 1, "???")
 
-    assert transport.messages[-1].text.startswith("Время понял. Где")
+    assert transport.messages[-1].text.startswith("Где")
 
 
 async def test_cancel_clears_only_the_current_owners_context(parts) -> None:
@@ -257,11 +263,11 @@ async def test_cancel_clears_only_the_current_owners_context(parts) -> None:
 
     await flow.on_text(OWNER, 1, "завтра в 19:00")
     await flow.on_text(STRANGER, 1, "в Zoom")
-    assert transport.messages[-1].text.startswith("Место понял.")
+    assert transport.messages[-1].text.startswith("В какой день")
 
     await flow.on_text(OWNER, 1, "/cancel")
     await flow.on_text(OWNER, 1, "в Zoom")
-    assert transport.messages[-1].text.startswith("Место понял.")
+    assert transport.messages[-1].text.startswith("В какой день")
     assert transport.sent[-1].reply_markup is None
 
 
@@ -276,4 +282,4 @@ async def test_new_version_supersedes_old_for_new_sessions_only(parts) -> None:
     assert old.status == "superseded"
     assert old.mandate.version == 1
     assert active.version == 2
-    assert "версии 2" in transport.messages[-1].text
+    assert "Версия 2" in transport.messages[-1].text

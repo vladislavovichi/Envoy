@@ -8,6 +8,7 @@ from uuid import UUID
 from envoy.crypto.keys import PublicKey, SigningKey
 from envoy.domain.canonical import encode
 from envoy.domain.ids import AgentId, MandateId, OwnerId
+from envoy.locale import tr
 from envoy.protocol.envelope import InvalidEnvelope
 
 DELEGATION_CONTEXT = "envoy/delegation/v1"
@@ -280,5 +281,7 @@ class InMemoryKeyRegistry:
         return tuple(self._history.get(bot_id, ()))
 
 
-def fingerprint_description(agent_key: PublicKey, text: str = "Envoy — ИИ-агент.") -> str:
-    return f"{text} Ключ агента: {agent_key.fingerprint()}"
+def fingerprint_description(
+    agent_key: PublicKey, text: str = tr("profile.agent_disclosure")
+) -> str:
+    return tr("profile.fingerprint_description", text=text, value=agent_key.fingerprint())

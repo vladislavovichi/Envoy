@@ -1,3 +1,4 @@
+import { t } from "./locale";
 import { ApiError, type ActiveStatus, type ApiClient } from "./api";
 import { OwnerKey, type SigningChallenge } from "./crypto";
 import { DraftStore } from "./draft";
@@ -6,7 +7,7 @@ import { buildMandate, describeChanges, type MeetingState } from "./mandate";
 export type Mode = "sign" | "view";
 
 export const SIGNING_UNAVAILABLE =
-  "Для подписи откройте Mini App в актуальной версии Telegram на устройстве с поддержкой защищённого хранилища.";
+  t("signing.storage_required");
 
 export interface PendingConfirmation {
   challenge: SigningChallenge;
@@ -21,14 +22,14 @@ export interface ConfirmationOutcome {
 }
 
 const TITLES: Record<SigningChallenge["purpose"], string> = {
-  enroll: "Ключ владельца",
-  set_recovery: "Резервный код",
-  recover_owner: "Отзыв ключа владельца",
-  mandate: "Публикация условий",
-  cancel_mandate: "Отменить условия?",
-  delegate: "Доступ агента",
-  escalation: "Подтверждение сделки",
-  revoke_key: "Отозвать ключ агента",
+  enroll: t("common.owner_key"),
+  set_recovery: t("common.recovery_code"),
+  recover_owner: t("signing.revoke_key_title"),
+  mandate: t("signing.publish_title"),
+  cancel_mandate: t("signing.cancel_title"),
+  delegate: t("signing.delegate_title"),
+  escalation: t("signing.confirm_title"),
+  revoke_key: t("signing.revoke_agent_title"),
 };
 
 export class MiniApp {
@@ -67,7 +68,7 @@ export class MiniApp {
     this.requireSigning();
     const publicKey = await this.key.create();
     const challenge = await this.api.challenge("enroll", { public_key: publicKey });
-    return { challenge, title: TITLES.enroll, details: [`Отпечаток ключа — ${publicKey.slice(0, 16)}…`] };
+    return { challenge, title: TITLES.enroll, details: [t("signing.fingerprint", { fingerprint: publicKey.slice(0, 16) })] };
   }
 
   async preparePublish(
@@ -92,8 +93,8 @@ export class MiniApp {
       challenge,
       title: TITLES.cancel_mandate,
       details: [
-        "Чтобы начать новые переговоры, нужно будет снова опубликовать условия.",
-        "Текущие переговоры и назначенные встречи сохранятся.",
+        t("signing.cancel_republish"),
+        t("signing.cancel_existing"),
       ],
     };
   }
@@ -101,12 +102,12 @@ export class MiniApp {
   async prepareCopy(): Promise<PendingConfirmation> {
     this.requireSigning();
     const current = this.status?.mandate;
-    if (!current) throw new Error("Сначала опубликуйте условия встречи.");
+    if (!current) throw new Error(t("signing.publish_required"));
     const challenge = await this.api.challenge("mandate", { copy_active: true, expected_mandate_id: current.id });
     return {
       challenge,
       title: TITLES.mandate,
-      details: [`Вы подпишете условия версии ${current.version}. Они будут опубликованы как новая версия.`],
+      details: [t("signing.publish_copy", { version: current.version })],
     };
   }
 

@@ -54,7 +54,7 @@ def test_half_life_must_be_positive() -> None:
 
 def test_the_description_names_counts_without_private_details() -> None:
     policy = DecayingCounters(HALF_LIFE)
-    assert describe(policy.score((), T0)) == "новый собеседник, сделок с ним не было"
+    assert describe(policy.score((), T0)) == "новый собеседник · сделок пока нет"
     text = describe(policy.score((event("fulfilled"), event("breached", 90)), T0))
-    assert text.startswith("исполнено 1, сорвано 1, спорных 0")
+    assert text.startswith("выполнено 1 · сорвано 1 · оспорено 0")
     assert "оценка" in text

@@ -1,3 +1,4 @@
+import { dateLocale, t } from "./locale";
 import { ApiClient, ApiError, type Availability, type ContainerStatus, type SystemIncident, type SystemStatus } from "./api";
 import { button, disclosure, element } from "./editor";
 import { icon } from "./icons";
@@ -5,61 +6,61 @@ import { icon } from "./icons";
 type Indicator = readonly [label: string, tone: "good" | "warn" | "bad" | "quiet"];
 
 const SERVICES = [
-  ["telegram", "Бот Envoy", "Telegram Bot API"],
-  ["postgres", "PostgreSQL", "Проверка запроса к базе"],
-  ["redis", "Redis", "Проверка соединения"],
-  ["caila", "Caila", "Локальный сервис LLM"],
+  ["telegram", t("system.telegram"), "Telegram Bot API"],
+  ["postgres", "PostgreSQL", t("system.postgres")],
+  ["redis", "Redis", t("system.redis")],
+  ["caila", "Caila", t("system.caila")],
 ] as const;
 
 const AVAILABILITY: Record<Availability, Indicator> = {
-  up: ["Отвечает", "good"],
-  down: ["Недоступен", "bad"],
-  disabled: ["Не настроен", "quiet"],
+  up: [t("system.availability_up"), "good"],
+  down: [t("system.availability_down"), "bad"],
+  disabled: [t("system.availability_disabled"), "quiet"],
 };
 
 const CONTAINER_STATE: Record<ContainerStatus["state"], Indicator> = {
-  created: ["Создан", "warn"],
-  running: ["Запущен", "good"],
-  paused: ["На паузе", "warn"],
-  restarting: ["Перезапуск", "warn"],
-  exited: ["Остановлен", "bad"],
-  dead: ["Авария", "bad"],
-  removing: ["Удаляется", "warn"],
-  unknown: ["Неизвестно", "quiet"],
+  created: [t("system.created"), "warn"],
+  running: [t("system.running"), "good"],
+  paused: [t("system.paused"), "warn"],
+  restarting: [t("system.restarting"), "warn"],
+  exited: [t("system.exited"), "bad"],
+  dead: [t("system.dead"), "bad"],
+  removing: [t("system.removing"), "warn"],
+  unknown: [t("system.unknown"), "quiet"],
 };
 
 const DOCKER_HEALTH: Record<NonNullable<ContainerStatus["health"]>, Indicator> = {
-  healthy: ["Проверка пройдена", "good"],
-  unhealthy: ["Сбой проверки", "bad"],
-  starting: ["Ожидает проверки", "warn"],
+  healthy: [t("system.healthy"), "good"],
+  unhealthy: [t("system.unhealthy"), "bad"],
+  starting: [t("system.awaiting_check"), "warn"],
 };
 
 const KUBERNETES_HEALTH: typeof DOCKER_HEALTH = {
-  healthy: ["Готов", "good"],
-  unhealthy: ["Сбой проверки", "bad"],
-  starting: ["Запускается", "warn"],
+  healthy: [t("system.ready"), "good"],
+  unhealthy: [t("system.unhealthy"), "bad"],
+  starting: [t("system.starting"), "warn"],
 };
 
-const MISSING_HEALTH: Indicator = ["Нет данных проверки", "quiet"];
+const MISSING_HEALTH: Indicator = [t("system.no_health"), "quiet"];
 
 const CHECKS: Record<string, string> = {
-  probe: "проверка доступности",
-  container: "контейнер не готов",
-  snapshot: "снимок состояния недоступен",
-  crash_loop: "повторные аварийные перезапуски",
-  image_pull: "не удалось загрузить образ",
-  out_of_memory: "контейнер превысил лимит памяти",
-  configuration_error: "ошибка конфигурации контейнера",
+  probe: t("system.check_probe"),
+  container: t("system.check_container"),
+  snapshot: t("system.check_snapshot"),
+  crash_loop: t("system.check_crash_loop"),
+  image_pull: t("system.check_image_pull"),
+  out_of_memory: t("system.check_memory"),
+  configuration_error: t("system.check_configuration"),
 };
 
 const DIAGNOSIS_STATE = {
-  disabled: "Автоматическая диагностика отключена.",
-  pending: "Готовим разбор инцидента.",
-  unavailable: "Сервис диагностики недоступен. Повторим автоматически, если сбой сохранится.",
+  disabled: t("system.diagnosis_disabled"),
+  pending: t("system.diagnosing"),
+  unavailable: t("system.diagnosis_unavailable"),
   ready: "",
 };
 
-const TIME = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "medium" });
+const TIME = new Intl.DateTimeFormat(dateLocale, { dateStyle: "short", timeStyle: "medium" });
 
 function statusRow(name: string, caption: string, state: Indicator, health?: Indicator): HTMLElement {
   const identity = element("div", undefined, { class: "system-identity" });
@@ -84,12 +85,12 @@ function statusRow(name: string, caption: string, state: Indicator, health?: Ind
 export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
   const panel = element("section", undefined, { class: "system-status", "aria-labelledby": "system-title" });
   const title = element("div", undefined, { class: "system-heading" });
-  const stamp = element("p", "Проверяем сервисы…", { role: "status" });
+  const stamp = element("p", t("system.loading"), { role: "status" });
   const refresh = button("", "text-button system-refresh");
-  refresh.setAttribute("aria-label", "Обновить");
-  refresh.title = "Обновить";
+  refresh.setAttribute("aria-label", t("system.refresh"));
+  refresh.title = t("system.refresh");
   refresh.append(icon("refresh", 20));
-  title.append(element("h2", "Состояние системы", { id: "system-title" }), stamp);
+  title.append(element("h2", t("system.title"), { id: "system-title" }), stamp);
 
   const toggle = button("", "text-button system-toggle");
   toggle.setAttribute("aria-controls", "system-body");
@@ -97,7 +98,7 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
   const body = element("div", undefined, { id: "system-body" });
   function setExpanded(expanded: boolean): void {
     toggle.setAttribute("aria-expanded", String(expanded));
-    toggle.setAttribute("aria-label", expanded ? "Свернуть состояние системы" : "Развернуть состояние системы");
+    toggle.setAttribute("aria-label", expanded ? t("system.collapse") : t("system.expand"));
     body.hidden = !expanded;
   }
   toggle.onclick = () => setExpanded(body.hidden === true);
@@ -133,31 +134,31 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
       incidentBody.replaceChildren();
       return;
     }
-    incidentTitle.textContent = value.active ? "Текущий инцидент" : "Последний инцидент";
+    incidentTitle.textContent = value.active ? t("system.current_incident") : t("system.last_incident");
     const events = element("ul");
     for (const { service, check } of value.events) {
       events.append(element("li", `${service} · ${CHECKS[check] ?? check}`));
     }
     incidentBody.replaceChildren(
-      element("p", `Обнаружен ${TIME.format(new Date(value.started_at))}`, { class: "muted" }),
+      element("p", t("system.incident_started", { date: TIME.format(new Date(value.started_at)) }), { class: "muted" }),
       events,
     );
     const diagnosis = value.diagnosis;
     if (!diagnosis) {
       const message = value.active
         ? DIAGNOSIS_STATE[value.state]
-        : "Инцидент закрыт. Разбор недоступен.";
+        : t("system.incident_closed");
       incidentBody.append(element("p", message, { role: "status" }));
       return;
     }
     const steps = element("ol");
     for (const step of diagnosis.next_steps) steps.append(element("li", step));
     incidentBody.append(
-      element("h3", "Разбор Caila"),
+      element("h3", t("system.diagnosis")),
       element("p", diagnosis.summary),
-      element("h4", "Вероятная причина"),
+      element("h4", t("system.cause")),
       element("p", diagnosis.likely_cause),
-      element("h4", "Что проверить"),
+      element("h4", t("system.checks")),
       steps,
     );
   }
@@ -168,7 +169,7 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
     const rows = state.state === "available"
       ? state.items.map(container => {
         const running = container.state === "running" && !container.completed;
-        const lifecycle: Indicator = container.completed ? ["Завершён", "good"] : CONTAINER_STATE[container.state];
+        const lifecycle: Indicator = container.completed ? [t("system.completed"), "good"] : CONTAINER_STATE[container.state];
         const health = running ? container.health : null;
         const indicator = kubernetes && health ? KUBERNETES_HEALTH[health] : lifecycle;
         const dockerHealth = !kubernetes && health ? DOCKER_HEALTH[health] : undefined;
@@ -177,7 +178,7 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
       : [];
     const alert = status.incident?.active || Object.values(status.services).includes("down")
       || rows.some(({ indicator, dockerHealth }) => indicator[1] === "bad" || dockerHealth?.[1] === "bad");
-    stamp.textContent = `${alert ? "Требуется внимание" : "Проверено"} · ${TIME.format(new Date(status.checked_at))}`;
+    stamp.textContent = `${alert ? t("system.attention") : t("system.updated")} · ${TIME.format(new Date(status.checked_at))}`;
     stamp.dataset.tone = alert ? "warn" : "quiet";
     services.replaceChildren(...SERVICES.flatMap(([id, name, caption]) => {
       const availability = status.services[id];
@@ -185,23 +186,23 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
     }));
     renderIncident(status.incident);
     docker.hidden = false;
-    runtime.textContent = kubernetes ? "Контейнеры Kubernetes" : "Контейнеры Docker";
+    runtime.textContent = kubernetes ? t("system.kubernetes") : t("system.docker");
     if (state.state !== "available") {
-      count.textContent = "Нет данных";
+      count.textContent = t("system.no_data");
       count.dataset.tone = "quiet";
       dockerStamp.textContent = state.state === "disabled"
-        ? "Сбор статусов контейнеров не настроен."
-        : "Свежий снимок недоступен. Попробуйте обновить позже.";
+        ? t("system.collection_disabled")
+        : t("system.stale_snapshot");
       containers.replaceChildren();
       return;
     }
     const attention = rows.filter(({ indicator, dockerHealth }) =>
       (dockerHealth ?? indicator)[1] !== "good").length;
-    count.textContent = attention ? `Внимание (${attention}/${rows.length})` : String(rows.length);
+    count.textContent = attention ? t("system.container_attention", { attention, count: rows.length }) : String(rows.length);
     count.dataset.tone = attention ? "warn" : "quiet";
     dockerStamp.textContent = rows.length
-      ? `Снимок ${TIME.format(new Date(state.checked_at))}`
-      : "В проекте нет контейнеров.";
+      ? t("system.container_updated", { date: TIME.format(new Date(state.checked_at)) })
+      : t("system.no_containers");
     containers.replaceChildren(...rows.map(({ container, indicator, dockerHealth, running }) => {
       const caption = container.reason
         ? `${container.name} · ${CHECKS[container.reason] ?? container.reason}`
@@ -222,7 +223,7 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
   async function load(interactive = true): Promise<void> {
     if (refresh.disabled) return;
     refresh.disabled = true;
-    live.textContent = loadedAt && interactive ? "Обновляем состояние…" : "";
+    live.textContent = loadedAt && interactive ? t("system.refreshing") : "";
     try {
       render(await api.systemStatus());
       loadedAt = Date.now();
@@ -231,10 +232,10 @@ export function systemStatusPanel(api: ApiClient, accessLost: () => void) {
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
         accessLost();
       } else {
-        if (!loadedAt) stamp.textContent = "Нет данных";
+        if (!loadedAt) stamp.textContent = t("system.no_data");
         live.textContent = loadedAt
-          ? "Не удалось обновить. Показаны результаты предыдущей проверки."
-          : "Не удалось получить состояние. Попробуйте обновить.";
+          ? t("system.refresh_error")
+          : t("system.load_error");
       }
     } finally {
       refresh.disabled = false;

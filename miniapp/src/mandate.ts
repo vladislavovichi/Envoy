@@ -1,3 +1,4 @@
+import { t } from "./locale";
 import schema from "./generated/mandate.schema.json";
 
 export interface MeetingState {
@@ -15,9 +16,7 @@ export interface MeetingState {
 }
 
 export const DEPOSIT_PROVIDER = "stars";
-export const DEPOSIT_WARNING =
-  "Залог удерживает платформа Envoy, не Telegram. При срыве второй стороной вы получите подарок; " +
-  "это не возврат суммы залога, а если подходящего подарка нет, компенсации не будет.";
+export const DEPOSIT_WARNING = t("mandate.gift_warning");
 
 export const SENSITIVE_FIELDS = ["time_weight", "reservation"] as const;
 
@@ -98,7 +97,7 @@ const root = schema as JsonSchema;
 
 function definition(name: string): JsonSchema {
   const found = root.$defs?.[name];
-  if (found === undefined) throw new Error(`Схема сервера не содержит ${name}`);
+  if (found === undefined) throw new Error(t("mandate.schema_missing", { name }));
   return found;
 }
 
@@ -138,7 +137,7 @@ function zoneFormatter(timezone: string): Intl.DateTimeFormat {
       second: "2-digit",
     });
   } catch {
-    throw new Error("Укажите часовой пояс, например Europe/Moscow.");
+    throw new Error(t("mandate.timezone"));
   }
 }
 
@@ -158,12 +157,12 @@ export function zonedIso(local: string, timezone: string): string {
 function formatSlot(local: string, formatter: Intl.DateTimeFormat): string {
   const wall = Date.parse(`${local}Z`);
   if (!Number.isFinite(wall) || new Date(wall).toISOString().slice(0, 16) !== local) {
-    throw new Error(`Проверьте дату и время: ${local}.`);
+    throw new Error(t("mandate.date_time", { local }));
   }
   let offset = offsetMinutes(wall, formatter);
   offset = offsetMinutes(wall - offset * 60000, formatter);
   if (offsetMinutes(wall - offset * 60000, formatter) !== offset) {
-    throw new Error(`Время ${local.replace("T", " ")} не существует в этом часовом поясе. Выберите другое время.`);
+    throw new Error(t("mandate.nonexistent_time", { time: local.replace("T", " ") }));
   }
   const sign = offset >= 0 ? "+" : "-";
   const absolute = Math.abs(offset);
@@ -185,22 +184,22 @@ function points(entries: Array<[number, number]>): Array<[number, number]> {
 export function validate(state: MeetingState, savedRounds?: number): string[] {
   const errors: string[] = [];
   const bounds = formBounds(savedRounds);
-  if (state.slots.length === 0) errors.push("Добавьте хотя бы один вариант времени.");
-  if (new Set(state.slots.map(slot => slot.split("/")[0])).size !== state.slots.length) errors.push("Удалите повторяющиеся варианты времени.");
-  if (state.places.length === 0) errors.push("Добавьте хотя бы одно место.");
-  if (new Set(state.places).size !== state.places.length) errors.push("Удалите повторяющиеся места.");
+  if (state.slots.length === 0) errors.push(t("common.time_required"));
+  if (new Set(state.slots.map(slot => slot.split("/")[0])).size !== state.slots.length) errors.push(t("mandate.duplicate_times"));
+  if (state.places.length === 0) errors.push(t("common.place_required"));
+  if (new Set(state.places).size !== state.places.length) errors.push(t("mandate.duplicate_places"));
   if (!Number.isInteger(state.time_weight) || state.time_weight < 0 || state.time_weight > 100) {
-    errors.push("Укажите приоритет времени целым числом от 0 до 100.");
+    errors.push(t("mandate.time_weight"));
   }
   if (!Number.isFinite(state.reservation) || state.reservation < bounds.reservation.min || state.reservation > bounds.reservation.max) {
-    errors.push("Укажите минимальную оценку предложения от 0 до 1.");
+    errors.push(t("mandate.score"));
   }
   if (!Number.isInteger(state.max_rounds) || state.max_rounds < bounds.maxRounds.min || state.max_rounds > bounds.maxRounds.max) {
-    errors.push("Укажите лимит раундов в доступном диапазоне.");
+    errors.push(t("mandate.rounds", { min: bounds.maxRounds.min, max: bounds.maxRounds.max }));
   }
   const deposit = state.deposit_stars ?? 0;
   if (!Number.isInteger(deposit) || deposit < bounds.deposit.min || deposit > bounds.deposit.max) {
-    errors.push(`Укажите залог целым числом от 0 до ${bounds.deposit.max} Stars.`);
+    errors.push(t("mandate.deposit", { max: bounds.deposit.max }));
   }
   return errors;
 }
@@ -224,7 +223,7 @@ export function buildMandate(
     if (previous?.local === slot) return { start: previous.start, end: previous.end };
     const start = previous?.start ?? formatSlot(local, formatter);
     const end = finish === undefined ? null : formatSlot(finish.includes("T") ? finish : `${local.slice(0, 10)}T${finish}`, formatter);
-    if (end && Date.parse(end) <= Date.parse(start)) throw new Error("Время окончания должно быть позже начала.");
+    if (end && Date.parse(end) <= Date.parse(start)) throw new Error(t("common.end_after_start"));
     return { start, end };
   });
   const chronological = [...intervals].sort((left, right) => Date.parse(left.start) - Date.parse(right.start));
@@ -314,23 +313,23 @@ export function describeChanges(
   before: Record<string, unknown> | null,
   after: Record<string, unknown>,
 ): string[] {
-  if (before === null) return ["Будут опубликованы новые условия встречи."];
+  if (before === null) return [t("mandate.new_terms")];
   const labels: Record<string, string> = {
-    template: "тип встречи",
-    meeting_timezone: "часовой пояс",
-    keep_across_weeks: "срок действия",
-    issues: "время и место",
-    utility: "приоритеты",
-    hard_constraints: "исключённые места",
-    reservation: "минимальная оценка предложения",
-    strategy: "стратегия переговоров",
-    limits: "лимиты",
-    escalation: "подтверждение встречи",
-    deposit: "залог",
-    privacy: "доступ к расписанию",
+    template: t("mandate.diff_template"),
+    meeting_timezone: t("mandate.diff_timezone"),
+    keep_across_weeks: t("mandate.diff_validity"),
+    issues: t("mandate.diff_issues"),
+    utility: t("mandate.diff_priority"),
+    hard_constraints: t("mandate.diff_excluded"),
+    reservation: t("mandate.diff_score"),
+    strategy: t("mandate.diff_strategy"),
+    limits: t("mandate.diff_limits"),
+    escalation: t("mandate.diff_confirmation"),
+    deposit: t("mandate.diff_deposit"),
+    privacy: t("mandate.diff_privacy"),
   };
   const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
-    .map((key) => labels[key] ?? "дополнительные настройки");
-  return changed.length ? [`Изменения — ${[...new Set(changed)].join(", ")}.`] : [];
+    .map((key) => labels[key] ?? t("mandate.diff_other"));
+  return changed.length ? [t("mandate.diff_changes", { changes: [...new Set(changed)].join(", ") })] : [];
 }

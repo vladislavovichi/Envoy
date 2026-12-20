@@ -47,6 +47,7 @@ from envoy.domain.telegram import (
     WidgetQueryUpdate,
     is_stop_command,
 )
+from envoy.locale import tr
 from envoy.observability.metrics import UPDATE_DROPS, observe
 from envoy.security.inbound import PERSONAL_ACTIONS, Dropped, InboundFilter, SenderClass
 
@@ -654,15 +655,15 @@ class UpdateProcessor:
         record = await self._sessions.find_active(connection.id, chat_id)
         if record is not None:
             if record.agreed_at is not None:
-                return "Встреча уже согласована. Её можно отменить в карточке встречи.", None
-            return "Envoy согласовывает встречу.", record.id.hex
+                return tr("business_chat.agreed"), None
+            return tr("business_chat.negotiating"), record.id.hex
         if self._shared_meetings is not None:
             cause = await self._shared_meetings.pending_cause(connection.owner_user_id, chat_id)
             if cause is not None:
-                return "Envoy согласовывает встречу.", f"p{cause}"
+                return tr("business_chat.negotiating"), f"p{cause}"
         if await self._window.is_open(connection.id, chat_id):
-            return "Envoy может начать согласование в выбранной переписке.", ""
-        return "Чтобы начать согласование, нужно новое сообщение от собеседника.", None
+            return tr("business_chat.ready"), ""
+        return tr("business_chat.message_needed"), None
 
     async def _business_chat_panel(
         self,
@@ -676,13 +677,10 @@ class UpdateProcessor:
         connection = await self._connections.recent_chat(
             user_id, chat_id, datetime.min.replace(tzinfo=UTC)
         )
-        title = "Согласование встречи"
+        title = tr("business_chat.title")
         button = None
         if connection is None or chat_id == user_id:
-            status = (
-                "Проверьте, что Envoy подключён к этой переписке и может отвечать. "
-                "Для первого запуска нужно сообщение от собеседника."
-            )
+            status = tr("business_chat.unavailable")
         else:
             username = await self._connections.chat_username(connection.id, chat_id)
             if username:
@@ -693,10 +691,12 @@ class UpdateProcessor:
                 )
             status, state = await self._business_chat_state(connection, chat_id)
             if state == "":
-                button = InlineButton("Согласовать встречу", f"bizchat:start:{chat_id}:", "primary")
+                button = InlineButton(
+                    tr("business_chat.start"), f"bizchat:start:{chat_id}:", "primary"
+                )
             elif state is not None:
                 button = InlineButton(
-                    "Остановить согласование", f"bizchat:stop:{chat_id}:{state}", "danger"
+                    tr("business_chat.stop"), f"bizchat:stop:{chat_id}:{state}", "danger"
                 )
         await self._owner_flow.show_business_chat(user_id, title, status, button, callback)
 

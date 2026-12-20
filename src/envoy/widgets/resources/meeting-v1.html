@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -31,7 +31,7 @@ function draw(){
     const row=document.createElement("div");
     const label=document.createElement("dt");
     const value=document.createElement("dd");
-    label.textContent=separator<0?"Условия":line.slice(0,separator);
+    label.textContent=separator<0?{{js:widget_meeting.terms}}:line.slice(0,separator);
     value.textContent=separator<0?line:line.slice(separator+3);
     row.append(label,value);
     return row;

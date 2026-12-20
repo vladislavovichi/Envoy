@@ -1,3 +1,4 @@
+import { t } from "./locale";
 import * as ed from "@noble/ed25519";
 
 import { fromBase64Url, toBase64Url } from "./base64";
@@ -39,7 +40,7 @@ export class OwnerKey {
 
   async stageRecovery(code: string, expected: string) {
     const text = code.trim();
-    const invalid = new Error("Проверьте резервный код. Он неверен или уже использован.");
+    const invalid = new Error(t("signing.invalid_code"));
     if (!/^[A-Za-z0-9_-]{43}$/.test(text)) throw invalid;
     const backup = fromBase64Url(text);
     if (toBase64Url(backup) !== text || toBase64Url(await publicKeyOf(backup)) !== expected) throw invalid;
@@ -50,7 +51,7 @@ export class OwnerKey {
     const slot = SEED_KEY + "_" + publicKey;
     await this.secure.set(slot, toBase64Url(seed));
     if (await this.secure.get(slot) !== toBase64Url(seed)) {
-      throw new Error("Не удалось сохранить новый ключ на устройстве.");
+      throw new Error(t("signing.device_save_error"));
     }
     return {
       publicKey,
@@ -100,7 +101,7 @@ export class OwnerKey {
 
   async signChallenge(challenge: SigningChallenge): Promise<string> {
     const seed = await this.seed();
-    if (seed === null) throw new Error("Ключ владельца не создан на этом устройстве");
+    if (seed === null) throw new Error(t("signing.no_device_key"));
     return toBase64Url(await signBytes(seed, fromBase64Url(challenge.bytes_to_sign)));
   }
 }

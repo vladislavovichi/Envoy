@@ -1,3 +1,4 @@
+import { dateLocale, t } from "./locale";
 import { ApiClient, ApiError, type AdminSettings, type SummarySettings } from "./api";
 import type { DraftStore } from "./draft";
 import { button, disclosure, element, field } from "./editor";
@@ -6,14 +7,14 @@ import type { TelegramStore } from "./storage";
 export function adminConfiguration(api: ApiClient, accessLost: () => void) {
   const placeholder = element("div", undefined, { class: "admin-configuration", hidden: "" });
   const message = element("p", undefined, { class: "notice", role: "status" });
-  const retry = button("Повторить");
+  const retry = button(t("common.retry"));
   placeholder.append(message, retry);
 
   async function load(): Promise<void> {
     if (!placeholder.isConnected || retry.disabled) return;
     placeholder.hidden = false;
     retry.hidden = retry.disabled = true;
-    message.textContent = "Загружаем настройки…";
+    message.textContent = t("admin.loading");
     try {
       const { settings, metrics } = adminPanels(api, await api.adminSettings(), accessLost);
       placeholder.replaceWith(settings, metrics);
@@ -21,7 +22,7 @@ export function adminConfiguration(api: ApiClient, accessLost: () => void) {
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
         accessLost();
       } else {
-        message.textContent = "Не удалось загрузить настройки бота.";
+        message.textContent = t("admin.settings_error");
         retry.hidden = false;
       }
     } finally {
@@ -34,22 +35,22 @@ export function adminConfiguration(api: ApiClient, accessLost: () => void) {
 }
 
 function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => void) {
-  const settings = disclosure("Настройки бота");
-  const metrics = disclosure("Метрики");
+  const settings = disclosure(t("admin.settings"));
+  const metrics = disclosure(t("admin.metrics"));
   const status = element("p", undefined, { class: "notice", role: "status" });
   const form = element("form", undefined, { class: "admin-form" });
   const enabled = element("input", undefined, { id: "summary-enabled", type: "checkbox" });
   const toggle = element("label", undefined, { class: "admin-toggle" });
-  toggle.append(enabled, document.createTextNode("Отправлять сводку"));
+  toggle.append(enabled, document.createTextNode(t("admin.enable_summary")));
   const schedule = element("select", undefined, { id: "summary-hour" });
   for (let hour = 0; hour < 24; hour++) {
     schedule.append(element("option", String(hour).padStart(2, "0") + ":00", { value: String(hour) }));
   }
   const timezone = element("p", undefined, { class: "muted" });
-  const save = button("Сохранить", "primary");
+  const save = button(t("admin.save"), "primary");
   save.type = "submit";
   form.append(
-    element("h2", "Ежедневная сводка"), toggle, field("Время отправки", schedule), timezone, save, status,
+    element("h2", t("admin.summary")), toggle, field(t("admin.time"), schedule), timezone, save, status,
   );
   settings.append(form);
   if (initial.caila) settings.append(cailaModelForm(api, initial.caila, accessLost));
@@ -71,12 +72,12 @@ function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => v
     current = state;
     enabled.checked = state.summary_enabled;
     schedule.value = String(state.summary_hour);
-    timezone.textContent = `Часовой пояс сервера · ${state.summary_timezone}`;
+    timezone.textContent = t("admin.server_timezone", { summary_timezone: state.summary_timezone });
     updateSave();
   }
 
   if (initial.grafana_auth_proxy) {
-    const open = button("Открыть Grafana", "admin-grafana primary");
+    const open = button(t("admin.grafana"), "admin-grafana primary");
     const feedback = element("p", undefined, { class: "notice", role: "status" });
     metrics.append(open, feedback);
     open.onclick = async () => {
@@ -93,19 +94,19 @@ function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => v
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
           accessLost();
         } else {
-          feedback.textContent = "Не удалось открыть Grafana. Попробуйте ещё раз.";
+          feedback.textContent = t("admin.grafana_error");
         }
       } finally {
         open.disabled = false;
       }
     };
   } else if (initial.grafana_url) {
-    metrics.append(element("a", "Открыть Grafana", {
+    metrics.append(element("a", t("admin.grafana"), {
       href: initial.grafana_url, class: "admin-grafana primary", target: "_blank",
       rel: "noopener noreferrer",
     }));
   } else {
-    metrics.append(element("p", "Ссылка на Grafana пока не настроена.", { class: "muted" }));
+    metrics.append(element("p", t("admin.grafana_missing"), { class: "muted" }));
   }
 
   enabled.onchange = schedule.onchange = () => {
@@ -117,15 +118,15 @@ function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => v
     const patch = changes();
     if (save.disabled) return;
     enabled.disabled = schedule.disabled = save.disabled = true;
-    status.textContent = "Сохраняем изменения…";
+    status.textContent = t("common.settings_saving");
     try {
       render(await api.updateAdminSettings(patch));
-      status.textContent = "Настройки сохранены.";
+      status.textContent = t("common.settings_saved");
     } catch (error) {
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
         accessLost();
       } else {
-        status.textContent = "Не удалось сохранить изменения. Попробуйте ещё раз.";
+        status.textContent = t("admin.save_error");
       }
     } finally {
       enabled.disabled = false;
@@ -145,11 +146,11 @@ function cailaModelForm(api: ApiClient, initial: NonNullable<AdminSettings["cail
   let current = initial.model;
   select.value = current;
   select.disabled = initial.available.length < 2;
-  const save = button("Сохранить модель", "primary");
+  const save = button(t("admin.save_model"), "primary");
   save.type = "submit";
   save.disabled = true;
   const status = element("p", undefined, { class: "notice", role: "status" });
-  form.append(field("Модель Caila", select), save, status);
+  form.append(field(t("admin.model"), select), save, status);
   select.onchange = () => {
     status.textContent = "";
     save.disabled = select.value === current;
@@ -158,16 +159,16 @@ function cailaModelForm(api: ApiClient, initial: NonNullable<AdminSettings["cail
     event.preventDefault();
     if (save.disabled) return;
     select.disabled = save.disabled = true;
-    status.textContent = "Сохраняем модель…";
+    status.textContent = t("admin.saving_model");
     try {
       current = (await api.updateCailaModel(select.value)).model;
       select.value = current;
-      status.textContent = "Модель сохранена для новых запросов.";
+      status.textContent = t("admin.model_saved");
     } catch (error) {
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
         accessLost();
       } else {
-        status.textContent = "Не удалось сохранить модель. Попробуйте ещё раз.";
+        status.textContent = t("admin.model_error");
       }
     } finally {
       select.disabled = false;
@@ -178,21 +179,21 @@ function cailaModelForm(api: ApiClient, initial: NonNullable<AdminSettings["cail
 }
 
 export function adminDeviceReset(secure: TelegramStore, device: TelegramStore, drafts: DraftStore): HTMLElement {
-  const section = disclosure("Данные на этом устройстве");
+  const section = disclosure(t("admin.device_storage"));
   const content = element("div", undefined, { class: "disclosure-content" });
-  const reset = button("Удалить ключ и черновики", "secondary error");
+  const reset = button(t("admin.remove_device_data"), "secondary error");
   content.append(reset);
 
   const dialog = element("dialog", undefined, { class: "confirmation", "aria-labelledby": "device-reset-title" });
   const box = element("div", undefined, { class: "dialog-content" });
   const message = element("p", undefined, { class: "feedback", role: "status" });
   const actions = element("div", undefined, { class: "actions dialog-actions" });
-  const back = button("Отмена");
-  const submit = button("Удалить", "secondary error");
+  const back = button(t("common.cancel"));
+  const submit = button(t("admin.delete"), "secondary error");
   actions.append(back, submit);
   box.append(
-    element("h2", "Удалить ключ и черновики?", { id: "device-reset-title" }),
-    element("p", "Ключ подписи и черновики будут удалены из Telegram на этом устройстве. Для дальнейшей подписи на нём может понадобиться резервный код."),
+    element("h2", t("admin.reset_title"), { id: "device-reset-title" }),
+    element("p", t("admin.reset_body")),
     message,
     actions,
   );
@@ -201,8 +202,8 @@ export function adminDeviceReset(secure: TelegramStore, device: TelegramStore, d
 
   let started = false;
   let remaining = [
-    { store: secure, label: "ключей" },
-    { store: device, label: "черновиков" },
+    { store: secure, label: t("admin.deleted_keys") },
+    { store: device, label: t("admin.deleted_drafts") },
   ];
   reset.onclick = () => {
     dialog.showModal();
@@ -218,18 +219,18 @@ export function adminDeviceReset(secure: TelegramStore, device: TelegramStore, d
   submit.onclick = async () => {
     started = back.disabled = submit.disabled = true;
     message.classList.remove("error");
-    message.textContent = "Удаляем данные…";
+    message.textContent = t("admin.deleting");
     await drafts.waitForWrites();
     const results = await Promise.allSettled(remaining.map(({ store }) => store.clear()));
     remaining = remaining.filter((_, index) => results[index]?.status === "rejected");
     message.classList.toggle("error", remaining.length > 0);
     message.textContent = remaining.length
-      ? `Telegram не подтвердил удаление ${remaining.map(({ label }) => label).join(" и ")}. Попробуйте ещё раз в актуальной версии Telegram.`
-      : "Ключи и черновики удалены с этого устройства.";
+      ? t("admin.remove_error", { items: new Intl.ListFormat(dateLocale).format(remaining.map(({ label }) => label)) })
+      : t("admin.removed");
     submit.hidden = remaining.length === 0;
     submit.disabled = false;
-    submit.textContent = "Повторить удаление";
-    back.textContent = "Обновить Mini App";
+    submit.textContent = t("admin.retry_remove");
+    back.textContent = t("admin.reopen_app");
     back.disabled = false;
     back.focus();
   };
