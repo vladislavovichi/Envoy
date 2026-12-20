@@ -1,14 +1,23 @@
 # Установка и обновление
 
-CLI из GitHub Releases подходит для запуска Envoy на хосте или VPS. Для сборки образа и запуска тестового стека используйте [руководство по разработке](development.md).
+Установите CLI из GitHub Releases для запуска Envoy на хосте или VPS. Для запуска из исходников используйте [локальный стек для разработки](development.md#локальный-стек), для кластера — [руководство по Kubernetes](kubernetes.md).
 
 ## Установка CLI
 
-Установите Bash, `uv`, `curl`, `jq` и Docker с Compose v2. Подготовьте токен бота, числовой Telegram ID владельца и API-ключ Caila.
+Подготовьте Bash, `uv`, `curl`, `jq` и Docker с Compose v2. Пользователю, от имени которого работает Envoy, нужен доступ к Docker. Для настройки бота понадобятся его токен, числовой Telegram ID владельца и API-ключ Caila.
+
+Скачайте [установщик](../scripts/install.sh) и запустите его. Он берёт wheel последнего стабильного релиза, устанавливает CLI в отдельное окружение с Python 3.15 и создаёт файлы конфигурации и ключи.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/install.sh | bash
+curl -fsSLo envoy-install.sh \
+  https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/install.sh
+bash envoy-install.sh
 cd ~/envoy
+```
+
+Чтобы выбрать другой каталог, передайте его первым аргументом установщика. Дальнейшие команды выполняйте из каталога установки. Если оболочка не находит `envoy`, используйте полный путь из вывода установщика.
+
+```bash
 envoy init db
 envoy init redis
 envoy init bot
@@ -16,43 +25,20 @@ envoy up all
 envoy status all
 ```
 
-Установщик берёт wheel последнего стабильного релиза, устанавливает CLI в отдельное окружение с Python 3.15 и создаёт файлы конфигурации и ключи. Для другого каталога передайте его после `bash -s --`. Если `envoy` отсутствует в `PATH`, используйте полный путь из вывода установщика. Выполняйте дальнейшие команды из каталога установки.
-
 | Команда | Результат |
 | --- | --- |
 | `envoy init db` | Запускает локальный PostgreSQL со случайным паролем, сохраняет `ENVOY_DATABASE_URL` и применяет миграции. При повторном запуске использует прежний том и пароль. |
 | `envoy init redis` | Запускает локальный Redis с паролем и сохраняет `ENVOY_REDIS_URL`. |
-| `envoy init bot` | Запрашивает недостающие данные владельца, токен бота и API-ключ Caila. Создаёт недостающие ключи и сохраняет заданные настройки. |
-| `envoy up all` | Запускает бота в фоне, его зависимости и сбор журналов. При заданных `miniapp_port` и токене бота поднимает Mini App. При заданном `GRAFANA_ADMIN_PASSWORD` запускает Grafana. |
+| `envoy init bot` | Запрашивает недостающие данные владельца, токен бота и API-ключ Caila. Создаёт недостающие ключи и сохраняет настройки. |
+| `envoy up all` | Запускает бота в фоне, его зависимости и сбор журналов. Запускает Mini App при заданных `miniapp_port` и токене бота, а Grafana — при заданном `GRAFANA_ADMIN_PASSWORD`. |
 
-Локальные PostgreSQL и Redis привязаны к свободным портам на `127.0.0.1`. Для внешнего PostgreSQL задайте `ENVOY_DATABASE_URL` перед `envoy init db`. Чтобы использовать внешний Redis, задайте `ENVOY_REDIS_URL` и пропустите `envoy init redis`. Без URL бот координирует обработку диалогов в памяти процесса.
+Проверьте вывод `envoy status all`, затем отправьте `/start` в личном чате с ботом. Для проверки Mini App используйте отдельную команду `envoy status miniapp url`. При сбое следуйте [таблице диагностики](operations.md#диагностика).
+
+Локальные PostgreSQL и Redis привязаны к свободным портам на `127.0.0.1`. Для внешнего PostgreSQL задайте `ENVOY_DATABASE_URL` перед `envoy init db`. Чтобы использовать внешний Redis, задайте `ENVOY_REDIS_URL` и пропустите `envoy init redis`. Если URL Redis не задан, бот координирует обработку диалогов в памяти процесса.
 
 ## Конфигурация
 
-Секреты задаются в [`.env`](../.env.example) или через окружение. Переменные окружения имеют приоритет над файлом. CLI сохраняет сгенерированный `.env` с правами `0600`. Параметры приложения задаются в [`envoy.toml`](../envoy.example.toml). В сгенерированном TOML включены PostgreSQL и Telegram, Mini App слушает `127.0.0.1:8080`, а сводка запланирована на 20:00 по Москве.
-
-| Область | Параметры TOML | Переменные окружения или `.env` |
-| --- | --- | --- |
-| Telegram | `telegram_transport = "aiogram"`, `owner_ids = [123456789]` | `ENVOY_BOT_TOKEN` |
-| PostgreSQL | `journal_store = "postgres"` | `ENVOY_DATABASE_URL` в формате `postgresql://…` или `postgresql+asyncpg://…` |
-| Redis | | `ENVOY_REDIS_URL` |
-| Ключи экземпляра | | `ENVOY_AGENT_KEY` для подписи и `ENVOY_MASTER_KEY` для шифрования |
-| Caila | `caila_endpoint` с полным URL chat completions, `caila_model` с идентификатором модели | `ENVOY_CAILA_API_KEY` |
-| Mini App | `miniapp_host`, `miniapp_port`, `miniapp_url` | |
-| Агентский протокол и платежи | `agent_protocol = false` и `payment_provider = "disabled"` по умолчанию | |
-
-Администратор может сменить модель в Mini App через **Админ-панель → Настройки бота → Модель Caila**. Выбор действует для новых запросов сразу и сохраняется в PostgreSQL. Модель из `caila_model` всегда доступна и используется, если сохранённая модель удалена из списка.
-
-Список моделей задаётся в `envoy.toml`. Если `caila_models` отсутствует, доступны Claude Haiku 5.5, GPT-6.1 Terra, DeepSeek Flash и Qwen 4 35B A3B. Поле `provider` задаёт заголовок `X-Mlp-Provider` и авторизацию Bearer для выбранной модели. Для всех моделей используется один `ENVOY_CAILA_API_KEY`. После редактирования списка перезапустите бота.
-
-```toml
-caila_models."claude-haiku-5-5" = { provider = "anthropic" }
-caila_models."gpt-6.1-terra" = { provider = "openai" }
-caila_models."deepseek-flash" = { provider = "deepseek" }
-caila_models."qwen/qwen4-35b-a3b" = { provider = "openrouter" }
-```
-
-Храните резервную копию `.env` с резервной копией базы. В `.env` находятся ключи экземпляра и пароль локального PostgreSQL. Для шаблонных конфигураций с некорректными ключами есть `envoy init bot --replace-invalid-keys`. Если экземпляр уже использовался, восстановите прежние ключи из резервной копии.
+Настройки Telegram, PostgreSQL, Redis и Caila, а также хранение ключей экземпляра описаны в [справочнике по конфигурации](configuration.md).
 
 ## Публикация Mini App по HTTPS
 
@@ -64,7 +50,7 @@ miniapp_port = 8080
 miniapp_url = "https://envoy.example.org/app/"
 ```
 
-Направьте свой домен на HTTPS-прокси. Прокси должен передавать `/app/` со статикой и `/miniapp/` с API. Для Caddy на том же хосте достаточно такого блока. Замените домен на свой и направьте входящие TCP-порты 80 и 443 на Caddy.
+Направьте свой домен на HTTPS-прокси. Сохраните маршруты `/app/` для статики и `/miniapp/` для API. В примере Caddy работает на том же хосте. Подставьте свой домен и направьте входящие TCP-порты 80 и 443 на Caddy.
 
 ```caddyfile
 envoy.example.org {
@@ -79,21 +65,29 @@ envoy restart miniapp
 envoy status miniapp url --telegram
 ```
 
-Команда показывает локальный HTTP-ответ, URL в TOML, адрес работающего процесса и кнопку меню в Telegram. Публичный HTTPS проверьте из внешней сети, затем откройте Mini App через кнопку бота в Telegram. При старте бот обновляет меню, описание и подсказки для команд. Для своих текстов положите [`envoy.telegram.toml`](../envoy.telegram.toml) рядом с конфигурацией и перезапустите бота.
+Команда показывает локальный HTTP-ответ, URL из конфигурации, URL запущенного процесса и адрес кнопки меню в Telegram. Проверьте публичный адрес из внешней сети и откройте Mini App через кнопку бота, чтобы проверить загрузку кабинета с авторизацией Telegram.
+
+```bash
+curl -fsS -o /dev/null https://envoy.example.org/app/
+```
+
+При старте бот обновляет меню, описание и подсказки для команд. Для своих текстов положите [`envoy.telegram.toml`](../envoy.telegram.toml) рядом с конфигурацией и перезапустите бота.
 
 ## Обновление и миграции
 
-Из каталога установки остановите бота и прокси Caila, установите последний стабильный релиз и запустите Envoy с миграциями.
+Перед обновлением сохраните резервную копию PostgreSQL, `.env` и `envoy.toml`. Выберите тег стабильного релиза на [GitHub Releases](https://github.com/vladislavovichi/Envoy/releases). Из каталога установки загрузите скрипт и запустите его с выбранным тегом. Режим обновления требует `flock` и `sha256sum`.
 
 ```bash
-envoy stop bot
-envoy stop caila
-curl -fsSL https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/install.sh | bash -s -- "$PWD"
-envoy up all --migrate
-envoy status all
+curl -fsSLo envoy-install.sh \
+  https://raw.githubusercontent.com/vladislavovichi/Envoy/main/scripts/install.sh
+read -r -p 'Тег релиза (vX.Y.Z): ' release_tag
+bash envoy-install.sh --update "$release_tag" "$PWD"
+envoy --version
 ```
 
-`envoy migrate` применяет миграции отдельно и берёт адрес из `ENVOY_DATABASE_URL`. `envoy migrate --sql` выводит SQL миграций. Для автоматического обновления VPS из GitHub Actions см. [настройку деплоя](development.md#обновление-vps-из-ci).
+Скрипт проверяет синтаксис TOML и контрольную сумму wheel до остановки бота и Caila. Затем он устанавливает пакет, запускает `envoy up all --migrate` и выводит состояние сервисов. На время обновления бот, Mini App и Caila недоступны. После обновления проверьте `/start` и открытие Mini App в Telegram.
+
+`envoy migrate` применяет миграции отдельно. `envoy migrate --sql` выводит SQL без подключения к БД. Для обеих команд задайте `ENVOY_DATABASE_URL`. Для автоматического обновления VPS из GitHub Actions см. [настройку деплоя](development.md#обновление-vps-из-ci).
 
 Если вы обновляетесь с конфигурации со старыми параметрами `llm` и `llm_model`, удалите их из TOML и задайте `caila_endpoint` и `caila_model`. Несекретные параметры из старого `.env` перенесите в TOML. Используйте имена из [примера](../envoy.example.toml) и укажите `owner_ids` массивом чисел.
 
