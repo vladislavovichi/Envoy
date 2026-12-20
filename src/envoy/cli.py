@@ -1,6 +1,7 @@
 import asyncio
 import signal
 from enum import StrEnum
+from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 from shutil import copyfileobj
@@ -64,8 +65,13 @@ def options(
 async def run_application(settings: Settings) -> None:
     from envoy.app.bootstrap import build_application
     from envoy.caila_service import CAILA_SOCKET
+    from envoy.local_docker import local_docker_snapshot
 
-    application = build_application(settings, caila_socket=str(CAILA_SOCKET))
+    application = build_application(
+        settings,
+        caila_socket=str(CAILA_SOCKET),
+        local_docker=partial(local_docker_snapshot, Path.cwd().resolve()),
+    )
     loop = asyncio.get_running_loop()
     task = asyncio.create_task(application.runtime.run())
 

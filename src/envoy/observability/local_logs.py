@@ -7,12 +7,13 @@ from dotenv import dotenv_values
 from pydantic_settings import TomlConfigSettingsSource
 
 from envoy.app.settings import GRAFANA_METRICS_PORTS, CailaSettings, MetricsConfig
+from envoy.local_docker import compose_project
 
 
 class LocalLogs:
     def __init__(self, directory: Path) -> None:
         directory = directory.resolve()
-        self._project = f"envoy-logs-{sha256(os.fsencode(directory)).hexdigest()[:16]}"
+        self._project = compose_project(directory, "logs")
         self._settings_file = directory / "envoy.toml"
         self._log_dir = directory / ".envoy"
         settings = dotenv_values(directory / ".env", interpolate=False) | os.environ

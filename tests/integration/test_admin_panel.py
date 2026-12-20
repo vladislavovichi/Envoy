@@ -1,6 +1,8 @@
 import asyncio
 import json
+import os
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 
 import aiohttp
 import pytest
@@ -12,6 +14,7 @@ from envoy.app.miniapp import sign_init_data
 from envoy.app.settings import Settings
 from envoy.app.system_status import SystemStatus
 from envoy.caila_service import create_caila_app
+from envoy.cli import run_application
 from envoy.domain.ids import owner_for_user
 from envoy.domain.telegram import CallbackUpdate, MessageUpdate
 from envoy.llm.caila_traffic import CailaTraffic
@@ -156,6 +159,85 @@ async def test_miniapp_admin_rights_and_live_settings(unused_tcp_port_factory, m
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await app.close()
+
+
+async def test_cli_miniapp_reports_local_docker_status(
+    tmp_path, monkeypatch, unused_tcp_port_factory
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    docker = tmp_path / "docker"
+    docker.write_text("#!/bin/sh\nexec cat docker-status.jsonl\n")
+    docker.chmod(0o700)
+    project_id = sha256(os.fsencode(tmp_path.resolve())).hexdigest()[:16]
+    port = unused_tcp_port_factory()
+    task = asyncio.create_task(
+        run_application(
+            settings(
+                owner_ids={42},
+                bot_token=TOKEN,
+                miniapp_port=port,
+                metrics_port=unused_tcp_port_factory(),
+            )
+        )
+    )
+    try:
+        async with aiohttp.ClientSession() as client:
+            url = f"http://127.0.0.1:{port}/miniapp/admin/status"
+
+            async def container_status():
+                async with client.get(url, headers=authorization(42)) as response:
+                    assert response.status == 200
+                    return (await response.json())["containers"]
+
+            async with asyncio.timeout(5):
+                while True:
+                    try:
+                        unavailable = await container_status()
+                        break
+                    except aiohttp.ClientConnectorError:
+                        if task.done():
+                            await task
+                        await asyncio.sleep(0.01)
+            assert unavailable == {"state": "unavailable"}
+
+            rows = [
+                ["redis-1", f"envoy-redis-{project_id}", "redis", "False", "running", "Up"],
+                [
+                    "postgres-1",
+                    f"envoy-db-{project_id}",
+                    "postgres",
+                    "False",
+                    "running",
+                    "Up (unhealthy)",
+                ],
+                ["job", f"envoy-db-{project_id}", "postgres", "True", "exited", "Exited (0)"],
+                ["other", "envoy-db-other", "postgres", "False", "running", "Up (healthy)"],
+            ]
+            (tmp_path / "docker-status.jsonl").write_text(
+                "\n".join(json.dumps(row) for row in rows)
+            )
+            status = await container_status()
+            assert status["state"] == "available"
+            assert status["items"] == [
+                {
+                    "name": "postgres-1",
+                    "service": "postgres",
+                    "state": "running",
+                    "health": "unhealthy",
+                    "completed": False,
+                },
+                {
+                    "name": "redis-1",
+                    "service": "redis",
+                    "state": "running",
+                    "health": None,
+                    "completed": False,
+                },
+            ]
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def test_system_status_reports_independent_failures_and_snapshot_age(tmp_path) -> None:
