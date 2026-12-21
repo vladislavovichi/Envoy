@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calendarDay, dayChoices, replaceDaySlots, slotError, slotIssue, splitSlot, weekStart } from "../src/schedule";
+import { calendarDay, copyWeekSlots, dayChoices, isPastWeekSlot, replaceDaySlots, slotError, slotIssue, splitSlot, weekStart } from "../src/schedule";
 
 describe("time editor", () => {
   it("uses the meeting timezone at midnight and across New Year", () => {
@@ -15,6 +15,21 @@ describe("time editor", () => {
     expect(weekStart(moscow)).toBe("2026-12-14");
     expect(weekStart(newYork)).toBe("2026-12-07");
     expect(calendarDay(weekStart("2027-01-03"), 6)).toBe("2027-01-03");
+  });
+
+  it("leaves previous weeks out of the new schedule and still validates incomplete entries", () => {
+    const monday = "2026-12-14";
+    const slots = ["2026-12-13T23:30/2026-12-14T00:30", "2026-12-14T18:00", "T12:15", "2026-11-31T12:15"];
+    expect(slots.filter(slot => !isPastWeekSlot(slot, monday))).toEqual(slots.slice(1));
+  });
+
+  it("copies wall times in priority order, shifts overnight ends and skips elapsed slots", () => {
+    const now = Date.parse("2026-12-14T12:00Z");
+    const slots = ["2026-12-13T23:30/2026-12-14T00:30", "2026-12-07T08:00/09:00", "2026-12-09T15:00"];
+    expect(copyWeekSlots(slots, 7, "Europe/Moscow", now)).toEqual([
+      "2026-12-20T23:30/2026-12-21T00:30",
+      "2026-12-16T15:00",
+    ]);
   });
 
   it("edits a day without changing the rank of times from other days or weeks", () => {

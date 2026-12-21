@@ -11,6 +11,7 @@ import { DraftStore } from "./draft";
 import { playGlint } from "./dom";
 import { button, disclosure, element, meetingEditor } from "./editor";
 import { buildMandate, readMeetingMandate, type MeetingState } from "./mandate";
+import { dayChoices, isPastWeekSlot, weekStart } from "./schedule";
 import { StorageUnavailable } from "./storage";
 import { stores, webApp } from "./telegram";
 import { systemStatusPanel } from "./system-status";
@@ -401,11 +402,12 @@ async function showEditor(
 
   let displayed = initial.mandate;
   const saved = readMeetingMandate(displayed?.body, DEFAULTS.timezone);
-  let state = DEFAULTS;
+  const previous = readMeetingMandate(initial.previous_schedule ?? undefined, DEFAULTS.timezone);
+  let state = { ...DEFAULTS, timezone: previous?.timezone ?? DEFAULTS.timezone };
   let draftProblem = "";
   if (!saved) {
     try {
-      state = await app.loadDraft(DEFAULTS);
+      state = await app.loadDraft(state);
     } catch {
       draftProblem = t("app.draft_error");
     }
@@ -435,13 +437,13 @@ async function showEditor(
   announce(draftProblem, Boolean(draftProblem));
   const preferenceFeedback = element("p", undefined, { class: "feedback", role: "status" });
   let syncingPreferences = false;
-  let editor = createEditor(saved);
+  let editor = createEditor(saved, previous);
   const calendarSync = calendarSyncControl(api);
 
-  function createEditor(mandate: MeetingState | null) {
+  function createEditor(mandate: MeetingState | null, history: MeetingState | null) {
     const form = meetingEditor(mandate ?? { ...state, ...preferences }, () => {
       if (feedback.textContent) announce("");
-    }, changes => void syncPreferences(changes), mandate);
+    }, changes => void syncPreferences(changes), mandate, history?.slots);
     form.setPreferences(mandate
       ? {
         auto_meeting_title: preferences.auto_meeting_title,
@@ -604,7 +606,10 @@ async function showEditor(
   operation(refresh, async () => {
     const status = await app.init();
     if (status.mandate?.id !== displayed?.id) {
-      const replacement = createEditor(readMeetingMandate(status.mandate?.body, DEFAULTS.timezone));
+      const replacement = createEditor(
+        readMeetingMandate(status.mandate?.body, DEFAULTS.timezone),
+        readMeetingMandate(status.previous_schedule ?? undefined, DEFAULTS.timezone),
+      );
       editor.node.replaceWith(replacement.node);
       editor = replacement;
     }
@@ -720,7 +725,10 @@ async function showEditor(
     agentContent.replaceChildren(element("p", label, { class: "muted" }));
 
     if (app.mode !== "sign") return;
-    if (status.mandate?.attestation === "platform") {
+    const meeting = status.mandate?.attestation === "platform"
+      ? readMeetingMandate(status.mandate.body, DEFAULTS.timezone) : null;
+    const hasPastWeek = meeting?.slots.some(value => isPastWeekSlot(value, weekStart(dayChoices(meeting.timezone)[0])));
+    if (status.mandate?.attestation === "platform" && !hasPastWeek) {
       const copy = button(t("app.sign_current"));
       operation(copy, () => withKey(async () => {
         const values = activeChoices(status.mandate!);
@@ -759,13 +767,13 @@ async function showEditor(
   } else {
     actions.append(save);
     operation(save, async () => {
-      const draft = editor.current();
+      const draft = editor.current(true);
       if (![draft.reservation, draft.max_rounds, draft.deposit_stars].every(Number.isFinite)) {
         throw new Error(t("app.numeric_fields"));
       }
       const edited = feedback.textContent;
       await app.saveDraft(draft);
-      if (feedback.textContent === edited && JSON.stringify(editor.current()) === JSON.stringify(draft)) {
+      if (feedback.textContent === edited && JSON.stringify(editor.current(true)) === JSON.stringify(draft)) {
         announce(t("app.draft_saved"));
       }
     });
@@ -776,9 +784,18 @@ async function showEditor(
       if (syncingPreferences) throw new Error(t("app.wait_preferences"));
       editor.check();
       const draft = editor.current();
-      const current = displayed;
+      let current = displayed;
       buildMandate(draft, current?.body, DEFAULTS.timezone);
       const signDraft = async () => {
+        if (current?.expires_at && Date.parse(current.expires_at) <= Date.now()) {
+          const status = await app.init();
+          if (status.mandate?.id !== current.id && status.mandate) {
+            throw new ApiError(409, "stale_version");
+          }
+          renderStatus(status);
+          publish.disabled = true;
+          current = status.mandate;
+        }
         confirm(await app.preparePublish(draft, current, DEFAULTS.timezone), t("app.publish"), t("app.published"), [review(draft)]);
       };
       if (app.status?.enrolled) {

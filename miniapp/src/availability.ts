@@ -1,7 +1,7 @@
 import { dateLocale, locale, t } from "./locale";
 import { button, disclosure, element, field } from "./dom";
 import type { MeetingState } from "./mandate";
-import { calendarDay, dayChoices, replaceDaySlots, slotIssue, slotLabel, splitSlot, weekStart } from "./schedule";
+import { calendarDay, copyWeekSlots, dayChoices, isPastWeekSlot, replaceDaySlots, slotIssue, slotLabel, splitSlot, weekStart } from "./schedule";
 
 const dateFormat = (options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat(dateLocale, { ...options, timeZone: "UTC" });
@@ -18,7 +18,10 @@ const dateKey = (value: string) => {
   return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(date(day).getTime()) ? day : "";
 };
 
-export function availability(initial: string[], timezone: HTMLInputElement, onChange: () => void, saved: MeetingState | null) {
+export function availability(
+  initial: string[], timezone: HTMLInputElement, onChange: () => void, saved: MeetingState | null,
+  previousSlots: string[],
+) {
   let slots = initial.filter(Boolean).map(value => {
     const [day, start, end] = splitSlot(value);
     const finish = value.split("/")[1];
@@ -27,6 +30,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
   let offset = 0;
   let selected = "";
   let zone = timezone.value.trim();
+  let monday = "";
   const retained = () => saved?.timezone === timezone.value.trim() ? saved.slots : [];
   const weekOffset = (day: string, today: string) =>
     (date(weekStart(day)).getTime() - date(weekStart(today)).getTime()) / (7 * 86400000);
@@ -57,12 +61,15 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
   listHeader.append(listTitle, zoneLabel);
   const list = element("div", undefined, { class: "availability-list" });
   const add = button(t("availability.add_time"), "text-button add availability-add");
+  const previous = element("div", undefined, { class: "previous-schedule" });
+  const copy = button("", "text-button");
+  previous.append(element("p", t("availability.previous_filled"), { class: "muted" }), copy);
   const priorities = disclosure(t("common.time_priority"));
   const rankList = element("ol", undefined, { class: "priority-list" });
   priorities.append(element("p", t("availability.priority_hint"), { class: "muted" }), rankList);
 
   const dialog = element("dialog", undefined, { class: "day-sheet", "aria-labelledby": "day-sheet-title", "aria-describedby": "day-sheet-zone" });
-  node.append(title, nav, strip, listHeader, list, add, dialog);
+  node.append(title, nav, strip, listHeader, list, add, previous, dialog);
 
   function render(): void {
     let today: string;
@@ -76,29 +83,37 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
       listTitle.textContent = t("availability.schedule");
       zoneLabel.textContent = t("availability.select_timezone");
       add.hidden = true;
+      previous.hidden = true;
       return;
     }
-    const displayedWeek = calendarDay(weekStart(today), offset * 7);
+    monday = weekStart(today);
+    const displayedWeek = calendarDay(monday, offset * 7);
+    const previousMonday = calendarDay(monday, -7);
+    const history = [...new Map(
+      [...previousSlots, ...slots].map(value => [value.split("/")[0], value]),
+    ).values()].filter(value => dateKey(value) >= previousMonday && dateKey(value) < monday);
+    const visibleSlots = offset === -1 ? history : slots;
     const days = Array.from({ length: 7 }, (_, index) => calendarDay(displayedWeek, index));
     const last = days[6]!;
     const formatter = displayedWeek.slice(0, 4) === last.slice(0, 4) ? rangeFormat : shortDate;
     range.textContent = formatter.formatRange(date(displayedWeek), date(last));
-    listTitle.textContent = offset === 0 ? t("availability.this_week") : t("availability.week");
+    listTitle.textContent = offset === 0 ? t("availability.this_week")
+      : offset === -1 ? t("availability.last_week") : t("availability.week");
     zoneLabel.textContent = zoneName(zone);
     zoneLabel.setAttribute("aria-label", t("availability.change_timezone", { timezone: zoneLabel.textContent }));
     strip.replaceChildren();
     list.replaceChildren();
     for (const day of days) {
       const current = date(day);
-      const times = slots.filter(value => dateKey(value) === day).map(slotLabel).filter(Boolean);
+      const times = visibleSlots.filter(value => dateKey(value) === day).map(slotLabel).filter(Boolean);
       const label = capitalize(fullDay.format(current));
       const cell = button("", "week-day");
       cell.dataset.day = day;
       cell.setAttribute("aria-label", times.length ? t("availability.date_options", { date: label, count: times.length }) : label);
       cell.setAttribute("aria-pressed", String(selected === day));
-      cell.setAttribute("aria-haspopup", "dialog");
       if (day === today) cell.setAttribute("aria-current", "date");
-      cell.disabled = day < today && !slots.some(value => dateKey(value) === day);
+      cell.disabled = offset < 0 || (day < today && !times.length);
+      if (!cell.disabled) cell.setAttribute("aria-haspopup", "dialog");
       const dots = element("span", undefined, { class: "week-dots", "aria-hidden": "true" });
       for (const time of times) dots.append(element("span"));
       cell.append(element("span", capitalize(weekday.format(current))), element("strong", String(current.getUTCDate())), dots);
@@ -106,24 +121,49 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
       strip.append(cell);
 
       if (!times.length) continue;
-      const row = button("", "availability-row");
-      row.dataset.day = day;
-      row.setAttribute("aria-haspopup", "dialog");
       const chips = element("span", undefined, { class: "time-chips" });
       chips.append(...times.map(time => element("span", time)));
-      row.append(element("span", capitalize(shortDay.format(current))), chips, element("span", undefined, { class: "row-chevron", "aria-hidden": "true" }));
-      row.onclick = () => open(day, row);
+      const row = offset < 0 ? element("div", undefined, { class: "availability-row past" }) : button("", "availability-row");
+      row.append(element("span", capitalize(shortDay.format(current))), chips);
+      if (row instanceof HTMLButtonElement) {
+        row.dataset.day = day;
+        row.setAttribute("aria-haspopup", "dialog");
+        row.append(element("span", undefined, { class: "row-chevron", "aria-hidden": "true" }));
+        row.onclick = () => open(day, row);
+      }
       list.append(row);
     }
     const addDay = days.find(day => day >= today && !slots.some(value => dateKey(value) === day))
       ?? days.find(day => day >= today);
     add.hidden = !addDay;
     add.onclick = addDay ? () => open(addDay, add) : null;
+    previous.hidden = offset < -1 || !history.some(value => slotLabel(value));
+    if (!previous.hidden) {
+      const now = Date.now();
+      const currentWeek = copyWeekSlots(history, 7, zone, now);
+      const target = currentWeek.length ? 0 : 1;
+      const candidates = target === 0 ? currentWeek : copyWeekSlots(history, 14, zone, now);
+      const starts = new Set(slots.map(value => value.split("/")[0]));
+      const additions = candidates.filter(value => !starts.has(value.split("/")[0]));
+      copy.textContent = t(target === 0 ? "availability.copy_this_week" : "availability.copy_next_week");
+      copy.disabled = !additions.length;
+      copy.onclick = () => {
+        slots.push(...additions);
+        offset = target;
+        selected = dateKey(additions[0]!);
+        render();
+        strip.querySelector<HTMLButtonElement>(`[data-day="${selected}"]`)?.focus();
+        onChange();
+      };
+    }
+    renderPriorities();
   }
 
   function renderPriorities(): void {
-    priorities.hidden = slots.length < 2 && slots.every(value => dateKey(value));
-    rankList.replaceChildren(...slots.map((value, index) => {
+    const indices = slots.flatMap((slot, index) => isPastWeekSlot(slot, monday) ? [] : [index]);
+    priorities.hidden = indices.length < 2 && indices.every(index => dateKey(slots[index]!));
+    rankList.replaceChildren(...indices.map((index, rank) => {
+      const value = slots[index]!;
       const row = element("li");
       const day = dateKey(value);
       const clock = slotLabel(value);
@@ -134,8 +174,7 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
         input.onchange = () => {
           slots[index] = `${input.value}T${value.slice(value.indexOf("T") + 1)}`;
           render();
-          renderPriorities();
-          rankList.children[index]?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+          rankList.children[rank]?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
           onChange();
         };
         row.append(field(clock ? t("availability.date_for", { clock }) : t("availability.option_date"), input));
@@ -143,25 +182,25 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
       const actions = element("div", undefined, { class: "row-actions" });
       for (const [direction, label, glyph] of [[-1, t("common.move_up"), "↑"], [1, t("common.move_down"), "↓"]] as const) {
         const move = button(glyph, "icon-button");
-        move.setAttribute("aria-label", t("availability.move_option", { label, number: index + 1 }));
-        move.disabled = slots[index + direction] === undefined;
+        move.setAttribute("aria-label", t("availability.move_option", { label, number: rank + 1 }));
+        const destination = indices[rank + direction];
+        move.disabled = destination === undefined;
         move.onclick = () => {
+          if (destination === undefined) return;
           slots.splice(index, 1);
-          slots.splice(index + direction, 0, value);
+          slots.splice(destination, 0, value);
           render();
-          renderPriorities();
-          rankList.children[index + direction]?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+          rankList.children[rank + direction]?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
           onChange();
         };
         actions.append(move);
       }
       if (!day) {
         const remove = button("×", "icon-button");
-        remove.setAttribute("aria-label", t("availability.remove_option", { number: index + 1 }));
+        remove.setAttribute("aria-label", t("availability.remove_option", { number: rank + 1 }));
         remove.onclick = () => {
           slots.splice(index, 1);
           render();
-          renderPriorities();
           (priorities.hidden ? priorities.closest(".rules")?.querySelector("summary") : priorities.querySelector("summary"))?.focus();
           onChange();
         };
@@ -258,7 +297,6 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
       applied = true;
       dialog.close();
       render();
-      renderPriorities();
       onChange();
     };
 
@@ -290,20 +328,23 @@ export function availability(initial: string[], timezone: HTMLInputElement, onCh
     if (firstFuture) offset = weekOffset(firstFuture, today);
   }
   render();
-  renderPriorities();
   return {
     node, priorities,
-    values: () => [...slots],
+    values: (includePast = false) => includePast ? [...slots] : slots.filter(value => !isPastWeekSlot(value, monday)),
     check: () => {
-      if (!slots.length) {
+      const [today] = dayChoices(zone);
+      monday = weekStart(today);
+      const active = slots.filter(value => !isPastWeekSlot(value, monday));
+      if (!active.length) {
+        offset = 0;
+        render();
         add.focus();
         throw new Error(t("common.time_required"));
       }
-      const issue = slotIssue(slots, zone, retained());
+      const issue = slotIssue(active, zone, retained());
       if (!issue) return;
-      const day = dateKey(slots[issue.index]!);
+      const day = dateKey(active[issue.index]!);
       if (day) {
-        const [today] = dayChoices(zone);
         offset = weekOffset(day, today);
         selected = day;
         render();

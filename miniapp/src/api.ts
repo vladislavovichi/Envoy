@@ -18,6 +18,7 @@ export interface ActiveStatus {
   owner_key?: string | null;
   recovery_key?: string | null;
   mandate: { id: string; version: number; attestation: string; expires_at?: string; body: Record<string, unknown> } | null;
+  previous_schedule?: Record<string, unknown> | null;
   delegation: { mandate_id: string; version: number; expires_at: string } | null;
 }
 
@@ -232,7 +233,7 @@ export class ApiClient {
   }
 
   active(): Promise<ActiveStatus> {
-    return this.request("/miniapp/mandates/active");
+    return this.request("/miniapp/mandates/active", { cache: "no-store" });
   }
 
   challenge(purpose: SigningChallenge["purpose"], params: Record<string, unknown>): Promise<SigningChallenge> {

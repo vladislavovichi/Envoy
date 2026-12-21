@@ -113,6 +113,7 @@ export function meetingEditor(
   onChange: () => void,
   onPreferenceChange: (changes: Partial<MeetingPreferences>) => void,
   saved: MeetingState | null = null,
+  previousSlots: string[] = [],
 ) {
   const node = element("div", undefined, { class: "meeting-editor" });
   const timezone = element("input", undefined, {
@@ -122,7 +123,7 @@ export function meetingEditor(
   for (const zone of new Set([state.timezone, "UTC", ...(Intl.supportedValuesOf?.("timeZone") ?? [])])) {
     zones.append(element("option", undefined, { value: zone }));
   }
-  const slots = availability(state.slots, timezone, onChange, saved);
+  const slots = availability(state.slots, timezone, onChange, saved, previousSlots);
   const places = placeFields(state.places, onChange);
   const rules = element("div", undefined, { class: "rules" });
   const confirm = toggle(t("editor.confirm"), "", state.confirm_before_agreeing);
@@ -281,8 +282,8 @@ export function meetingEditor(
         throw new Error(t("editor.range_error", { min: input.min, max: input.max }));
       }
     },
-    current: () => ({
-      slots: slots.values(),
+    current: (includePast = false) => ({
+      slots: slots.values(includePast),
       timezone: timezone.value.trim(),
       places: places.values(),
       excluded: excluded.value.split("\n").map((line) => line.trim()).filter(Boolean),

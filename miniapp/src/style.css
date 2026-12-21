@@ -601,6 +601,9 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
   font-size: .93rem;
 }
 .availability-row:last-child { border-bottom: 1px solid var(--line); }
+.availability-row.past { grid-template-columns: minmax(0, 6.1rem) minmax(0, 1fr); }
+.previous-schedule { margin-top: 12px; }
+.previous-schedule .text-button { padding-inline: 0; }
 .row-chevron { color: var(--muted); justify-self: center; }
 .time-chips { display: flex; flex-wrap: wrap; gap: 5px; font-variant-numeric: tabular-nums; font-weight: 500; }
 .time-chips span { color: var(--ink); background: var(--tint); border-radius: 6px; padding: 3px 8px; }
