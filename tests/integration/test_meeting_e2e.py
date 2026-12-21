@@ -20,9 +20,10 @@ from envoy.domain.telegram import (
     WidgetQueryUpdate,
 )
 from envoy.llm.translator import (
-    CounterofferChoice,
     IntentWire,
     MandateDraftWire,
+    SharedMeetingProposal,
+    SharedMeetingTerms,
     WireValue,
     build_meeting_mandate,
 )
@@ -473,21 +474,25 @@ async def test_shared_business_meeting(scenario: str) -> None:
     model = ScriptedLanguageModel()
     if scenario == "auto_duration":
         model.add(
-            lambda data: json.loads(data).get("meeting_title") == "Обсуждение проекта",
-            CounterofferChoice(option_id=1),
+            lambda data: "participants" in json.loads(data),
+            SharedMeetingProposal(
+                meeting=SharedMeetingTerms(
+                    start=datetime.fromisoformat("2026-12-03T10:00:00+00:00"),
+                    duration_minutes=60,
+                    place="офис",
+                )
+            ),
         )
     await shared_business_meeting(build(start=MEETING_START, model=model), scenario)
     if scenario in {"auto_duration", "compromise_duration"}:
         [selection] = [
             data
             for request in model.requests
-            if "preferred_minutes" in (data := json.loads(request.data))
+            if "participants" in (data := json.loads(request.data))
         ]
-        assert selection["preferred_minutes"] == [60, 30]
+        assert [side["preferred_minutes"] for side in selection["participants"]] == [60, 30]
         assert selection["minimum_minutes"] == 15
-        assert [option["duration_minutes"] for option in selection["options"]] == [45, 60, 30]
-    if scenario in {"short_preferred_duration", "fallback_duration", "minimum_duration"}:
-        assert all("preferred_minutes" not in request.data for request in model.requests)
+        assert "options" not in selection
 
 
 class SharedConfirmationCrash(BaseException):

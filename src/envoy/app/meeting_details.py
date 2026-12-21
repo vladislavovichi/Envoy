@@ -1,9 +1,10 @@
 from datetime import datetime, timedelta
+from itertools import islice
 
 from envoy.domain.meeting import MAX_MEETING_MINUTES, meeting_title
 from envoy.domain.offer import Offer
 from envoy.locale import tr
-from envoy.mandate.schema import Cmp, DatetimeIssue, Mandate
+from envoy.mandate.schema import MAX_GRID_CELLS, Cmp, DatetimeIssue, Mandate
 
 
 def suggested_meeting_title(offer: Offer) -> str:
@@ -31,17 +32,44 @@ def with_offer_duration(offer: Offer, minutes: int) -> Offer:
     return Offer(values={**offer.values, "end": start + timedelta(minutes=minutes)})
 
 
-def with_meeting_duration(mandate: Mandate, minutes: int) -> Mandate:
+def with_meeting_duration(
+    mandate: Mandate, minutes: int, *, starts: tuple[datetime, ...] = ()
+) -> Mandate:
     duration = timedelta(minutes=minutes)
     for issue in mandate.issues:
         if isinstance(issue, DatetimeIssue) and issue.id == "time":
             ends = issue.end_times()
+            if starts:
+                # Extend the grid only inside explicitly published windows.
+                windows = iter(sorted((start, end) for start, end in ends.items() if end))
+                window = next(windows, None)
+                latest_end = None
+                capacity = MAX_GRID_CELLS
+                for other in mandate.issues:
+                    if other != issue:
+                        capacity //= other.size()
+                extra: dict[datetime, datetime] = {}
+                for start in sorted(set(starts)):
+                    while window is not None and window[0] <= start:
+                        latest_end = max(latest_end, window[1]) if latest_end else window[1]
+                        window = next(windows, None)
+                    if latest_end is not None and latest_end - start >= duration:
+                        if start not in ends:
+                            extra[start] = latest_end
+                        elif (end := ends[start]) is not None:
+                            ends[start] = max(end, latest_end)
+                ends.update(islice(extra.items(), max(0, capacity - len(ends))))
             excluded = [
                 start.isoformat()
                 for start, end in ends.items()
                 if end is not None and end - start < duration
             ]
-            time = issue.model_copy(update={"ends": tuple(start + duration for start in ends)})
+            time = issue.model_copy(
+                update={
+                    "choices": tuple(ends),
+                    "ends": tuple(start + duration for start in ends),
+                }
+            )
             constraints = mandate.hard_constraints
             if excluded:
                 constraints = (
