@@ -206,6 +206,25 @@ class PgMandateStore:
                 current if current is not None and current.effective_at(self._clock.now()) else None
             )
 
+    async def previous_week_schedule(self, owner: OwnerId) -> StoredMandate | None:
+        now = self._clock.now()
+        query = (
+            select(MandateRow)
+            .where(
+                MandateRow.owner_id == owner,
+                MandateRow.status.in_(("active", "superseded", "cancelled")),
+            )
+            .order_by(MandateRow.version.desc())
+            .execution_options(yield_per=16)
+        )
+        async with self._sessions() as db:
+            rows = await db.stream_scalars(query)
+            async for row in rows:
+                record = self._record(row)
+                if record.has_previous_week_schedule(now):
+                    return record
+        return None
+
 
 def _session(row: SessionRow) -> SessionRecord:
     return SessionRecord(

@@ -57,6 +57,17 @@ class StoredMandate:
         expires = self.expires_at
         return self.status == "active" and (expires is None or now < expires)
 
+    def has_previous_week_schedule(self, now: datetime) -> bool:
+        if self.mandate.template != "meeting":
+            return False
+        issue = next(issue for issue in self.mandate.issues if isinstance(issue, DatetimeIssue))
+        timezone = self.mandate.meeting_timezone
+        zone = ZoneInfo(timezone) if timezone is not None else issue.choices[0].tzinfo
+        today = now.astimezone(zone).date()
+        monday = today - timedelta(days=today.weekday())
+        previous = monday - timedelta(days=7)
+        return any(previous <= slot.astimezone(zone).date() < monday for slot in issue.choices)
+
 
 class MandateStore(Protocol):
     async def save_draft(self, owner: OwnerId, mandate: Mandate, salt: bytes) -> StoredMandate: ...
@@ -65,6 +76,7 @@ class MandateStore(Protocol):
     async def cancel(self, owner: OwnerId, mandate_id: MandateId) -> bool: ...
     async def get(self, mandate_id: MandateId) -> StoredMandate: ...
     async def active(self, owner: OwnerId) -> StoredMandate | None: ...
+    async def previous_week_schedule(self, owner: OwnerId) -> StoredMandate | None: ...
     async def activate_signed(
         self,
         owner: OwnerId,
@@ -182,3 +194,17 @@ class InMemoryMandateStore:
     async def active(self, owner: OwnerId) -> StoredMandate | None:
         current = self._current(owner)
         return current if current is not None and current.effective_at(self._clock.now()) else None
+
+    async def previous_week_schedule(self, owner: OwnerId) -> StoredMandate | None:
+        now = self._clock.now()
+        published = sorted(self._records.values(), key=lambda record: record.version, reverse=True)
+        return next(
+            (
+                record
+                for record in published
+                if record.owner == owner
+                and record.status in ("active", "superseded", "cancelled")
+                and record.has_previous_week_schedule(now)
+            ),
+            None,
+        )
