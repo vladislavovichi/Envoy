@@ -454,6 +454,9 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
         "confirm",
         "no_common",
         "auto_duration",
+        "compromise_duration",
+        "short_preferred_duration",
+        "fallback_duration",
         "counter_terms",
         "alternative_place",
         "occupied",
@@ -474,6 +477,17 @@ async def test_shared_business_meeting(scenario: str) -> None:
             CounterofferChoice(option_id=1),
         )
     await shared_business_meeting(build(start=MEETING_START, model=model), scenario)
+    if scenario in {"auto_duration", "compromise_duration"}:
+        [selection] = [
+            data
+            for request in model.requests
+            if "preferred_minutes" in (data := json.loads(request.data))
+        ]
+        assert selection["preferred_minutes"] == [60, 30]
+        assert selection["minimum_minutes"] == 15
+        assert [option["duration_minutes"] for option in selection["options"]] == [45, 60, 30]
+    if scenario in {"short_preferred_duration", "fallback_duration", "minimum_duration"}:
+        assert all("preferred_minutes" not in request.data for request in model.requests)
 
 
 class SharedConfirmationCrash(BaseException):
@@ -563,8 +577,14 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
             slots.append(f"{extra_start}/{extra_end}")
         if scenario in {"counter_terms", "alternative_place"}:
             slots.extend(["2026-12-03T18:00:00+00:00", "2026-12-03T19:00:00+00:00"])
-        if scenario == "minimum_duration":
-            slots = [f"{start}/2026-12-03T10:29:00+00:00"]
+        limited_duration = {
+            "short_preferred_duration": 30,
+            "fallback_duration": 25,
+            "minimum_duration": 29,
+        }.get(scenario)
+        if limited_duration is not None:
+            slot_end = datetime.fromisoformat(start) + timedelta(minutes=limited_duration)
+            slots = [f"{start}/{slot_end.isoformat()}"]
 
         async def card_click(owner: int, label: str) -> None:
             current = card(owner)
@@ -632,21 +652,36 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
                 )
             draft = await stores.mandates.save_draft(owner_for_user(user), mandate, b"m" * 32)
             await stores.mandates.activate(draft.id, b"signature")
-            if scenario in ("confirm", "auto_duration"):
+            if scenario == "confirm":
                 await stores.meeting_preferences.update(
                     owner_for_user(user), {"default_duration_minutes": 180}
+                )
+            if scenario in {
+                "auto_duration",
+                "compromise_duration",
+                "short_preferred_duration",
+                "fallback_duration",
+                "minimum_duration",
+            }:
+                await stores.meeting_preferences.update(
+                    owner_for_user(user),
+                    {"default_duration_minutes": 60 if user == OWNER else 30},
                 )
             if scenario == "auto_title" and user == OWNER:
                 await stores.meeting_preferences.update(
                     owner_for_user(user), {"auto_meeting_title": True}
                 )
-            if scenario in {"minimum_duration", "shorter"}:
+            if scenario == "shorter":
                 await stores.meeting_preferences.update(
                     owner_for_user(user),
                     {
                         "default_duration_minutes": 45,
                         "minimum_duration_minutes": 30,
                     },
+                )
+            if scenario == "minimum_duration" and user == COUNTERPART:
+                await stores.meeting_preferences.update(
+                    owner_for_user(user), {"minimum_duration_minutes": 30}
                 )
             if scenario == "expired":
                 await stores.meeting_preferences.update(
@@ -785,7 +820,11 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
             first = await stores.sessions.find_active(CONNECTION, COUNTERPART)
             second = await stores.sessions.find_active(peer_connection, OWNER)
         if scenario == "auto_duration":
-            expected_end = "2026-12-03T10:15:00+00:00"
+            expected_end = "2026-12-03T11:00:00+00:00"
+        elif scenario == "compromise_duration":
+            expected_end = "2026-12-03T10:45:00+00:00"
+        elif scenario == "fallback_duration":
+            expected_end = "2026-12-03T10:25:00+00:00"
         if scenario == "confirm":
             assert first is second is None
             assert "Длительность — 180 мин" in driver.transport.sent[-1].message.text
