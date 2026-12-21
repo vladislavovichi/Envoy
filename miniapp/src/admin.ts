@@ -3,6 +3,16 @@ import { ApiClient, ApiError, type AdminSettings, type SummarySettings } from ".
 import type { DraftStore } from "./draft";
 import { button, disclosure, element, field } from "./editor";
 import type { TelegramStore } from "./storage";
+import { webApp } from "./telegram";
+
+// Leave time for the browser to redeem Envoy's 60-second ticket.
+const GRAFANA_LINK_MAX_AGE_MS = 50_000;
+
+function openGrafana(url: string): void {
+  const app = webApp();
+  if (app?.openLink) app.openLink(url, { try_browser: "chrome" });
+  else window.open(url, "_blank", "noopener,noreferrer");
+}
 
 export function adminConfiguration(api: ApiClient, accessLost: () => void) {
   const placeholder = element("div", undefined, { class: "admin-configuration", hidden: "" });
@@ -76,21 +86,23 @@ function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => v
     updateSave();
   }
 
-  if (initial.grafana_auth_proxy) {
+  if (initial.grafana_auth_proxy && initial.grafana_url) {
     const open = button(t("admin.grafana"), "admin-grafana primary");
     const feedback = element("p", undefined, { class: "notice", role: "status" });
+    let login: { url: string; validUntil: number } | undefined;
     metrics.append(open, feedback);
-    open.onclick = async () => {
-      const tab = window.open("about:blank", "_blank");
-      if (tab) tab.opener = null;
+
+    async function prepareLogin(promptToOpen = false): Promise<void> {
+      if (open.disabled || (login && Date.now() < login.validUntil)) return;
+      const validUntil = Date.now() + GRAFANA_LINK_MAX_AGE_MS;
+      login = undefined;
       open.disabled = true;
-      feedback.textContent = "";
+      feedback.textContent = t("admin.grafana_loading");
       try {
         const { url } = await api.grafanaLogin();
-        if (tab && !tab.closed) tab.location.replace(url);
-        else window.location.assign(url);
+        login = { url, validUntil };
+        feedback.textContent = promptToOpen ? t("admin.grafana_ready") : "";
       } catch (error) {
-        tab?.close();
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
           accessLost();
         } else {
@@ -99,12 +111,36 @@ function adminPanels(api: ApiClient, initial: AdminSettings, accessLost: () => v
       } finally {
         open.disabled = false;
       }
+    }
+
+    metrics.ontoggle = () => {
+      if (metrics.open) void prepareLogin();
+    };
+    open.onclick = () => {
+      if (!login || Date.now() >= login.validUntil) {
+        void prepareLogin(true);
+        return;
+      }
+      const { url } = login;
+      login = undefined;
+      feedback.textContent = "";
+      try {
+        openGrafana(url);
+      } catch {
+        feedback.textContent = t("admin.grafana_error");
+      }
     };
   } else if (initial.grafana_url) {
-    metrics.append(element("a", t("admin.grafana"), {
+    const link = element("a", t("admin.grafana"), {
       href: initial.grafana_url, class: "admin-grafana primary", target: "_blank",
       rel: "noopener noreferrer",
-    }));
+    });
+    link.onclick = event => {
+      if (!webApp()?.openLink) return;
+      event.preventDefault();
+      openGrafana(link.href);
+    };
+    metrics.append(link);
   } else {
     metrics.append(element("p", t("admin.grafana_missing"), { class: "muted" }));
   }

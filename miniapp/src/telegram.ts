@@ -9,6 +9,7 @@ export interface TelegramWebApp {
   isVersionAtLeast(version: string): boolean;
   ready(): void;
   disableVerticalSwipes?(): void;
+  openLink?(url: string, options?: { try_browser?: string }): void;
   openTelegramLink?(url: string): void;
   SecureStorage?: TelegramStorageApi;
   DeviceStorage?: TelegramStorageApi;
