@@ -2,12 +2,21 @@ import os
 import subprocess
 from hashlib import sha256
 from pathlib import Path
+from string import Template
 
 from dotenv import dotenv_values
 from pydantic_settings import TomlConfigSettingsSource
 
 from envoy.app.settings import GRAFANA_METRICS_PORTS, CailaSettings, MetricsConfig
 from envoy.local_docker import compose_project
+
+
+def _compose_configs(service: str, **contents: str) -> dict[str, str]:
+    prefix = f"ENVOY_{service.upper()}_CONFIG"
+    fingerprint = sha256("\0".join(contents.values()).encode()).hexdigest()
+    return {f"{prefix}_{name}": content for name, content in contents.items()} | {
+        f"{prefix}_HASH": fingerprint,
+    }
 
 
 class LocalLogs:
@@ -87,7 +96,10 @@ class LocalLogs:
 
     def start(self) -> None:
         self._log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self._run("up", "-d", "--remove-orphans")
+        loki = Path(__file__).with_name("loki.yml").read_text(encoding="utf-8")
+        alloy = Path(__file__).with_name("alloy-package.alloy").read_text(encoding="utf-8")
+        overrides = _compose_configs("loki", FILE=loki) | _compose_configs("alloy", FILE=alloy)
+        self._run("up", "-d", "--remove-orphans", overrides=overrides)
 
     def _prometheus_targets(self) -> dict[str, str]:
         config = TomlConfigSettingsSource(CailaSettings, toml_file=self._settings_file).toml_data
@@ -116,17 +128,24 @@ class LocalLogs:
             "REDIS": "envoy-redis.json",
             "POSTGRES": "envoy-postgres.json",
         }
-        configs = {
-            f"ENVOY_GRAFANA_CONFIG_{name}": (directory / filename).read_text(encoding="utf-8")
-            for name, filename in files.items()
-        }
-        fingerprint = sha256("\0".join(configs.values()).encode()).hexdigest()
-        return configs | {"ENVOY_GRAFANA_CONFIG_HASH": fingerprint}
+        return _compose_configs(
+            "grafana",
+            **{
+                name: (directory / filename).read_text(encoding="utf-8")
+                for name, filename in files.items()
+            },
+        )
+
+    def _prometheus_configs(self) -> dict[str, str]:
+        template = Path(__file__).with_name("prometheus-local.yml").read_text(encoding="utf-8")
+        rules = Path(__file__).with_name("prometheus-work-rules.yml").read_text(encoding="utf-8")
+        config = Template(template).substitute(self._prometheus_targets())
+        return _compose_configs("prometheus", FILE=config, RULES=rules)
 
     def start_grafana(self, *, restarting: bool = False) -> None:
         if not self.grafana_configured:
             raise ValueError("Set GRAFANA_ADMIN_PASSWORD in .env or in the environment.")
-        overrides = self._prometheus_targets() | self._grafana_configs()
+        overrides = self._prometheus_configs() | self._grafana_configs()
         if restarting:
             self.stop(grafana=True)
         self.start()
