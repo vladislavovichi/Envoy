@@ -116,10 +116,10 @@ class Driver:
         return [r.message.text for r in self.transport.sent if r.business_connection_id]
 
 
-def build(model=None, *, start: datetime | None = None, **kwargs):
+def build(model=None, *, start: datetime | None = None, transport=None, **kwargs):
     kwargs.setdefault("journal_store", "memory")
     kwargs.setdefault("miniapp_url", None)
-    transport = FakeTransport()
+    transport = FakeTransport() if transport is None else transport
     registries = default_registries()
     if start is not None:
         registries = replace(registries, clocks=Registry())
@@ -474,17 +474,67 @@ async def test_shared_business_meeting(scenario: str) -> None:
     await shared_business_meeting(build(start=MEETING_START, model=model), scenario)
 
 
-async def test_shared_business_meeting_uses_postgres(pg_url, pg_session_factory) -> None:
-    driver = build(
-        start=MEETING_START,
-        model=ScriptedLanguageModel(),
-        journal_store="postgres",
-        database_url=pg_url,
-    )
-    await shared_business_meeting(driver, "confirm")
+class SharedConfirmationCrash(BaseException):
+    pass
 
 
-async def shared_business_meeting(driver: Driver, scenario: str) -> None:
+@pytest.mark.parametrize("boundary", [None, "first_record", "first_notification"])
+async def test_shared_business_meeting_uses_postgres(
+    pg_url, pg_session_factory, mocker, boundary
+) -> None:
+    def start(at, transport=None):
+        return build(
+            start=at,
+            model=ScriptedLanguageModel(),
+            journal_store="postgres",
+            database_url=pg_url,
+            transport=transport,
+        )
+
+    async def commit(driver):
+        pipeline = driver.app.pipeline
+        shared = pipeline.processor._shared_meetings
+        assert shared is not None
+        if boundary == "first_record":
+            record = shared._record
+
+            async def fail(*args):
+                await record(*args)
+                raise SharedConfirmationCrash
+
+            patch = mocker.patch.object(shared, "_record", side_effect=fail)
+        elif boundary == "first_notification":
+            confirm = pipeline.execution.confirm
+
+            async def fail(*args, **kwargs):
+                await confirm(*args, **kwargs)
+                raise SharedConfirmationCrash
+
+            patch = mocker.patch.object(pipeline.execution, "confirm", side_effect=fail)
+        else:
+            await driver.app.runtime.run_due_jobs()
+            return driver
+        with pytest.raises(SharedConfirmationCrash):
+            await driver.app.runtime.run_due_jobs()
+        mocker.stop(patch)
+        records = await pipeline.stores.sessions.list_active()
+        assert len(records) == (1 if boundary == "first_record" else 2)
+        assert all(
+            (record.agreed_at is not None) == (boundary == "first_notification")
+            for record in records
+        )
+        clock = pipeline.steps.clock
+        await driver.app.close()
+        restarted = start(clock.now(), driver.transport)
+        restarted.update = driver.update
+        await restarted.app.runtime._recovery.resume()
+        await restarted.app.runtime._recovery.resume()
+        return restarted
+
+    await shared_business_meeting(start(MEETING_START), "confirm", commit=commit)
+
+
+async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None) -> None:
     peer_connection = "peer-connection"
     start = "2026-12-03T10:00:00+00:00"
     end = "2026-12-03T13:00:00+00:00"
@@ -799,7 +849,12 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
             await driver.app.runtime.run_due_jobs()
             assert await stores.sessions.find_active(CONNECTION, COUNTERPART) is None
             await driver.callback(f"meeting:{COUNTERPART}:{change}:keep")
-            await driver.app.runtime.run_due_jobs()
+            if commit is None:
+                await driver.app.runtime.run_due_jobs()
+            else:
+                driver = await commit(driver)
+                pipeline = driver.app.pipeline
+                stores = pipeline.stores
             first = await stores.sessions.find_active(CONNECTION, COUNTERPART)
             second = await stores.sessions.find_active(peer_connection, OWNER)
             expected_end = "2026-12-03T10:45:00+00:00"
@@ -906,6 +961,26 @@ async def shared_business_meeting(driver: Driver, scenario: str) -> None:
         assert left[0]["start"] == right[0]["start"] == start
         assert left[0]["end"] == right[0]["end"] == expected_end
         assert left[0]["title"] == right[0]["title"] == expected_title
+        if commit is not None:
+            for owner, record in ((OWNER, first), (COUNTERPART, second)):
+                notices = [
+                    item
+                    for item in driver.transport.sent
+                    if item.message.chat_id == owner
+                    and item.reply_markup is not None
+                    and any(
+                        button.data == f"meeting:cancel:{record.id.hex}"
+                        for row in item.reply_markup.buttons
+                        for button in row
+                    )
+                ]
+                assert len(notices) == 1
+                jobs = await stores.scheduler.pending(record.id)
+                assert [job.kind for job in jobs].count("commitment_reminder") == 1
+                interval = (datetime.fromisoformat(start), datetime.fromisoformat(expected_end))
+                assert not await stores.meeting_bookings.reserve(
+                    record.owner_id, session_id_for("collision", owner, 1), interval
+                )
         assert len(driver.counterpart_texts()) == 1
         assert "Договорились" in driver.counterpart_texts()[0]
         assert "библиотека" not in driver.counterpart_texts()[0]

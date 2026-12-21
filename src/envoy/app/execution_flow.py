@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 import structlog
 
+from envoy.app.delivery import deliver
 from envoy.app.meeting_details import offer_minutes
 from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
 from envoy.app.renderer import MessageRenderer
@@ -123,6 +124,7 @@ class ExecutionFlow:
         title: str | None = None,
         reminder: bool = False,
         message_id: int | None = None,
+        delivery_key: str | None = None,
     ) -> None:
         if title:
             text = tr("meeting.details_with_title", text=text, title=title)
@@ -144,17 +146,79 @@ class ExecutionFlow:
         markup = ReplyMarkup(tuple(buttons), rich=not reminder, allow_fallback=reminder)
         sender = self._steps.sender
         if message_id is not None and isinstance(sender, MessageEditor):
-            try:
-                await sender.edit_message(
-                    record.owner_chat_id,
-                    message_id,
-                    details,
-                    reply_markup=markup,
+            editor = sender
+            target_id = message_id
+
+            async def edit() -> int:
+                await editor.edit_message(
+                    record.owner_chat_id, target_id, details, reply_markup=markup
                 )
-                return
-            except SendRejected:
-                logger.warning("meeting_card_edit_failed", sid=str(record.id))
-        await self._steps.notify_owner(record, details, markup, main_chat=True)
+                return target_id
+
+            if delivery_key is not None:
+                result = await deliver(
+                    self._steps.delivery, f"{delivery_key}:edit", edit, edit=True
+                )
+                if result.state != "rejected":
+                    return
+            else:
+                try:
+                    await edit()
+                    return
+                except SendRejected:
+                    logger.warning("meeting_card_edit_failed", sid=str(record.id))
+
+        if delivery_key is None:
+            await self._steps.notify_owner(record, details, markup, main_chat=True)
+            return
+
+        async def send() -> int:
+            return (
+                await sender.send_message(record.owner_chat_id, details, reply_markup=markup)
+            ).message_id
+
+        await deliver(self._steps.delivery, delivery_key, send)
+
+    async def confirm(self, ctx: SessionContext, message_id: int | None = None) -> None:
+        await self.schedule(ctx)
+        if ctx.view.agreed is None:
+            return
+        scheduler = self._steps.scheduler
+        job = Job(
+            f"{ctx.record.id}:confirmation",
+            "meeting_notice",
+            ctx.record.id,
+            self._steps.clock.now(),
+            {"message_id": message_id},
+        )
+        await scheduler.schedule(job)
+        current = next(
+            (item for item in await scheduler.pending(ctx.record.id) if item.key == job.key),
+            None,
+        )
+        if current is None or current.attempts:
+            return
+        try:
+            await self.on_confirmation(ctx, current)
+        except RetryAfter, TransientSendError:
+            # The scheduled job owns further attempts.
+            return
+        await scheduler.complete(job.key)
+
+    async def on_confirmation(self, ctx: SessionContext, job: Job) -> None:
+        if ctx.view.agreed is None or ctx.view.state not in (
+            SessionState.AGREED,
+            SessionState.EXECUTING,
+        ):
+            return
+        message_id = job.payload.get("message_id")
+        await self.notify_meeting(
+            ctx.record,
+            self._renderer.deal_summary(ctx.view.agreed),
+            title=ctx.view.title,
+            message_id=message_id if isinstance(message_id, int) else None,
+            delivery_key=f"{ctx.record.id}:owner-confirmation",
+        )
 
     async def _counterpart_username(self, record: SessionRecord) -> str | None:
         return await self._connections.chat_username(
@@ -169,7 +233,10 @@ class ExecutionFlow:
         ctx = await steps.load(current)
         last = ctx.events[-1] if ctx.events else None
         interrupted = isinstance(last, Closed) and last.reason == "owner_stopped"
-        if not interrupted and ctx.view.state not in (SessionState.AGREED, SessionState.EXECUTING):
+        if not interrupted and ctx.view.state not in (
+            SessionState.AGREED,
+            SessionState.EXECUTING,
+        ):
             return False
         peer = None
         if record.shared_with is not None:
@@ -203,7 +270,9 @@ class ExecutionFlow:
         if await steps.window_open(record):
             try:
                 await steps.sender.send_message(
-                    record.counterpart_chat_id, text, business_connection_id=record.connection_id
+                    record.counterpart_chat_id,
+                    text,
+                    business_connection_id=record.connection_id,
                 )
                 return
             except SendRejected, RetryAfter, TransientSendError:
@@ -242,7 +311,7 @@ class ExecutionFlow:
             if view.state not in (SessionState.AGREED, SessionState.EXECUTING):
                 continue
             offer = view.agreed
-            if offer is None or view.undelivered:
+            if offer is None:
                 continue
             start = meeting_time(offer)
             end = offer.values.get("end")
@@ -337,7 +406,10 @@ class ExecutionFlow:
 
     async def on_deadline(self, ctx: SessionContext) -> None:
         if ctx.view.state is SessionState.AGREED:
-            await self._steps.close(ctx, Outcome.agreed, "meeting_started")
+            if ctx.view.undelivered:
+                await self._steps.close(ctx, Outcome.expired, "meeting_time_passed")
+            else:
+                await self._steps.close(ctx, Outcome.agreed, "meeting_started")
         elif ctx.view.state is SessionState.EXECUTING:
             await self._steps.close(ctx, Outcome.expired, "execution_deadline")
             await self._steps.notify_owner(ctx.record, tr("meeting.expired"))
@@ -345,20 +417,28 @@ class ExecutionFlow:
     async def on_reminder(self, ctx: SessionContext, *, owner_only: bool = False) -> None:
         if ctx.view.state not in (SessionState.AGREED, SessionState.EXECUTING):
             return
-        if ctx.view.agreed is None or ctx.view.undelivered:
+        if ctx.view.agreed is None:
             return
         when = meeting_time(ctx.view.agreed)
         if when is None or when <= self._steps.clock.now():
             return
         text = self._renderer.reminder(ctx.view.agreed)
-        await self.notify_meeting(ctx.record, text, title=ctx.view.title, reminder=True)
+        await self.notify_meeting(
+            ctx.record,
+            text,
+            title=ctx.view.title,
+            reminder=True,
+            delivery_key=f"{ctx.record.id}:owner-reminder",
+        )
         if (
             not owner_only
+            and not ctx.view.undelivered
             and ctx.record.shared_with is None
             and await self._steps.window_open(ctx.record)
         ):
-            try:
-                await self._steps.sender.send_message(
+
+            async def send() -> int:
+                message = await self._steps.sender.send_message(
                     ctx.record.counterpart_chat_id,
                     (
                         tr("meeting.details_with_title", text=text, title=ctx.view.title)
@@ -367,5 +447,6 @@ class ExecutionFlow:
                     ),
                     business_connection_id=ctx.record.connection_id,
                 )
-            except SendRejected:
-                logger.warning("reminder_not_delivered", sid=str(ctx.record.id))
+                return message.message_id
+
+            await deliver(self._steps.delivery, f"{ctx.record.id}:counterpart-reminder", send)

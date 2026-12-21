@@ -55,8 +55,15 @@ class InMemorySessionRepository:
 
     async def mark_agreed(self, id: SessionId, at: datetime) -> None:
         record = self._records[id]
-        if record.agreed_at is None:
+        if record.agreed_at is None and record.closed_at is None:
             self._records[id] = replace(record, agreed_at=at)
+
+    async def mark_shared_agreed(self, first: SessionId, second: SessionId, at: datetime) -> None:
+        records = [self._records[key] for key in (first, second)]
+        if all(record.closed_at is None for record in records):
+            for record in records:
+                if record.agreed_at is None:
+                    self._records[record.id] = replace(record, agreed_at=at)
 
     async def set_dashboard_widget(self, session: SessionId, ref: WidgetRef) -> None:
         self._records[session] = replace(self._records[session], dashboard_widget=ref)

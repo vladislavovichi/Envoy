@@ -319,9 +319,28 @@ class PgSessionRepository:
         async with self._sessions.begin() as db:
             await db.execute(
                 update(SessionRow)
-                .where(SessionRow.id == id, SessionRow.agreed_at.is_(None))
+                .where(
+                    SessionRow.id == id,
+                    SessionRow.agreed_at.is_(None),
+                    SessionRow.closed_at.is_(None),
+                )
                 .values(agreed_at=at)
             )
+
+    async def mark_shared_agreed(self, first: SessionId, second: SessionId, at: datetime) -> None:
+        async with self._sessions.begin() as db:
+            rows = (
+                await db.scalars(
+                    select(SessionRow)
+                    .where(SessionRow.id.in_((first, second)))
+                    .order_by(SessionRow.id)
+                    .with_for_update()
+                )
+            ).all()
+            if len(rows) == 2 and all(row.closed_at is None for row in rows):
+                for row in rows:
+                    if row.agreed_at is None:
+                        row.agreed_at = at
 
     async def set_dashboard_widget(self, session: SessionId, ref: WidgetRef) -> None:
         async with self._sessions.begin() as db:

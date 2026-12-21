@@ -14,7 +14,8 @@ from envoy.ports.rng import SeededRng
 
 ALL_TABLES = (
     "journal_entries, entry_keys, mandates, sessions, business_connections, business_chats, "
-    "processed_updates, telegram_inbox, scheduled_jobs, llm_usage, escalation_widgets, "
+    "processed_updates, telegram_inbox, telegram_deliveries, scheduled_jobs, llm_usage, "
+    "escalation_widgets, "
     "summary_widgets, owner_summaries, owner_summary_topics, peer_pins, peer_key_history, "
     "protocol_sessions, protocol_updates, protocol_nonces, protocol_evidence, "
     "owner_keys, signing_challenges, owner_delegations, invitations, session_routes, "

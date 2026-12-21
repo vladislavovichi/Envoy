@@ -6,9 +6,14 @@ from typing import Literal
 
 import structlog
 
+from envoy.app.delivery import deliver
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.meeting_bookings import Booking, MeetingBookings, meeting_interval
-from envoy.app.meeting_details import offer_minutes, suggested_meeting_title, with_meeting_duration
+from envoy.app.meeting_details import (
+    offer_minutes,
+    suggested_meeting_title,
+    with_meeting_duration,
+)
 from envoy.app.meeting_input import MeetingInput, MeetingInputStore
 from envoy.app.meeting_preferences import (
     DEFAULT_CONFIRMATION_TIMEOUT_MINUTES,
@@ -37,7 +42,12 @@ from envoy.domain.events import (
     SessionOpened,
 )
 from envoy.domain.ids import MandateId, SessionId, owner_for_user
-from envoy.domain.meeting import DEFAULT_MEETING_MINUTES, meeting_minutes, meeting_title, place_key
+from envoy.domain.meeting import (
+    DEFAULT_MEETING_MINUTES,
+    meeting_minutes,
+    meeting_title,
+    place_key,
+)
 from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState, SessionView
 from envoy.domain.telegram import (
@@ -854,9 +864,14 @@ class SharedMeetingFlow:
             record is not None and record.closed_at is not None
             for record in (left_record, right_record)
         ):
+            record = left_record or right_record
+            if record is not None:
+                await self._close(record, "owner_stopped")
+            await self._release(agreement)
             return
         if left_record is None and right_record is None:
             if steps.clock.now() >= agreement.deadline:
+                await self._release(agreement)
                 await self._cards.expire(agreement)
                 return
             if await self._has_active(left, right) or any(
@@ -865,12 +880,14 @@ class SharedMeetingFlow:
                     await self._at_limit(agreement.counterpart, agreement.peer_limit),
                 ]
             ):
+                await self._release(agreement)
                 await self._cards.finish(agreement, tr("shared_meeting.confirmation_failed"))
                 return
             if self._access is not None and not (
                 await self._access.allows(agreement.initiator)
                 and await self._access.allows(agreement.counterpart)
             ):
+                await self._release(agreement)
                 await self._cards.finish(agreement, tr("shared_meeting.closed"))
                 return
             try:
@@ -924,33 +941,28 @@ class SharedMeetingFlow:
             agreement.cause,
             agreement.title,
         )
+        await steps.sessions.mark_shared_agreed(first[1], second[1], steps.clock.now())
+        for ctx, owner in ((first_ctx, left.owner_user_id), (second_ctx, right.owner_user_id)):
+            await self._execution.confirm(ctx, message_id=agreement.cards.get(owner))
         delivered = first_ctx.find(Delivered, agreement.cause) or second_ctx.find(
             Delivered, agreement.cause
         )
         if delivered is None:
-            message_id = 0
-            try:
+
+            async def send() -> int:
                 title = tr("shared_meeting.title", title=agreement.title) if agreement.title else ""
                 sent = await steps.sender.send_message(
                     left.owner_user_id,
                     f"{self._renderer.accept(offer)}{title}",
                     business_connection_id=right.id,
                 )
-                message_id = sent.message_id
-            except SendRejected:
-                logger.warning("shared_meeting_chat_notice_failed", sid=str(first[1]))
-            delivered = Delivered(cause=agreement.cause, message_id=message_id)
+                return sent.message_id
+
+            result = await deliver(steps.delivery, f"{first[1]}:shared-confirmation", send)
+            delivered = Delivered(cause=agreement.cause, message_id=result.message_id)
         for ctx in (first_ctx, second_ctx):
             if ctx.find(Delivered, agreement.cause) is None:
                 await steps.append(ctx, delivered)
-                owner = left.owner_user_id if ctx.record.id == first[1] else right.owner_user_id
-                await self._execution.notify_meeting(
-                    ctx.record,
-                    self._renderer.deal_summary(offer),
-                    title=agreement.title,
-                    message_id=agreement.cards.get(owner),
-                )
-            await self._execution.schedule(ctx)
 
     async def _still_authorized(
         self,
@@ -1030,7 +1042,6 @@ class SharedMeetingFlow:
             await steps.append(
                 ctx, Decided(cause=cause, kind="accept_offer", offer=offer, verdict="allow")
             )
-        await steps.sessions.mark_agreed(record.id, steps.clock.now())
         return ctx
 
     async def _notice(self, connection: BusinessConnection, text: str) -> None:

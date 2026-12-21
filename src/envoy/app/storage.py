@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from envoy.app.admin_invites import AdminInvites, InMemoryAdminInvites
 from envoy.app.agent_ports import InMemoryProtocolRepository, ProtocolRepository
 from envoy.app.caila_models import CailaModelStore, InMemoryCailaModelStore
+from envoy.app.delivery import DeliveryStore, MemoryDeliveryStore
 from envoy.app.deposit_ports import DepositRepository, InMemoryDepositRepository
 from envoy.app.dispute_ports import DisputeRepository, InMemoryDisputeRepository
 from envoy.app.invitations import InMemoryInvitationRepository, InvitationRepository
@@ -51,6 +52,7 @@ from envoy.payments.stars import InMemoryStarsStore, StarsStore
 from envoy.persistence.admin_invites import PgAdminInvites
 from envoy.persistence.caila_model import PgCailaModelStore
 from envoy.persistence.calendar_links import PgCalendarLinks
+from envoy.persistence.delivery_repo import PgDeliveryStore
 from envoy.persistence.dispute_repo import PgDisputeRepository
 from envoy.persistence.invitation_repo import PgInvitationRepository
 from envoy.persistence.journal_store import PgJournalStore
@@ -96,6 +98,7 @@ class Storage:
     ledger: UpdateLedger
     inbox: UpdateInbox
     scheduler: Scheduler
+    delivery: DeliveryStore
     usage: UsageLedger
     owner_views: OwnerViewStore
     protocol: ProtocolRepository
@@ -136,6 +139,7 @@ def stores_registry() -> Registry[Storage]:
             ledger=InMemoryUpdateLedger(),
             inbox=MemoryUpdateInbox(),
             scheduler=InMemoryScheduler(),
+            delivery=MemoryDeliveryStore(),
             usage=InMemoryUsageLedger(),
             owner_views=InMemoryOwnerViewStore(),
             protocol=InMemoryProtocolRepository(),
@@ -193,6 +197,7 @@ def stores_registry() -> Registry[Storage]:
             ledger=PgUpdateLedger(sessions),
             inbox=PgUpdateInbox(sessions, cipher, master_key),
             scheduler=PgScheduler(sessions),
+            delivery=PgDeliveryStore(sessions),
             usage=PgUsageLedger(sessions),
             owner_views=PgOwnerViewStore(sessions),
             protocol=PgProtocolRepository(sessions, cipher, master_key),

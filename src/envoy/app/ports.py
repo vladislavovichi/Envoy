@@ -12,7 +12,11 @@ from envoy.security.widget_projection import SummaryRow
 
 type LedgerStatus = Literal["new", "in_progress", "done"]
 type JobKind = Literal[
-    "escalation_timeout", "session_deadline", "commitment_reminder", "shared_meeting"
+    "escalation_timeout",
+    "session_deadline",
+    "commitment_reminder",
+    "shared_meeting",
+    "meeting_notice",
 ]
 
 
@@ -64,6 +68,9 @@ class SessionRepository(Protocol):
     async def count_active(self, owner: OwnerId) -> int: ...
     async def mark_closed(self, id: SessionId, at: datetime) -> None: ...
     async def mark_agreed(self, id: SessionId, at: datetime) -> None: ...
+    async def mark_shared_agreed(
+        self, first: SessionId, second: SessionId, at: datetime
+    ) -> None: ...
     async def count_agreed_since(self, owner: OwnerId, since: datetime) -> int: ...
     async def set_dashboard_widget(self, session: SessionId, ref: WidgetRef) -> None: ...
 

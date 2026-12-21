@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 
 import structlog
 
+from envoy.app.delivery import DeliveryStore
 from envoy.app.journal import SessionJournal
 from envoy.app.meeting_bookings import MeetingBookings
 from envoy.app.ports import Scheduler, SessionRecord, SessionRepository
@@ -52,6 +53,8 @@ class SessionSteps:
         clock: Clock,
         authorizer: Authorizer,
         window: ReplyWindow,
+        *,
+        delivery: DeliveryStore,
         meeting_bookings: MeetingBookings | None = None,
     ) -> None:
         self.journal = journal
@@ -63,6 +66,7 @@ class SessionSteps:
         self.authorizer = authorizer
         self.window = window
         self._meeting_bookings = meeting_bookings
+        self.delivery = delivery
         self._compiled: dict[MandateId, CompiledMandate] = {}
 
     def compile(self, stored: StoredMandate) -> CompiledMandate:
@@ -129,7 +133,8 @@ class SessionSteps:
             await self.append(ctx, Closed(outcome=outcome, reason=reason))
         if self._meeting_bookings is not None and (
             reason == "owner_stopped"
-            or any(decision.kind == "accept_offer" for decision in ctx.view.undelivered)
+            or ctx.view.agreed is None
+            or outcome in (Outcome.expired, Outcome.rejected)
         ):
             await self._meeting_bookings.release(ctx.record.owner_id, ctx.record.id)
         for job in await self.scheduler.pending(ctx.record.id, include_paused=True):

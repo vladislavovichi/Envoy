@@ -6,6 +6,7 @@ from uuid import UUID, uuid5
 
 import structlog
 
+from envoy.app.delivery import deliver
 from envoy.app.escalation import Choice, EscalationResolver, parse_cause
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.meeting_bookings import MeetingBookings, meeting_interval
@@ -364,15 +365,22 @@ class SessionFlow:
             closed = next(event for event in reversed(ctx.events) if isinstance(event, Closed))
             await self._steps.close(ctx, closed.outcome, closed.reason)
             return
-        if state in (SessionState.NEGOTIATING, SessionState.PENDING_OWNER):
-            await scheduler.schedule(self._deadline_job(record))
+        if state in (SessionState.INIT, SessionState.NEGOTIATING, SessionState.PENDING_OWNER):
+            if self._meeting_bookings is not None:
+                await self._meeting_bookings.release(record.owner_id, record.id)
+            if state is not SessionState.INIT:
+                await scheduler.schedule(self._deadline_job(record))
         pending = ctx.view.pending
         if pending is not None and pending.expires_at is not None:
             await scheduler.schedule(
                 self._escalation_job(record, pending.cause, pending.expires_at)
             )
-        if state in (SessionState.AGREED, SessionState.EXECUTING) and not ctx.view.undelivered:
-            await self._execution.schedule(ctx)
+        if state in (SessionState.AGREED, SessionState.EXECUTING):
+            await self._steps.sessions.mark_agreed(record.id, self._steps.clock.now())
+            if ctx.view.undelivered and record.shared_with is None:
+                await self._execution.confirm(ctx)
+            else:
+                await self._execution.schedule(ctx)
 
     async def _announce(self, record: SessionRecord) -> None:
         text = tr("session.started")
@@ -449,14 +457,15 @@ class SessionFlow:
                 missing=action.missing,
             )
             await steps.append(ctx, decided)
-            if decided.verdict == "allow" and decided.kind == "accept_offer":
-                await steps.sessions.mark_agreed(ctx.record.id, steps.clock.now())
             if isinstance(verdict, Deny):
                 logger.info("authorizer_denied", sid=str(ctx.record.id), reason=verdict.reason)
                 await steps.notify_owner(ctx.record, self._messages.owner_notice(verdict.reason))
         if decided.verdict == "escalate":
             await self._escalate(ctx, decided)
         elif decided.verdict == "allow":
+            if decided.kind == "accept_offer":
+                await steps.sessions.mark_agreed(ctx.record.id, steps.clock.now())
+                await self._execution.confirm(ctx)
             await self._deliver(ctx, decided)
 
     async def _escalate(self, ctx: SessionContext, decided: Decided) -> None:
@@ -517,7 +526,8 @@ class SessionFlow:
             if decided.kind == "accept_offer"
             else None
         )
-        try:
+
+        async def send() -> int:
             message = await self._steps.sender.send_message(
                 record.counterpart_chat_id,
                 text,
@@ -525,16 +535,27 @@ class SessionFlow:
                 reply_markup=markup,
                 entities=entities,
             )
-        except SendRejected:
+            return message.message_id
+
+        result = await deliver(
+            self._steps.delivery,
+            f"{record.id}:counterpart:{decided.cause}",
+            send,
+            retry_rejected=True,
+        )
+        if result.state == "rejected":
             await self._park(ctx, decided.cause)
             return
         await self._steps.append(
             ctx,
             Delivered(
                 cause=decided.cause,
-                message_id=message.message_id,
+                message_id=result.message_id,
                 conversation_text=(
-                    text if decided.kind in ("send_offer", "ask_clarification") else None
+                    text
+                    if result.state == "sent"
+                    and decided.kind in ("send_offer", "ask_clarification")
+                    else None
                 ),
             ),
         )
@@ -548,13 +569,7 @@ class SessionFlow:
             )
 
     async def _after_delivery(self, ctx: SessionContext, decided: Decided) -> None:
-        if decided.kind == "accept_offer":
-            await self._execution.schedule(ctx)
-            if ctx.view.agreed is not None:
-                await self._execution.notify_meeting(
-                    ctx.record, self._messages.deal_summary(ctx.view.agreed), title=ctx.view.title
-                )
-        elif decided.kind == "reject_session" and ctx.view.state is not SessionState.CLOSED:
+        if decided.kind == "reject_session" and ctx.view.state is not SessionState.CLOSED:
             outcome = Outcome.expired if decided.reason in CLOSING_REASONS else Outcome.rejected
             await self._steps.close(ctx, outcome, decided.reason or "rejected")
             await self._steps.notify_owner(ctx.record, tr("session.negotiation_failed"))
@@ -582,7 +597,7 @@ class SessionFlow:
         if any(self._passed(decided.offer) for decided in pending):
             await self._expire_meeting(ctx)
             return
-        if any(decided.offer is not None for decided in pending):
+        if not agreed and any(decided.offer is not None for decided in pending):
             if not await self._refresh_calendar(ctx):
                 return
             if ctx.compiled is not self._steps.compile(ctx.stored) and any(
@@ -1048,6 +1063,8 @@ class SessionFlow:
                 elif ctx.view.state in (SessionState.NEGOTIATING, SessionState.PENDING_OWNER):
                     await self._steps.close(ctx, Outcome.expired, "session_deadline")
                     await self._steps.notify_owner(record, tr("session.expired"))
+            case "meeting_notice":
+                await self._execution.on_confirmation(ctx, job)
             case "commitment_reminder":
                 await self._execution.on_reminder(
                     ctx, owner_only=job.payload.get("owner_only") is True

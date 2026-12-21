@@ -160,6 +160,13 @@ class TelegramInboxRow(Base):
     )
 
 
+class TelegramDeliveryRow(Base):
+    __tablename__ = "telegram_deliveries"
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    state: Mapped[str] = mapped_column(String(16))
+    message_id: Mapped[int] = mapped_column(BigInteger)
+
+
 class ScheduledJobRow(Base):
     __tablename__ = "scheduled_jobs"
     key: Mapped[str] = mapped_column(String(200), primary_key=True)
