@@ -38,23 +38,25 @@ except (OSError, ValueError) as error:
     raise SystemExit(f"Invalid envoy.toml: {error}") from None
 PY
 
-  wheel="envoy-${version}-py3-none-any.whl"
-  assets_url="https://github.com/vladislavovichi/Envoy/releases/download/$tag"
-  download_dir=$(mktemp -d)
-  trap 'rm -rf -- "$download_dir"' EXIT
-  curl -fsSL -o "$download_dir/$wheel" "$assets_url/$wheel"
-  curl -fsSL -o "$download_dir/SHA256SUMS" "$assets_url/SHA256SUMS"
-  (
-    cd -- "$download_dir"
-    awk -v wheel="$wheel" '$2 == wheel {print}' SHA256SUMS | sha256sum --strict --check
-  )
+  if [[ "$current_version" != "$version" ]]; then
+    wheel="envoy-${version}-py3-none-any.whl"
+    assets_url="https://github.com/vladislavovichi/Envoy/releases/download/$tag"
+    download_dir=$(mktemp -d)
+    trap 'rm -rf -- "$download_dir"' EXIT
+    curl -fsSL -o "$download_dir/$wheel" "$assets_url/$wheel"
+    curl -fsSL -o "$download_dir/SHA256SUMS" "$assets_url/SHA256SUMS"
+    (
+      cd -- "$download_dir"
+      awk -v wheel="$wheel" '$2 == wheel {print}' SHA256SUMS | sha256sum --strict --check
+    )
 
-  "$envoy_bin" stop bot
-  "$envoy_bin" stop caila
-  install_wheel "$download_dir/$wheel"
-  if [[ "$("$envoy_bin" --version)" != "$version" ]]; then
-    printf 'Expected Envoy version %s after installation.\n' "$version" >&2
-    exit 1
+    "$envoy_bin" stop bot
+    "$envoy_bin" stop caila
+    install_wheel "$download_dir/$wheel"
+    if [[ "$("$envoy_bin" --version)" != "$version" ]]; then
+      printf 'Expected Envoy version %s after installation.\n' "$version" >&2
+      exit 1
+    fi
   fi
   "$envoy_bin" up all --migrate
   "$envoy_bin" status all
