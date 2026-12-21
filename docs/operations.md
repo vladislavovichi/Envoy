@@ -122,3 +122,62 @@ Envoy выдаёт одноразовую ссылку на 60 секунд и �
 ## Ежедневная сводка
 
 Администратор управляет сводкой через **Админ → Настройки бота**. Исходные параметры — `summary_enabled`, `summary_hour` и `default_timezone` из TOML. Сохранённые в панели настройки имеют приоритет и хранятся в PostgreSQL. Изменения вступают в силу при следующей проверке планировщика, обычно в течение минуты. Уже отправленная за день сводка повторно не отправляется.
+
+### Очередь Telegram и фоновые задачи
+
+Prometheus показывает `envoy_telegram_inbox_depth`, возраст самого старого
+обновления `envoy_telegram_inbox_oldest_age_seconds` и время последнего завершения
+`envoy_telegram_inbox_last_progress_timestamp_seconds`. При пустой очереди глубина
+и возраст равны нулю. Правило `EnvoyTelegramInboxStalled` срабатывает, если больше
+двух минут остаётся старое обновление без прогресса и это состояние сохраняется
+ещё минуту. `/livez` отвечает, пока процесс способен обслужить запрос. Для задач
+`envoy_jobs_oldest_overdue_seconds` учитывает только готовые к выполнению записи.
+Метрики `envoy_telegram_inbox_retries`, `envoy_telegram_inbox_terminal`,
+`envoy_jobs_retries` и `envoy_jobs_terminal` показывают количество записей в
+соответствующих состояниях. Срабатывания видны в Prometheus на странице Alerts.
+
+Диагностика использует идентификаторы обновлений и ключи задач, тип ошибки и
+число попыток. Для просмотра в PostgreSQL достаточно этих полей.
+
+```sql
+SELECT bot_id, update_id, attempts, failure, received_at
+FROM telegram_inbox WHERE terminal ORDER BY position LIMIT 32;
+
+SELECT key, kind, attempts, failure, run_at
+FROM scheduled_jobs WHERE status = 'failed' ORDER BY run_at LIMIT 32;
+```
+
+После исправления причины `PgUpdateInbox.replay(bot_id, update_id)` переносит запись
+в конец очереди этого бота и сбрасывает счётчик. `PgScheduler.replay(key)`
+сбрасывает состояние завершившейся ошибкой задачи. Оба метода проверяют состояние
+записи перед повтором. Для ручного восстановления через SQL используйте ту же
+блокировку по боту, что и при приёме обновлений. Подставьте идентификаторы выбранных
+записей вместо параметров.
+
+```sql
+BEGIN;
+SELECT pg_advisory_xact_lock(hashtextextended('telegram-inbox:' || :bot_id, 0));
+UPDATE telegram_inbox
+SET position = DEFAULT, terminal = false, attempts = 0, retry_at = NULL,
+    failure = NULL, received_at = now()
+WHERE bot_id = :bot_id AND update_id = :update_id AND terminal;
+COMMIT;
+
+UPDATE scheduled_jobs
+SET status = 'pending', attempts = 0, retry_at = NULL, failure = NULL
+WHERE key = :job_key AND status = 'failed';
+```
+
+Подтверждённая встреча появляется в кабинете после восстановления журнала.
+Уведомления владельцев и собеседника имеют отдельные записи в `telegram_deliveries`.
+`sent` означает, что Envoy сохранил Telegram ID сообщения. `rejected` фиксирует
+явный отказ. `unknown` и оставшееся после аварии `sending` означают, что отправка
+могла состояться. Такие отправки Envoy автоматически не повторяет. Редактирование
+известного сообщения можно повторить с тем же ID. При расследовании проверяйте
+фактическую доставку в Telegram, прежде чем отправить сообщение вручную.
+
+При потерянном ответе Stars возврат остаётся в `refunding` до подтверждения по
+Telegram charge ID. Счёт в `invoicing` можно сопоставить с оплатой по invoice
+payload. Состояние подарка `sending` требует сверки, если ответ потерян.
+Транзакции покупки подарка не содержат ключа намерения Envoy, поэтому совпадение
+получателя, самого подарка и времени не подтверждает конкретную отправку.

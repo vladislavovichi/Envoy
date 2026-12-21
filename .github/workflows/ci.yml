@@ -177,6 +177,8 @@ jobs:
         run: |
           npm --prefix miniapp ci --no-audit --no-fund
           npm --prefix miniapp test
+          npm --prefix miniapp exec -- playwright install --with-deps chromium
+          npm --prefix miniapp run test:browser
           make dist
 
       - name: Smoke-test installed distributions

@@ -34,6 +34,10 @@ UPDATE_DROPS = Counter(
     "envoy_telegram_update_drops", "Rejected Telegram updates", ("kind", "reason")
 )
 QUEUE_DEPTH = Gauge("envoy_telegram_queue_depth", "Telegram calls waiting in outbound queues")
+INBOX_PROGRESS = Gauge(
+    "envoy_telegram_inbox_last_progress_timestamp_seconds",
+    "Unix timestamp of the last acknowledged or terminal incoming update",
+)
 QUEUE_WAIT = Histogram(
     "envoy_telegram_queue_wait_seconds", "Time until an outbound call first starts"
 )

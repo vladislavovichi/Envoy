@@ -64,6 +64,8 @@ services:
     configs:
       - source: prometheus
         target: /etc/prometheus/prometheus.yml
+      - source: prometheus-work-rules
+        target: /etc/prometheus/envoy-work-rules.yml
 
 volumes:
   grafana-data:
@@ -84,11 +86,15 @@ configs:
     environment: ENVOY_GRAFANA_CONFIG_REDIS
   grafana-envoy-postgres:
     environment: ENVOY_GRAFANA_CONFIG_POSTGRES
+  prometheus-work-rules:
+    file: prometheus-work-rules.yml
   prometheus:
     content: |
       global:
         scrape_interval: 15s
         scrape_timeout: 5s
+      rule_files:
+        - /etc/prometheus/envoy-work-rules.yml
       scrape_configs:
         - job_name: envoy
           static_configs:

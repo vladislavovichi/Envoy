@@ -124,6 +124,7 @@
   "app.meetings": "Встречи",
   "app.navigation": "Разделы Envoy",
   "app.negotiation_parameters": "Параметры переговоров",
+  "app.invalid_response": "Envoy вернул неверные данные ({field}). Обновите экран. Если ошибка повторится, сообщите администратору.",
   "app.network_error": "Не удалось связаться с Envoy. Проверьте подключение и попробуйте ещё раз.",
   "app.no_draft_storage": "В этой версии Telegram черновики не сохраняются.",
   "app.no_terms": "Нет действующих условий",

@@ -6,6 +6,7 @@ from envoy.app.admin_invites import AdminInvites, InMemoryAdminInvites
 from envoy.app.agent_flow import AgentFlow
 from envoy.app.agent_ports import DelegationSource, ProtocolRepository
 from envoy.app.daily_summary import SUMMARY_HOUR, DailySummary
+from envoy.app.delivery import DeliveryStore, MemoryDeliveryStore
 from envoy.app.deposit_flow import DepositFlow
 from envoy.app.dialogs import DialogMachine, DialogState, MemoryDialogState
 from envoy.app.dispute_flow import DisputeFlow
@@ -116,6 +117,7 @@ class Stores:
     ledger: UpdateLedger
     scheduler: Scheduler
     usage: UsageLedger
+    delivery: DeliveryStore = field(default_factory=MemoryDeliveryStore)
     owner_views: OwnerViewStore = field(default_factory=InMemoryOwnerViewStore)
     invitations: InvitationRepository = field(default_factory=InMemoryInvitationRepository)
     mandate_cards: MandateCardStore = field(default_factory=InMemoryMandateCardStore)
@@ -221,6 +223,7 @@ def assemble_pipeline(
         authorizer,
         window,
         meeting_bookings=stores.meeting_bookings,
+        delivery=stores.delivery,
     )
     execution = ExecutionFlow(
         steps, stores.connections, renderer, config.timezone, config.meetings_url, widgets

@@ -1,3 +1,4 @@
+import { InvalidApiResponse } from "./api-validation";
 import { dateLocale, t } from "./locale";
 import { ApiError, type ApiClient, type Meeting } from "./api";
 import { calendarDay, dayChoices, weekStart } from "./schedule";
@@ -351,6 +352,8 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
         status.textContent = t("meetings.reopen");
       } else if (statusCode === 403) {
         status.textContent = t("meetings.access_required");
+      } else if (error instanceof InvalidApiResponse) {
+        status.textContent = error.message;
       } else {
         status.textContent = body.hasChildNodes()
           ? t("meetings.refresh_error")

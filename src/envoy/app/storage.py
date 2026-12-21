@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -7,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from envoy.app.admin_invites import AdminInvites, InMemoryAdminInvites
 from envoy.app.agent_ports import InMemoryProtocolRepository, ProtocolRepository
 from envoy.app.caila_models import CailaModelStore, InMemoryCailaModelStore
+from envoy.app.delivery import DeliveryStore, MemoryDeliveryStore
 from envoy.app.deposit_ports import DepositRepository, InMemoryDepositRepository
 from envoy.app.dispute_ports import DisputeRepository, InMemoryDisputeRepository
 from envoy.app.invitations import InMemoryInvitationRepository, InvitationRepository
@@ -46,11 +48,16 @@ from envoy.journal.ports import JournalCommitter, JournalStore, KeyVault
 from envoy.llm.budget import InMemoryUsageLedger
 from envoy.llm.ports import UsageLedger
 from envoy.mandate.ports import InMemoryMandateStore, MandateStore
-from envoy.observability.postgres import collect_postgres_metrics, observe_postgres
+from envoy.observability.postgres import (
+    collect_postgres_metrics,
+    collect_work_metrics,
+    observe_postgres,
+)
 from envoy.payments.stars import InMemoryStarsStore, StarsStore
 from envoy.persistence.admin_invites import PgAdminInvites
 from envoy.persistence.caila_model import PgCailaModelStore
 from envoy.persistence.calendar_links import PgCalendarLinks
+from envoy.persistence.delivery_repo import PgDeliveryStore
 from envoy.persistence.dispute_repo import PgDisputeRepository
 from envoy.persistence.invitation_repo import PgInvitationRepository
 from envoy.persistence.journal_store import PgJournalStore
@@ -96,6 +103,7 @@ class Storage:
     ledger: UpdateLedger
     inbox: UpdateInbox
     scheduler: Scheduler
+    delivery: DeliveryStore
     usage: UsageLedger
     owner_views: OwnerViewStore
     protocol: ProtocolRepository
@@ -136,6 +144,7 @@ def stores_registry() -> Registry[Storage]:
             ledger=InMemoryUpdateLedger(),
             inbox=MemoryUpdateInbox(),
             scheduler=InMemoryScheduler(),
+            delivery=MemoryDeliveryStore(),
             usage=InMemoryUsageLedger(),
             owner_views=InMemoryOwnerViewStore(),
             protocol=InMemoryProtocolRepository(),
@@ -176,8 +185,15 @@ def stores_registry() -> Registry[Storage]:
                 result: object = await connection.scalar(text("SELECT 1"))
                 return result == 1
 
+        bot_prefix = (
+            settings.bot_token.get_secret_value().partition(":")[0] if settings.bot_token else ""
+        )
+        bot_id = int(bot_prefix) if bot_prefix.isdecimal() else None
+
         async def collect_metrics() -> None:
-            await collect_postgres_metrics(engine)
+            await asyncio.gather(
+                collect_postgres_metrics(engine), collect_work_metrics(engine, bot_id)
+            )
 
         master_key = bytes.fromhex(settings.master_key.get_secret_value())
         vault = PgKeyVault(sessions, master_key, cipher)
@@ -193,6 +209,7 @@ def stores_registry() -> Registry[Storage]:
             ledger=PgUpdateLedger(sessions),
             inbox=PgUpdateInbox(sessions, cipher, master_key),
             scheduler=PgScheduler(sessions),
+            delivery=PgDeliveryStore(sessions),
             usage=PgUsageLedger(sessions),
             owner_views=PgOwnerViewStore(sessions),
             protocol=PgProtocolRepository(sessions, cipher, master_key),

@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 
 import structlog
 
@@ -19,8 +20,24 @@ class ScheduledJobs:
 
     async def run_due(self) -> None:
         for job in await self._scheduler.due(self._clock.now()):
+            if job not in await self._scheduler.pending(job.session):
+                continue
             try:
                 with observe("job", job.kind):
                     await self._execute(job)
-            except Exception:
-                logger.exception("job_failed", key=job.key)
+            except Exception as error:
+                attempts = job.attempts + 1
+                retry_at = (
+                    self._clock.now() + timedelta(seconds=5 * 2**job.attempts)
+                    if attempts < 5
+                    else None
+                )
+                failure = type(error).__name__[:100]
+                await self._scheduler.fail(job, failure, retry_at)
+                logger.warning(
+                    "job_failed",
+                    kind=job.kind,
+                    attempts=attempts,
+                    error=failure,
+                    terminal=retry_at is None,
+                )

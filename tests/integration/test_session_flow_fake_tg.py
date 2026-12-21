@@ -789,11 +789,26 @@ async def test_durable_runtime_retries_in_order_and_acknowledges_after_processin
     from envoy.app.runtime import Runtime
     from envoy.telegram.adapter import AiogramAdapter
     from envoy.telegram.inbox import MemoryUpdateInbox
+    from envoy.telegram.outbound import TransientSendError
 
     harness = await started()
     record = await harness.session()
     processor = harness.pipeline.processor
-    inbox = MemoryUpdateInbox()
+    permanent_recorded = asyncio.Event()
+    last_completed = asyncio.Event()
+
+    class Inbox(MemoryUpdateInbox):
+        async def fail(self, bot_id, entry, failure, retry_at):
+            await super().fail(bot_id, entry, failure, retry_at)
+            if entry.update.update_id == 202:
+                permanent_recorded.set()
+
+        async def complete(self, bot_id, entry, *, supersede=False):
+            await super().complete(bot_id, entry, supersede=supersede)
+            if entry.update.update_id == 201:
+                last_completed.set()
+
+    inbox = Inbox()
     adapter = AiogramAdapter("123456:TEST", fake_bot_api.base_url, inbox)
     calls = []
     first_failed = asyncio.Event()
@@ -805,16 +820,18 @@ async def test_durable_runtime_retries_in_order_and_acknowledges_after_processin
         if update.update_id == 200:
             if calls == [200]:
                 first_failed.set()
-                raise OSError("transient application failure")
+                raise TransientSendError("transient application failure")
             await release_first.wait()
-        else:
+        elif update.update_id == 202:
+            raise ValueError("permanent failure")
+        elif update.update_id == 201:
             second_started.set()
 
     monkeypatch.setattr(processor, "process", process)
-    for update_id in (200, 201):
+    for update_id in (200, 201, 202, 203):
         fake_bot_api.inject_business_message(
             record.connection_id,
-            record.counterpart_chat_id,
+            record.counterpart_chat_id if update_id < 202 else 700 + update_id,
             COUNTERPART,
             "reply",
             update_id=update_id,
@@ -823,16 +840,16 @@ async def test_durable_runtime_retries_in_order_and_acknowledges_after_processin
     runtime = Runtime(adapter, processor, None, None, harness.clock)
     task = asyncio.create_task(runtime._updates())
     try:
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(8):
             await first_failed.wait()
-            assert [entry.update.update_id for entry in await inbox.pending(123456, 0)] == [
-                200,
-                201,
-            ]
-            assert calls == [200]
+            await permanent_recorded.wait()
+            assert await inbox.terminal(123456) == [(202, 1, "ValueError")]
+            assert calls[:2] == [200, 202]
+            assert not second_started.is_set()
             release_first.set()
             await second_started.wait()
-            assert calls == [200, 200, 201]
+            await last_completed.wait()
+            assert calls == [200, 202, 203, 200, 201]
             assert await inbox.pending(123456, 0) == []
     finally:
         task.cancel()
@@ -858,7 +875,7 @@ async def test_durable_runtime_stop_cancels_older_work_and_allows_later_commands
     class Inbox(MemoryUpdateInbox):
         async def complete(self, bot_id, entry, *, supersede=False):
             await super().complete(bot_id, entry, supersede=supersede)
-            if entry.update.update_id == 303:
+            if entry.update.update_id == 502 and not supersede:
                 reopened.set()
 
     async def blocked_model(*args, **kwargs):
@@ -883,15 +900,16 @@ async def test_durable_runtime_stop_cancels_older_work_and_allows_later_commands
     try:
         async with asyncio.timeout(5):
             await model_started.wait()
-            inject(OWNER_USER, "/envoy", 301)
-            inject(OWNER_USER, "/stop", 302)
-            inject(OWNER_USER, "/envoy", 303)
+            for update_id in range(301, 501):
+                inject(OWNER_USER, "/envoy", update_id)
+            inject(OWNER_USER, "/stop", 501)
+            inject(OWNER_USER, "/envoy", 502)
             await reopened.wait()
 
         assert model_cancelled.is_set()
         original_events = await harness.pipeline.stores.journal.events(record.id)
         assert original_events[-1] == Closed(outcome=Outcome.rejected, reason="owner_stopped")
-        assert [call.args[0].update_id for call in process.call_args_list] == [300, 302, 303]
+        assert [call.args[0].update_id for call in process.call_args_list] == [300, 501, 502]
         assert (await harness.session()).id != record.id
         assert await inbox.pending(123456, 0) == []
     finally:

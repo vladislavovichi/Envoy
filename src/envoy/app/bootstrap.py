@@ -542,6 +542,7 @@ def build_application(
         connections=storage.connections,
         ledger=storage.ledger,
         scheduler=storage.scheduler,
+        delivery=storage.delivery,
         usage=storage.usage,
         owner_views=storage.owner_views,
         invitations=storage.invitations,

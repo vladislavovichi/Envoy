@@ -17,6 +17,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -117,6 +118,14 @@ class TelegramInboxRow(Base):
     chat_id: Mapped[int | None] = mapped_column(BigInteger)
     payload: Mapped[bytes | None] = mapped_column(LargeBinary)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    stop_candidate: Mapped[bool] = mapped_column(server_default=text("false"))
+    attempts: Mapped[int] = mapped_column(server_default=text("0"))
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure: Mapped[str | None] = mapped_column(String(100))
+    terminal: Mapped[bool] = mapped_column(server_default=text("false"))
     __table_args__ = (
         UniqueConstraint("bot_id", "update_id"),
         Index(
@@ -124,6 +133,23 @@ class TelegramInboxRow(Base):
             "bot_id",
             "position",
             postgresql_where=text("payload IS NOT NULL"),
+        ),
+        Index(
+            "ix_telegram_inbox_work",
+            "bot_id",
+            "stop_candidate",
+            "position",
+            postgresql_where=text("payload IS NOT NULL AND NOT terminal"),
+        ),
+        Index(
+            "ix_telegram_inbox_dialog",
+            "bot_id",
+            "connection_id",
+            "chat_id",
+            "position",
+            postgresql_where=text(
+                "payload IS NOT NULL AND NOT terminal AND connection_id IS NOT NULL"
+            ),
         ),
         Index(
             "ix_telegram_inbox_completed",
@@ -134,6 +160,13 @@ class TelegramInboxRow(Base):
     )
 
 
+class TelegramDeliveryRow(Base):
+    __tablename__ = "telegram_deliveries"
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    state: Mapped[str] = mapped_column(String(16))
+    message_id: Mapped[int] = mapped_column(BigInteger)
+
+
 class ScheduledJobRow(Base):
     __tablename__ = "scheduled_jobs"
     key: Mapped[str] = mapped_column(String(200), primary_key=True)
@@ -142,6 +175,17 @@ class ScheduledJobRow(Base):
     run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(16))
+    attempts: Mapped[int] = mapped_column(server_default=text("0"))
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure: Mapped[str | None] = mapped_column(String(100))
+    __table_args__ = (
+        Index(
+            "ix_scheduled_jobs_eligible",
+            text("coalesce(retry_at, run_at)"),
+            "key",
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
 
 
 class LlmUsageRow(Base):
