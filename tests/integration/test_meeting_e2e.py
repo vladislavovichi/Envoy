@@ -454,6 +454,10 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
         "paused_at_confirmation",
         "confirm",
         "no_common",
+        "overlapping_windows",
+        "model_proposes_inside_window",
+        "model_proposes_busy_time",
+        "private_windows",
         "auto_duration",
         "compromise_duration",
         "short_preferred_duration",
@@ -472,18 +476,30 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
 )
 async def test_shared_business_meeting(scenario: str) -> None:
     model = ScriptedLanguageModel()
-    if scenario == "auto_duration":
+    if scenario in {
+        "auto_duration",
+        "no_common",
+        "model_proposes_inside_window",
+        "model_proposes_busy_time",
+    }:
+        start = (
+            "2026-12-03T11:15:00+00:00"
+            if scenario.startswith("model_proposes")
+            else "2026-12-03T10:00:00+00:00"
+        )
         model.add(
             lambda data: "participants" in json.loads(data),
             SharedMeetingProposal(
                 meeting=SharedMeetingTerms(
-                    start=datetime.fromisoformat("2026-12-03T10:00:00+00:00"),
-                    duration_minutes=60,
+                    start=datetime.fromisoformat(start),
+                    duration_minutes=60 if scenario == "auto_duration" else 30,
                     place="офис",
                 )
             ),
         )
     await shared_business_meeting(build(start=MEETING_START, model=model), scenario)
+    if scenario == "private_windows":
+        assert all("participants" not in request.data for request in model.requests)
     if scenario in {"auto_duration", "compromise_duration"}:
         [selection] = [
             data
@@ -559,6 +575,13 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
     peer_connection = "peer-connection"
     start = "2026-12-03T10:00:00+00:00"
     end = "2026-12-03T13:00:00+00:00"
+    overlap = "2026-12-03T10:45:00+00:00"
+    staggered = scenario in {
+        "overlapping_windows",
+        "model_proposes_inside_window",
+        "model_proposes_busy_time",
+        "private_windows",
+    }
     try:
         pipeline = driver.app.pipeline
         stores = pipeline.stores
@@ -625,11 +648,11 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
             mandate = build_meeting_mandate(
                 MandateDraftWire(
                     template="meeting",
-                    time_slots=slots,
+                    time_slots=[f"{overlap}/{end}"] if staggered and user == COUNTERPART else slots,
                     places=(
                         [*places, "переговорная"]
                         if scenario in {"counter_terms", "alternative_place"}
-                        else places
+                        else ["кафе", "ОФИС"] if staggered and user == COUNTERPART else places
                     ),
                     confirm_before_agreeing=reviewing,
                 ),
@@ -657,6 +680,10 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
                 )
             draft = await stores.mandates.save_draft(owner_for_user(user), mandate, b"m" * 32)
             await stores.mandates.activate(draft.id, b"signature")
+            if scenario == "private_windows" and user == COUNTERPART:
+                await stores.meeting_preferences.update(
+                    owner_for_user(user), {"private_calendar": True}
+                )
             if scenario == "confirm":
                 await stores.meeting_preferences.update(
                     owner_for_user(user), {"default_duration_minutes": 180}
@@ -751,6 +778,15 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
         await driver.feed(command)
         assert not driver.counterpart_texts()
 
+        if scenario == "model_proposes_busy_time":
+            assert await stores.meeting_bookings.reserve(
+                owner_for_user(COUNTERPART),
+                session_id_for("other-meeting", COUNTERPART, 1),
+                (
+                    datetime.fromisoformat("2026-12-03T11:15:00+00:00"),
+                    datetime.fromisoformat("2026-12-03T12:00:00+00:00"),
+                ),
+            )
         clock.advance(timedelta(seconds=4))
         await driver.app.runtime.run_due_jobs()
         await driver.app.runtime.run_due_jobs()
@@ -830,6 +866,13 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
             expected_end = "2026-12-03T10:45:00+00:00"
         elif scenario == "fallback_duration":
             expected_end = "2026-12-03T10:25:00+00:00"
+        elif staggered:
+            start = (
+                "2026-12-03T11:15:00+00:00"
+                if scenario == "model_proposes_inside_window"
+                else overlap
+            )
+            expected_end = (datetime.fromisoformat(start) + timedelta(minutes=30)).isoformat()
         if scenario == "confirm":
             assert first is second is None
             assert "Длительность — 180 мин" in driver.transport.sent[-1].message.text
