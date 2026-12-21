@@ -457,10 +457,12 @@ class SharedMeetingFlow:
             for side in (left, right)
         ]
         minimum = max(minimum_duration(item) for item in preferences)
+        shorter, longer = sorted(preferred)
+        midpoint = (shorter + longer + 1) // 2
         lengths = (
             (minutes,)
             if minutes is not None
-            else tuple(dict.fromkeys((*preferred, min(*preferred, *limits), minimum)))
+            else tuple(dict.fromkeys((midpoint, longer, shorter, min(longer, *limits), minimum)))
         )
         owners = (request.initiator, request.counterpart)
         required = {
@@ -475,6 +477,9 @@ class SharedMeetingFlow:
             own_session, peer_session = (session for _, session in self._booking_keys(request))
         for length in lengths:
             if length < minimum:
+                continue
+            # Try shorter fallbacks only when no duration in the preferred range fits.
+            if minutes is None and length < shorter and options:
                 continue
             own, peer = await asyncio.gather(
                 self._compile(left, now, length, own_session),
@@ -502,9 +507,9 @@ class SharedMeetingFlow:
             return [option for _, option in options]
         options.sort(
             key=lambda item: (
-                sum(abs(item[0] - value) for value in preferred),
                 -min(item[1].scores),
                 -sum(item[1].scores),
+                abs(item[0] - midpoint),
             )
         )
         index = 0
@@ -515,6 +520,7 @@ class SharedMeetingFlow:
                         {
                             "meeting_title": request.title,
                             "preferred_minutes": preferred,
+                            "minimum_minutes": minimum,
                             "options": [
                                 {
                                     "id": index,
