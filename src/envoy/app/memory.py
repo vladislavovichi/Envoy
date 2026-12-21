@@ -155,9 +155,10 @@ class InMemoryScheduler:
     def __init__(self) -> None:
         self._jobs: dict[str, Job] = {}
         self._done: set[str] = set()
+        self._failed: dict[str, Job] = {}
 
     async def schedule(self, job: Job) -> None:
-        if job.key not in self._jobs and job.key not in self._done:
+        if job.key not in self._jobs and job.key not in self._done and job.key not in self._failed:
             self._jobs[job.key] = job
 
     async def update_payload(self, job: Job) -> None:
@@ -166,6 +167,7 @@ class InMemoryScheduler:
 
     async def cancel(self, key: str) -> None:
         self._jobs.pop(key, None)
+        self._failed.pop(key, None)
 
     async def set_paused(self, key: str, paused: bool) -> None:
         if (job := self._jobs.get(key)) is not None:
@@ -173,9 +175,30 @@ class InMemoryScheduler:
 
     async def due(self, now: datetime) -> list[Job]:
         return sorted(
-            (job for job in self._jobs.values() if not job.paused and job.run_at <= now),
-            key=lambda job: (job.run_at, job.key),
-        )
+            (job for job in self._jobs.values() if not job.paused and job.eligible_at <= now),
+            key=lambda job: (job.eligible_at, job.key),
+        )[:32]
+
+    async def fail(self, job: Job, error: str, retry_at: datetime | None) -> None:
+        current = self._jobs.get(job.key)
+        if current is None or current.attempts != job.attempts:
+            return
+        failed = replace(current, attempts=current.attempts + 1, retry_at=retry_at, failure=error)
+        if retry_at is None:
+            self._failed[job.key] = failed
+            del self._jobs[job.key]
+        else:
+            self._jobs[job.key] = failed
+
+    async def failed(self) -> list[Job]:
+        return sorted(self._failed.values(), key=lambda job: (job.run_at, job.key))[:32]
+
+    async def replay(self, key: str) -> bool:
+        job = self._failed.pop(key, None)
+        if job is None:
+            return False
+        self._jobs[key] = replace(job, attempts=0, retry_at=None, failure=None)
+        return True
 
     async def complete(self, key: str) -> None:
         self._jobs.pop(key, None)

@@ -525,6 +525,9 @@ def _job(row: ScheduledJobRow) -> Job:
         run_at=row.run_at,
         payload=MappingProxyType(dict(row.payload)),
         paused=row.status == "paused",
+        attempts=row.attempts,
+        retry_at=row.retry_at,
+        failure=row.failure,
     )
 
 
@@ -560,7 +563,8 @@ class PgScheduler:
         async with self._sessions.begin() as db:
             await db.execute(
                 delete(ScheduledJobRow).where(
-                    ScheduledJobRow.key == key, ScheduledJobRow.status.in_(("pending", "paused"))
+                    ScheduledJobRow.key == key,
+                    ScheduledJobRow.status.in_(("pending", "paused", "failed")),
                 )
             )
 
@@ -569,19 +573,58 @@ class PgScheduler:
             await db.execute(
                 update(ScheduledJobRow)
                 .where(
-                    ScheduledJobRow.key == key, ScheduledJobRow.status.in_(("pending", "paused"))
+                    ScheduledJobRow.key == key,
+                    ScheduledJobRow.status.in_(("pending", "paused")),
                 )
                 .values(status="paused" if paused else "pending")
             )
 
     async def due(self, now: datetime) -> list[Job]:
+        eligible_at = func.coalesce(ScheduledJobRow.retry_at, ScheduledJobRow.run_at)
         async with self._sessions() as db:
             rows = await db.scalars(
                 select(ScheduledJobRow)
-                .where(ScheduledJobRow.status == "pending", ScheduledJobRow.run_at <= now)
-                .order_by(ScheduledJobRow.run_at, ScheduledJobRow.key)
+                .where(ScheduledJobRow.status == "pending", eligible_at <= now)
+                .order_by(eligible_at, ScheduledJobRow.key)
+                .limit(32)
             )
             return [_job(row) for row in rows]
+
+    async def fail(self, job: Job, error: str, retry_at: datetime | None) -> None:
+        statement = update(ScheduledJobRow).where(
+            ScheduledJobRow.key == job.key,
+            ScheduledJobRow.status.in_(("pending", "paused")),
+            ScheduledJobRow.attempts == job.attempts,
+        )
+        async with self._sessions.begin() as db:
+            await db.execute(
+                statement.values(
+                    attempts=job.attempts + 1,
+                    failure=error,
+                    retry_at=retry_at,
+                    status="failed" if retry_at is None else ScheduledJobRow.status,
+                )
+            )
+
+    async def failed(self) -> list[Job]:
+        async with self._sessions() as db:
+            rows = await db.scalars(
+                select(ScheduledJobRow)
+                .where(ScheduledJobRow.status == "failed")
+                .order_by(ScheduledJobRow.run_at, ScheduledJobRow.key)
+                .limit(32)
+            )
+            return [_job(row) for row in rows]
+
+    async def replay(self, key: str) -> bool:
+        async with self._sessions.begin() as db:
+            found = await db.scalar(
+                update(ScheduledJobRow)
+                .where(ScheduledJobRow.key == key, ScheduledJobRow.status == "failed")
+                .values(status="pending", attempts=0, retry_at=None, failure=None)
+                .returning(ScheduledJobRow.key)
+            )
+            return found is not None
 
     async def complete(self, key: str) -> None:
         async with self._sessions.begin() as db:
