@@ -1,36 +1,10 @@
+import { activeResponse, meetingsResponse, object, preferencesResponse } from "./api-validation";
 import type { SigningChallenge } from "./crypto";
 
-export interface Meeting {
-  id: string;
-  title?: string;
-  start: string;
-  end: string | null;
-  place: string | null;
-  chat_id: number;
-  username?: string;
-  first_name?: string;
-  reminder: string | null;
-  reminder_available: boolean;
-}
-
-export interface ActiveStatus {
-  enrolled: boolean;
-  owner_key?: string | null;
-  recovery_key?: string | null;
-  mandate: { id: string; version: number; attestation: string; expires_at?: string; body: Record<string, unknown> } | null;
-  previous_schedule?: Record<string, unknown> | null;
-  delegation: { mandate_id: string; version: number; expires_at: string } | null;
-}
-
-export interface MeetingPreferences {
-  auto_meeting_title: boolean;
-  confirm_before_agreeing: boolean;
-  private_calendar: boolean;
-  keep_across_weeks: boolean;
-  default_duration_minutes: number;
-  minimum_duration_minutes: number;
-  confirmation_timeout_minutes: number;
-}
+type MeetingResponse = ReturnType<typeof meetingsResponse>;
+export type Meeting = MeetingResponse["meetings"][number];
+export type ActiveStatus = ReturnType<typeof activeResponse>;
+export type MeetingPreferences = ReturnType<typeof preferencesResponse>;
 
 export interface CalendarStatus {
   connected: boolean;
@@ -119,13 +93,16 @@ export class ApiClient {
     });
   }
 
-  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  private async response(path: string, init: RequestInit): Promise<unknown> {
     const response = await this.send(path, init);
     const json: unknown = await response.json().catch(() => null);
-    const body = json !== null && typeof json === "object" && !Array.isArray(json)
-      ? json as Record<string, unknown>
-      : null;
+    const body = object(json) ? json : null;
     if (!response.ok) throw new ApiError(response.status, String(body?.error ?? response.statusText));
+    return body;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const body = await this.response(path, init);
     if (body === null) throw new TypeError("Invalid Envoy API response");
     return body as T;
   }
@@ -134,8 +111,8 @@ export class ApiClient {
     return this.request("/miniapp/admin/grafana/login", { method: "POST", cache: "no-store" });
   }
 
-  meetings(): Promise<{ meetings: Meeting[]; timezone: string }> {
-    return this.request("/miniapp/meetings", { cache: "no-store" });
+  async meetings(): Promise<MeetingResponse> {
+    return meetingsResponse(await this.response("/miniapp/meetings", { cache: "no-store" }));
   }
 
   cancelMeeting(id: string): Promise<{ canceled: boolean }> {
@@ -148,14 +125,14 @@ export class ApiClient {
     });
   }
 
-  meetingPreferences(): Promise<MeetingPreferences> {
-    return this.request("/miniapp/meeting-preferences", { cache: "no-store" });
+  async meetingPreferences(): Promise<MeetingPreferences> {
+    return preferencesResponse(await this.response("/miniapp/meeting-preferences", { cache: "no-store" }));
   }
 
-  updateMeetingPreferences(changes: Partial<MeetingPreferences>): Promise<MeetingPreferences> {
-    return this.request("/miniapp/meeting-preferences", {
+  async updateMeetingPreferences(changes: Partial<MeetingPreferences>): Promise<MeetingPreferences> {
+    return preferencesResponse(await this.response("/miniapp/meeting-preferences", {
       method: "PATCH", body: JSON.stringify(changes), keepalive: true,
-    });
+    }));
   }
 
   adminSettings(): Promise<AdminSettings> {
@@ -232,8 +209,8 @@ export class ApiClient {
     return this.request("/miniapp/mandates/schema");
   }
 
-  active(): Promise<ActiveStatus> {
-    return this.request("/miniapp/mandates/active", { cache: "no-store" });
+  async active(): Promise<ActiveStatus> {
+    return activeResponse(await this.response("/miniapp/mandates/active", { cache: "no-store" }));
   }
 
   challenge(purpose: SigningChallenge["purpose"], params: Record<string, unknown>): Promise<SigningChallenge> {

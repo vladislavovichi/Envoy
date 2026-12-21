@@ -195,7 +195,7 @@ describe("owner signing", () => {
 
   it("binds cancellation to the displayed mandate and waits for confirmation", async () => {
     const { server, app } = build();
-    server.active.mandate = { id: "displayed", version: 3, attestation: "platform", body: {} };
+    server.active.mandate = { id: "displayed", version: 3, attestation: "platform", body: vectors.meeting_deposit.mandate };
     const displayed = (await app.init()).mandate!;
     server.active.mandate = { ...server.active.mandate, id: "new", version: 4 };
     await app.approve(await app.prepareEnroll());
