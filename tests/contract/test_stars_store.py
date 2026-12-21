@@ -48,3 +48,17 @@ async def test_only_one_settlement_can_claim_a_paid_charge(store) -> None:
     assert sum(results) == 1
     current = await store.charge(paid.id)
     assert current == replace(paid, state="captured" if results[0] else "refunding")
+
+
+async def test_a_telegram_charge_id_can_only_bind_one_invoice(store) -> None:
+    first = StarsCharge("first", 7, 50, "pending")
+    second = StarsCharge("second", 7, 50, "pending")
+    for charge in (first, second):
+        assert await store.insert_charge(charge)
+    assert await store.replace_charge(
+        first, replace(first, state="paid", telegram_charge_id="same")
+    )
+    assert not await store.replace_charge(
+        second, replace(second, state="paid", telegram_charge_id="same")
+    )
+    assert await store.charge(second.id) == second

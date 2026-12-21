@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from hashlib import sha256
 
 import pytest
@@ -10,9 +11,10 @@ from envoy.payments.ports import (
     InvalidCharge,
     Purpose,
     UnsupportedOperation,
+    charge_id_for,
 )
 from envoy.payments.stars import GIFT_TEXT, PreCheckout, StarsGiftCompensator
-from envoy.payments.stars_api import StarsUnavailable
+from envoy.payments.stars_api import StarsRejected, StarsUnavailable
 from tests.support.stars import STARS_NOW, stars_harness
 
 PURPOSE = Purpose("Залог за бронирование", GIFT_WARNING, "digital_service")
@@ -201,8 +203,11 @@ async def test_a_rejected_gift_is_reported_as_failed_and_not_retried(stars) -> N
 
 async def test_a_refused_invoice_makes_the_charge_invalid(stars) -> None:
     stars.server.fail_next("sendInvoice", 403)
-    with pytest.raises(InvalidCharge):
-        await charge(stars)
+    for _ in range(2):
+        with pytest.raises(InvalidCharge):
+            await charge(stars)
+    assert await stars.provider.get_status(charge_id_for(key("a"))) is ChargeStatus.absent
+    assert [call.method for call in stars.server.calls].count("sendInvoice") == 1
 
 
 async def test_status_is_unknown_while_transactions_cannot_be_read(stars) -> None:
@@ -345,3 +350,116 @@ async def test_a_lost_invoice_response_reconciles_using_the_payment_payload(star
     stars.server.pay_invoice(charge_id)
     assert await stars.provider.get_status(charge_id) is ChargeStatus.paid
     assert [call.method for call in stars.server.calls].count("sendInvoice") == 1
+
+
+@pytest.mark.parametrize("winner", ["refund", "capture"])
+async def test_a_stale_refund_claim_respects_the_winning_settlement(
+    stars, monkeypatch, winner
+) -> None:
+    charge_id = await charge(stars)
+    await stars.pay(charge_id)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    replace_charge = stars.store.replace_charge
+
+    async def hold_first_claim(before, after):
+        if after.state == "refunding" and not entered.is_set():
+            entered.set()
+            await release.wait()
+        return await replace_charge(before, after)
+
+    monkeypatch.setattr(stars.store, "replace_charge", hold_first_claim)
+    first = asyncio.create_task(stars.provider.refund(key("first"), charge_id))
+    try:
+        async with asyncio.timeout(5):
+            await entered.wait()
+            status = await getattr(stars.provider, winner)(key("winner"), charge_id)
+            assert status is (
+                ChargeStatus.refunded if winner == "refund" else ChargeStatus.captured
+            )
+    finally:
+        release.set()
+        if winner == "capture":
+            with pytest.raises(InvalidCharge, match="captured"):
+                await first
+        else:
+            assert await first is ChargeStatus.refunded
+    assert [call.method for call in stars.server.calls].count("refundStarPayment") == (
+        winner == "refund"
+    )
+
+
+async def test_stale_invoice_rejection_cannot_overwrite_a_payment_update(
+    stars, monkeypatch
+) -> None:
+    charge_id = charge_id_for(key("a"))
+
+    async def late_rejection(chat_id, title, description, payload, amount):
+        first, second = await asyncio.gather(
+            *[
+                stars.provider.record_payment(payload, chat_id, "payment", amount, STARS_NOW)
+                for _ in range(2)
+            ]
+        )
+        assert first == second
+        assert first is not None
+        raise StarsRejected("late response")
+
+    original = stars.store.replace_charge
+    payment_attempts = 0
+    both_attempts = asyncio.Event()
+
+    async def concurrent_payment(before, after):
+        nonlocal payment_attempts
+        if after.state == "paid":
+            payment_attempts += 1
+            if payment_attempts == 2:
+                both_attempts.set()
+            else:
+                await both_attempts.wait()
+        return await original(before, after)
+
+    monkeypatch.setattr(stars.adapter, "send_invoice", late_rejection)
+    monkeypatch.setattr(stars.store, "replace_charge", concurrent_payment)
+    async with asyncio.timeout(5):
+        assert await charge(stars) == charge_id
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.paid
+
+
+async def test_a_refund_update_during_the_local_claim_is_idempotent(stars, monkeypatch) -> None:
+    charge_id = await charge(stars)
+    await stars.pay(charge_id)
+    charge_row = await stars.store.charge(charge_id)
+    assert charge_row is not None
+    telegram_id = charge_row.telegram_charge_id
+    assert telegram_id is not None
+    original = stars.store.replace_charge
+    notified = None
+
+    async def racing_claim(before, after):
+        nonlocal notified
+        if before.state == "paid" and after.state == "refunded":
+            await original(before, replace(before, state="refunding"))
+            notified = True
+            return False
+        return await original(before, after)
+
+    monkeypatch.setattr(stars.store, "replace_charge", racing_claim)
+    event = await stars.provider.record_refund(charge_id, telegram_id, 50, STARS_NOW)
+    assert notified
+    assert event is not None
+    assert await stars.provider.record_refund(charge_id, telegram_id, 50, STARS_NOW) == event
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.refunded
+
+
+async def test_concurrent_compensation_claims_send_one_gift(stars) -> None:
+    stars.server.gifts = [gift("gift", 25)]
+    handler = compensator(stars)
+    one, two = await asyncio.gather(
+        handler.compensate(key("same"), 77, 50),
+        handler.compensate(key("same"), 77, 50),
+    )
+    assert {one.status, two.status} <= {"sent", "unknown"}
+    assert len(stars.server.sent_gifts) == 1
+    with pytest.raises(InvalidCharge, match="another recipient"):
+        await handler.compensate(key("same"), 78, 50)
