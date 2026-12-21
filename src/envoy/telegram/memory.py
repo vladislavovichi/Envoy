@@ -55,7 +55,11 @@ class FakeTransport:
         self.descriptions: list[str] = []
         self.guest_answers: list[tuple[str, dict[str, Any]]] = []
         self.inline_answers: list[tuple[str, list[dict[str, Any]]]] = []
+        self.paused_business_chats: set[tuple[str, int]] = set()
         self._username = username
+
+    async def send_business_typing(self, connection_id: str, chat_id: int) -> bool:
+        return (connection_id, chat_id) not in self.paused_business_chats
 
     def _next_message(self, chat_id: int, text: str) -> SentMessage:
         message = SentMessage(len(self.messages) + 1, chat_id, text)

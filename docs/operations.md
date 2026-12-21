@@ -62,6 +62,16 @@ envoy logs caila
 {job="envoy", service_name="app"} | json | trace_id="нужный-id"
 ```
 
+Чтобы проследить команду `/envoy`, найдите её `update_id` в Grafana. По тому же ID можно найти решение фоновой задачи о выборе режима.
+
+| Событие | Что искать |
+| --- | --- |
+| `update_processed` | `outcome` показывает результат обработки обновления, `duration_ms` — время обработки. Результат `handled` сам по себе не подтверждает отправку сообщения. |
+| `business_message_routed` | `step` показывает выбранное действие. При `outcome=ignored` поле `reason` объясняет, почему бот не отвечает. |
+| `meeting_route_selected`, `shared_meeting_fallback` | `route` показывает режим `bot_bot` или `bot_human`. `peer_chat_unavailable` означает, что Telegram не принял действие через подключение собеседника в этом чате. |
+| `shared_meeting_next_step` | `step=review` означает ожидание данных или подтверждений. `approvals_remaining` и `title_required` показывают, чего не хватает. `step=confirm` означает, что запланировано подтверждение встречи. |
+| `negotiation_delivery`, `shared_meeting_confirmation_delivery` | `outcome` показывает результат отправки. `message_id` появляется, когда известен ID отправленного сообщения. |
+
 Для вызовов модели используйте `{job="envoy", service_name="app"} | json | event="model_exchange"`. Данные длительных фоновых действий могут потребовать поиска по `session_id`. Запросы, строки которых превышают лимит Loki в 256 КБ, доступны через `envoy caila export`.
 
 ### Grafana при установке CLI

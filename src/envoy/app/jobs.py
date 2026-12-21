@@ -34,8 +34,10 @@ class ScheduledJobs:
                 )
                 failure = type(error).__name__[:100]
                 await self._scheduler.fail(job, failure, retry_at)
-                logger.warning(
+                logger.exception(
                     "job_failed",
+                    key=job.key,
+                    session_id=str(job.session),
                     kind=job.kind,
                     attempts=attempts,
                     error=failure,

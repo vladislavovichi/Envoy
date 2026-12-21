@@ -165,6 +165,18 @@ class AiogramAdapter:
         except KeyError, TypeError, ValueError, AttributeError:
             return None
 
+    async def send_business_typing(self, connection_id: str, chat_id: int) -> bool:
+        try:
+            result = await self.call_raw(
+                "sendChatAction",
+                business_connection_id=connection_id,
+                chat_id=chat_id,
+                action="typing",
+            )
+        except BotApiError:
+            return False
+        return result is True
+
     @staticmethod
     def _markup(reply_markup: ReplyMarkup) -> dict[str, Any]:
         rows = []
