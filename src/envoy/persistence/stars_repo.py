@@ -1,10 +1,19 @@
 from dataclasses import asdict
+from typing import Literal
 
 from pydantic import TypeAdapter
+from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from envoy.payments.stars import GiftIntent, GiftState, StarsCharge, StarsChargeState
+from envoy.payments.stars import (
+    GiftIntent,
+    GiftState,
+    StarsCharge,
+    StarsChargeState,
+    valid_transition,
+)
 from envoy.persistence.models import StarsChargeRow, StarsGiftRow
 
 type Sessions = async_sessionmaker[AsyncSession]
@@ -30,13 +39,31 @@ class PgStarsStore:
                 row.telegram_charge_id,
             )
 
-    async def save_charge(self, charge: StarsCharge) -> None:
-        values = asdict(charge)
-        statement = insert(StarsChargeRow).values(**values)
+    async def insert_charge(self, charge: StarsCharge) -> bool:
+        statement = insert(StarsChargeRow).values(**asdict(charge)).on_conflict_do_nothing()
         async with self._sessions.begin() as db:
-            await db.execute(
-                statement.on_conflict_do_update(index_elements=[StarsChargeRow.id], set_=values)
+            return await db.scalar(statement.returning(StarsChargeRow.id)) is not None
+
+    async def replace_charge(self, before: StarsCharge, after: StarsCharge) -> bool:
+        if not valid_transition(before, after):
+            return False
+        statement = (
+            update(StarsChargeRow)
+            .where(
+                StarsChargeRow.id == before.id,
+                StarsChargeRow.payer == before.payer,
+                StarsChargeRow.amount == before.amount,
+                StarsChargeRow.state == before.state,
+                StarsChargeRow.telegram_charge_id.is_not_distinct_from(before.telegram_charge_id),
             )
+            .values(state=after.state, telegram_charge_id=after.telegram_charge_id)
+            .returning(StarsChargeRow.id)
+        )
+        try:
+            async with self._sessions.begin() as db:
+                return await db.scalar(statement) is not None
+        except IntegrityError:
+            return False
 
     async def gift(self, key: str) -> GiftIntent | None:
         async with self._sessions() as db:
@@ -52,10 +79,15 @@ class PgStarsStore:
                 row.at,
             )
 
-    async def save_gift(self, intent: GiftIntent) -> None:
-        values = asdict(intent)
-        statement = insert(StarsGiftRow).values(**values)
+    async def insert_gift(self, intent: GiftIntent) -> bool:
+        statement = insert(StarsGiftRow).values(**asdict(intent)).on_conflict_do_nothing()
+        async with self._sessions.begin() as db:
+            return await db.scalar(statement.returning(StarsGiftRow.key)) is not None
+
+    async def finish_gift(self, key: str, state: Literal["sent", "failed"]) -> None:
         async with self._sessions.begin() as db:
             await db.execute(
-                statement.on_conflict_do_update(index_elements=[StarsGiftRow.key], set_=values)
+                update(StarsGiftRow)
+                .where(StarsGiftRow.key == key, StarsGiftRow.state == "sending")
+                .values(state=state)
             )

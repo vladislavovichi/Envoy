@@ -171,21 +171,24 @@ async def test_repeating_a_compensation_sends_one_gift(stars) -> None:
     assert len(stars.server.sent_gifts) == 1
 
 
-async def test_a_lost_response_is_resolved_from_the_transactions(stars) -> None:
+async def test_one_gift_transaction_cannot_resolve_two_lost_responses(stars) -> None:
     stars.server.gifts = [gift("50", 50)]
     stars.server.lose_next("sendGift")
     assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "unknown"
-    assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "sent"
+    stars.server.fail_next("sendGift", 500)
+    assert (await compensator(stars).compensate(key("other"), 77, 60)).status == "unknown"
+    for intent in ("c", "other"):
+        assert (await compensator(stars).compensate(key(intent), 77, 60)).status == "unknown"
     assert len(stars.server.sent_gifts) == 1
 
 
-async def test_an_unsent_gift_is_sent_on_the_retry(stars) -> None:
+async def test_an_inconclusive_gift_response_does_not_trigger_a_second_send(stars) -> None:
     stars.server.gifts = [gift("50", 50)]
     stars.server.fail_next("sendGift", 500)
     assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "unknown"
     assert stars.server.sent_gifts == []
-    assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "sent"
-    assert len(stars.server.sent_gifts) == 1
+    assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "unknown"
+    assert len(sent_gifts(stars)) == 1
 
 
 async def test_a_rejected_gift_is_reported_as_failed_and_not_retried(stars) -> None:
@@ -226,7 +229,7 @@ async def test_a_failed_refund_stays_unresolved(stars, code: int, expected: Char
     await stars.pay(charge_id)
     stars.server.fail_next("refundStarPayment", code)
     assert await stars.provider.refund(key("r"), charge_id) is expected
-    assert await stars.provider.get_status(charge_id) is ChargeStatus.paid
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.unknown
 
 
 async def test_an_already_refunded_payment_counts_as_refunded(stars) -> None:
@@ -270,3 +273,75 @@ async def test_an_unreadable_gift_catalogue_is_retried(stars, code: int) -> None
     stars.server.fail_next("getAvailableGifts", code)
     assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "unknown"
     assert (await compensator(stars).compensate(key("c"), 77, 60)).status == "sent"
+
+
+async def test_capture_cannot_win_while_refund_is_in_flight(stars, monkeypatch) -> None:
+    charge_id = await charge(stars)
+    await stars.pay(charge_id)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    refund = stars.adapter.refund_star_payment
+
+    async def blocked_refund(user_id, telegram_id):
+        started.set()
+        await release.wait()
+        await refund(user_id, telegram_id)
+
+    monkeypatch.setattr(stars.adapter, "refund_star_payment", blocked_refund)
+    async with asyncio.TaskGroup() as tasks:
+        first = tasks.create_task(stars.provider.refund(key("r"), charge_id))
+        try:
+            async with asyncio.timeout(5):
+                await started.wait()
+                with pytest.raises(InvalidCharge, match="refunding"):
+                    await stars.provider.capture(key("c"), charge_id)
+                assert await stars.provider.refund(key("r"), charge_id) is ChargeStatus.unknown
+        finally:
+            release.set()
+    assert first.result() is ChargeStatus.refunded
+
+
+async def test_concurrent_invoice_requests_only_send_once(stars) -> None:
+    first, second = await asyncio.gather(
+        stars.provider.create_charge(key("same"), 42, 50, PURPOSE),
+        stars.provider.create_charge(key("same"), 42, 50, PURPOSE),
+    )
+    assert first.id == second.id
+    assert {first.status, second.status} <= {ChargeStatus.pending, ChargeStatus.unknown}
+    assert [call.method for call in stars.server.calls].count("sendInvoice") == 1
+
+
+async def test_stale_reconciliation_cannot_overwrite_capture(stars, monkeypatch) -> None:
+    charge_id = await charge(stars)
+    await stars.pay(charge_id)
+    transactions = stars.adapter.star_transactions
+
+    async def stale_snapshot(offset, limit):
+        rows = await transactions(offset, limit)
+        assert await stars.provider.capture(key("capture"), charge_id) is ChargeStatus.captured
+        return rows
+
+    monkeypatch.setattr(stars.adapter, "star_transactions", stale_snapshot)
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.captured
+
+
+async def test_lost_refund_response_reconciles_using_the_charge_id(stars) -> None:
+    charge_id = await charge(stars)
+    await stars.pay(charge_id)
+    stars.server.lose_next("refundStarPayment")
+    assert await stars.provider.refund(key("refund"), charge_id) is ChargeStatus.unknown
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.refunded
+    assert await stars.provider.refund(key("refund"), charge_id) is ChargeStatus.refunded
+    assert [call.method for call in stars.server.calls].count("refundStarPayment") == 1
+
+
+async def test_a_lost_invoice_response_reconciles_using_the_payment_payload(stars) -> None:
+    stars.server.lose_next("sendInvoice")
+    charge_id = await charge(stars)
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.unknown
+    assert (
+        await stars.provider.create_charge(key("a"), 42, 50, PURPOSE)
+    ).status is ChargeStatus.unknown
+    stars.server.pay_invoice(charge_id)
+    assert await stars.provider.get_status(charge_id) is ChargeStatus.paid
+    assert [call.method for call in stars.server.calls].count("sendInvoice") == 1
