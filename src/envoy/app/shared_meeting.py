@@ -58,7 +58,7 @@ from envoy.llm.translator import LlmTranslator
 from envoy.locale import tr
 from envoy.mandate.compiler import CompiledMandate, compile_mandate
 from envoy.mandate.ports import StoredMandate
-from envoy.mandate.schema import DatetimeIssue, PlaceIssue
+from envoy.mandate.schema import DatetimeIssue, Issue, PlaceIssue
 from envoy.security.authorizer import Action, Allow, AuthContext, Authorizer, Escalate
 from envoy.telegram.ports import BusinessChatActivity, CallbackAnswerer, SendRejected
 
@@ -82,6 +82,47 @@ def pair_id(user_id: int, chat_id: int) -> SessionId:
     return session_id_for("shared-meeting", first, second)
 
 
+def _time_windows(stored: StoredMandate) -> dict[datetime, datetime | None]:
+    return next(
+        issue.end_times()
+        for issue in stored.mandate.issues
+        if isinstance(issue, DatetimeIssue) and issue.id == "time"
+    )
+
+
+def _places(issues: tuple[Issue, ...]) -> tuple[str, ...]:
+    return next(issue.choices for issue in issues if isinstance(issue, PlaceIssue))
+
+
+def _with_place(offer: Offer, place: str) -> Offer:
+    if offer.values.get("place") == place:
+        return offer
+    return Offer(values={**offer.values, "place": place})
+
+
+def _matching_place(place: str, choices: tuple[str, ...]) -> str | None:
+    if place in choices:
+        return place
+    key = place_key(place)
+    return next((label for label in choices if place_key(label) == key), None)
+
+
+def _required_confirmations(
+    authorizer: Authorizer, left: AuthContext, right: AuthContext, own: Offer, peer: Offer
+) -> tuple[int, ...] | None:
+    required = []
+    for owner, context, offer in (
+        (right.counterpart_id, left, own),
+        (left.counterpart_id, right, peer),
+    ):
+        verdict = authorizer.authorize(Action("accept_offer", offer), context)
+        if verdict == Escalate("confirm_action"):
+            required.append(owner)
+        elif not isinstance(verdict, Allow):
+            return None
+    return tuple(required)
+
+
 def _common_offer(
     left: AuthContext,
     right: AuthContext,
@@ -94,6 +135,13 @@ def _common_offer(
     own, peer = left.mandate, right.mandate
     own_values, peer_values = own.utility.table(), peer.utility.table()
     own_mask, peer_mask = own.constraints.mask().ravel(), peer.constraints.mask()
+    peer_places = _places(peer.grid.issues)
+    exact_places = set(peer_places)
+    peer_labels = {place_key(label): label for label in reversed(peer_places)}
+    aliases = {
+        label: label if label in exact_places else peer_labels.get(place_key(label))
+        for label in _places(own.grid.issues)
+    }
     best: list[tuple[tuple[int, float, float], SharedOption]] = []
     reference = agreement.terms() if agreement else None
     rejected_times = set(agreement.rejected_times) if agreement else set()
@@ -109,7 +157,10 @@ def _common_offer(
             and place_key(place) in rejected_places
         ):
             continue
-        index = peer.grid.index_of(offer)
+        if not isinstance(place, str) or (label := aliases[place]) is None:
+            continue
+        peer_offer = _with_place(offer, label)
+        index = peer.grid.index_of(peer_offer)
         if index is None or not peer_mask[index]:
             continue
         own_gain = float(own_values.flat[i]) - own.reservation
@@ -128,19 +179,8 @@ def _common_offer(
         )
         if same_start is not None and score <= best[same_start][0]:
             continue
-        action = Action("accept_offer", offer=offer)
-        verdicts = tuple(authorizer.authorize(action, side) for side in (left, right))
-        if all(
-            isinstance(verdict, Allow) or verdict == Escalate("confirm_action")
-            for verdict in verdicts
-        ):
-            required = tuple(
-                owner
-                for owner, verdict in zip(
-                    (right.counterpart_id, left.counterpart_id), verdicts, strict=True
-                )
-                if isinstance(verdict, Escalate)
-            )
+        required = _required_confirmations(authorizer, left, right, offer, peer_offer)
+        if required is not None:
             if same_start is not None:
                 best.pop(same_start)
             best.append((score, SharedOption(offer, (own_gain, peer_gain), required)))
@@ -412,9 +452,13 @@ class SharedMeetingFlow:
         now: datetime,
         minutes: int | None,
         session: SessionId | None = None,
+        *,
+        starts: tuple[datetime, ...] = (),
     ) -> CompiledMandate:
         mandate = (
-            stored.mandate if minutes is None else with_meeting_duration(stored.mandate, minutes)
+            stored.mandate
+            if minutes is None
+            else with_meeting_duration(stored.mandate, minutes, starts=starts)
         )
         return await with_calendar(
             self._calendar_links,
@@ -425,6 +469,96 @@ class SharedMeetingFlow:
             bookings=self._bookings,
             session=session,
             use_snapshot=session is None,
+        )
+
+    async def _propose_option(
+        self,
+        request: MeetingRequest,
+        left: StoredMandate,
+        right: StoredMandate,
+        now: datetime,
+        preferred: list[int],
+        minimum: int,
+    ) -> SharedOption | None:
+        maximum = max(minimum, *preferred)
+        windows = (_time_windows(left), _time_windows(right))
+        places = (_places(left.mandate.issues), _places(right.mandate.issues))
+        try:
+            async with asyncio.timeout(5):
+                proposal = await self._translator.propose_shared_meeting(
+                    {
+                        "meeting_title": request.title,
+                        "now": now.isoformat(),
+                        "minimum_minutes": minimum,
+                        "maximum_minutes": maximum,
+                        "participants": [
+                            {
+                                "preferred_minutes": minutes,
+                                "times": [
+                                    {
+                                        "start": start.isoformat(),
+                                        "end": end.isoformat() if end is not None else None,
+                                    }
+                                    for start, end in slots.items()
+                                    if (end or start) > now
+                                ],
+                                "places": labels,
+                            }
+                            for minutes, slots, labels in zip(
+                                preferred, windows, places, strict=True
+                            )
+                        ],
+                    }
+                )
+        except TimeoutError:
+            return None
+        if (
+            proposal is None
+            or proposal.start <= now
+            or not minimum <= proposal.duration_minutes <= maximum
+        ):
+            return None
+        if (own_place := _matching_place(proposal.place, places[0])) is None or (
+            peer_place := _matching_place(proposal.place, places[1])
+        ) is None:
+            return None
+        start, length = proposal.start, proposal.duration_minutes
+        duration = timedelta(minutes=length)
+        if not all(
+            any(
+                (
+                    begins <= start and end - start >= duration
+                    if end is not None
+                    else begins == start
+                )
+                for begins, end in slots.items()
+            )
+            for slots in windows
+        ):
+            return None
+        own, peer = await asyncio.gather(
+            self._compile(left, now, length, starts=(start,)),
+            self._compile(right, now, length, starts=(start,)),
+        )
+        offer = Offer(values={"time": start, "end": start + duration, "place": own_place})
+        peer_offer = _with_place(offer, peer_place)
+        view = SessionView(state=SessionState.NEGOTIATING, disclosed=True)
+        required = _required_confirmations(
+            self._steps.authorizer,
+            AuthContext(view, own, request.counterpart, now, True),
+            AuthContext(view, peer, request.initiator, now, True),
+            offer,
+            peer_offer,
+        )
+        if required is None:
+            return None
+        return SharedOption(
+            offer,
+            (
+                own.utility.value(offer) - own.reservation,
+                peer.utility.value(peer_offer) - peer.reservation,
+            ),
+            required,
         )
 
     async def _select(
@@ -443,18 +577,17 @@ class SharedMeetingFlow:
         preferred = [
             item.get("default_duration_minutes", DEFAULT_MEETING_MINUTES) for item in preferences
         ]
+        windows = (_time_windows(left), _time_windows(right))
         limits = [
             max(
                 (
                     (end - start) // timedelta(minutes=1)
-                    for issue in side.mandate.issues
-                    if isinstance(issue, DatetimeIssue) and issue.id == "time"
-                    for start, end in issue.end_times().items()
+                    for start, end in slots.items()
                     if end is not None
                 ),
                 default=max(preferred),
             )
-            for side in (left, right)
+            for slots in windows
         ]
         minimum = max(minimum_duration(item) for item in preferences)
         shorter, longer = sorted(preferred)
@@ -470,7 +603,36 @@ class SharedMeetingFlow:
             for owner, pref in zip(owners, preferences, strict=True)
             if pref.get("confirm_before_agreeing")
         }
+        if (
+            minutes is None
+            and not isinstance(request, MeetingAgreement)
+            and not any(
+                prefs.get("private_calendar")
+                or (side.mandate.privacy is not None and side.mandate.privacy.psi_slots)
+                for side, prefs in zip((left, right), preferences, strict=True)
+            )
+        ):
+            option = await self._propose_option(request, left, right, now, preferred, minimum)
+            if option is not None:
+                return [
+                    SharedOption(
+                        option.offer, option.scores, tuple(sorted(required.union(option.required)))
+                    )
+                ]
         view = SessionView(state=SessionState.NEGOTIATING, disclosed=True)
+        next_minute = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
+        starts = tuple(
+            sorted(start for start in windows[0].keys() | windows[1].keys() if start > now)
+        )
+        if all(
+            any(end is not None and start <= now < end for start, end in slots.items())
+            for slots in windows
+        ):
+            starts = (next_minute, *starts)
+        if isinstance(request, MeetingAgreement):
+            current = request.terms().values.get("time")
+            if isinstance(current, datetime) and current > now:
+                starts = (*starts, current)
         options: list[tuple[int, SharedOption]] = []
         own_session, peer_session = (None, None)
         if fresh and isinstance(request, MeetingAgreement):
@@ -482,8 +644,8 @@ class SharedMeetingFlow:
             if minutes is None and length < shorter and options:
                 continue
             own, peer = await asyncio.gather(
-                self._compile(left, now, length, own_session),
-                self._compile(right, now, length, peer_session),
+                self._compile(left, now, length, own_session, starts=starts),
+                self._compile(right, now, length, peer_session, starts=starts),
             )
             for option in _common_offer(
                 AuthContext(view, own, request.counterpart, now, True),
@@ -512,31 +674,7 @@ class SharedMeetingFlow:
                 abs(item[0] - midpoint),
             )
         )
-        index = 0
-        if len(options) > 1:
-            try:
-                async with asyncio.timeout(2):
-                    choice = await self._translator.choose_shared_meeting(
-                        {
-                            "meeting_title": request.title,
-                            "preferred_minutes": preferred,
-                            "minimum_minutes": minimum,
-                            "options": [
-                                {
-                                    "id": index,
-                                    "duration_minutes": length,
-                                    "scores": option.scores,
-                                    "terms": option.offer.model_dump(mode="json")["values"],
-                                }
-                                for index, (length, option) in enumerate(options)
-                            ],
-                        }
-                    )
-            except TimeoutError:
-                choice = None
-            if choice is not None and 0 <= choice < len(options):
-                index = choice
-        return [options[index][1]]
+        return [options[0][1]]
 
     async def _advance(self, agreement: MeetingAgreement, *, transition: int | None = None) -> None:
         steps = self._steps
@@ -1065,17 +1203,27 @@ class SharedMeetingFlow:
             ):
                 return False
             session = session_id_for(connection.id, counterpart.owner_user_id, agreement.cause)
-            compiled = await self._compile(current, now, agreement.duration_minutes, session)
+            start, place = offer.values.get("time"), offer.values.get("place")
+            if not isinstance(start, datetime) or not isinstance(place, str):
+                return False
+            label = _matching_place(place, _places(current.mandate.issues))
+            if label is None:
+                return False
+            local_offer = _with_place(offer, label)
+            compiled = await self._compile(
+                current, now, agreement.duration_minutes, session, starts=(start,)
+            )
             context = AuthContext(
                 view,
                 compiled,
                 counterpart.owner_user_id,
                 now,
                 True,
-                approved=frozenset({offer.hash()}) if approved else frozenset(),
+                approved=frozenset({local_offer.hash()}) if approved else frozenset(),
             )
             if not isinstance(
-                self._steps.authorizer.authorize(Action("accept_offer", offer), context), Allow
+                self._steps.authorizer.authorize(Action("accept_offer", local_offer), context),
+                Allow,
             ):
                 return False
         return True
