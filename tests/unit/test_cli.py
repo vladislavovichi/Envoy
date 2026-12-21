@@ -6,6 +6,7 @@ from importlib.metadata import version
 from stat import S_IMODE
 
 import pytest
+import yaml
 from dotenv import dotenv_values
 from sqlalchemy import make_url
 from typer.testing import CliRunner
@@ -482,8 +483,11 @@ def test_grafana_lifecycle_uses_installation_logs_and_metrics(tmp_path, monkeypa
             assert env["ENVOY_LOKI_PORT"] == "13100"
             assert env["ENVOY_PROMETHEUS_PORT"] == "19091"
             if action[0] == "up":
-                assert env["ENVOY_BOT_METRICS_TARGET"] == "[::1]:19108"
-                assert env["ENVOY_CAILA_METRICS_TARGET"] == "[::1]:9109"
+                jobs = yaml.safe_load(env["ENVOY_PROMETHEUS_CONFIG_FILE"])["scrape_configs"]
+                assert [job["static_configs"] for job in jobs] == [
+                    [{"targets": ["[::1]:19108"]}],
+                    [{"targets": ["[::1]:9109"]}],
+                ]
             assert env["GRAFANA_ADMIN_PASSWORD"] == "example-grafana-password"
             assert env["GRAFANA_ROOT_URL"] == "http://localhost:8081/"
             assert env["GRAFANA_COOKIE_SECURE"] == "false"
