@@ -39,6 +39,11 @@ class MessageSender(Protocol):
 
 
 @runtime_checkable
+class BusinessChatActivity(Protocol):
+    async def send_business_typing(self, connection_id: str, chat_id: int) -> bool: ...
+
+
+@runtime_checkable
 class MessageEditor(Protocol):
     async def edit_message(
         self,

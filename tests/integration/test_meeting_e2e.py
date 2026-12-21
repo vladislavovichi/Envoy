@@ -449,6 +449,8 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
         "peer_connection_late",
         "expired_peer_chat",
         "unshared_chat",
+        "paused_peer",
+        "paused_at_confirmation",
         "confirm",
         "no_common",
         "auto_duration",
@@ -548,6 +550,7 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
         extra_end = "2026-12-03T17:00:00+00:00"
         reviewing = scenario in {
             "confirm",
+            "paused_at_confirmation",
             "counter_terms",
             "alternative_place",
             "occupied",
@@ -691,9 +694,12 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
                 )
             await driver.business(COUNTERPART, "Привет")
             await driver.feed(command)
-        elif scenario == "recent_peer_chat":
+        elif scenario in ("recent_peer_chat", "paused_peer"):
             await driver.feed(replace(mirror, text="Привет"))
             clock.advance(timedelta(minutes=1))
+            if scenario == "paused_peer":
+                driver.transport.paused_business_chats.add((peer_connection, OWNER))
+                await driver.business(COUNTERPART, "Привет")
             await driver.feed(command)
         elif scenario == "peer_connection_late":
             await driver.feed(command)
@@ -711,11 +717,35 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
 
         first = await stores.sessions.find_active(CONNECTION, COUNTERPART)
         second = await stores.sessions.find_active(peer_connection, OWNER)
-        if scenario in ("unshared_chat", "expired_peer_chat"):
+        if scenario == "paused_at_confirmation":
+            await driver.business(COUNTERPART, "Привет")
+            await card_click(OWNER, "Подтвердить")
+            await card_click(COUNTERPART, "Подтвердить")
+            driver.transport.paused_business_chats.add((peer_connection, OWNER))
+            await driver.app.runtime.run_due_jobs()
+            first = await stores.sessions.find_active(CONNECTION, COUNTERPART)
+            second = await stores.sessions.find_active(peer_connection, OWNER)
+        if scenario in (
+            "unshared_chat",
+            "expired_peer_chat",
+            "paused_peer",
+            "paused_at_confirmation",
+        ):
             assert first is not None
             assert first.shared_with is None
             assert second is None
             assert any("Когда и где" in text for text in driver.counterpart_texts())
+            if scenario == "paused_peer":
+                await driver.business(OWNER, "/stop")
+                driver.transport.paused_business_chats.remove((peer_connection, OWNER))
+                await driver.feed(replace(mirror, update_id=driver.next_id()))
+                await driver.feed(replace(command, update_id=driver.next_id()))
+                clock.advance(timedelta(seconds=4))
+                await driver.app.runtime.run_due_jobs()
+                await driver.app.runtime.run_due_jobs()
+                resumed = await stores.sessions.find_active(CONNECTION, COUNTERPART)
+                assert resumed is not None
+                assert resumed.shared_with is not None
             return
         if scenario in {"no_common", "minimum_duration"}:
             assert first is None

@@ -60,7 +60,7 @@ from envoy.mandate.compiler import CompiledMandate, compile_mandate
 from envoy.mandate.ports import StoredMandate
 from envoy.mandate.schema import DatetimeIssue, PlaceIssue
 from envoy.security.authorizer import Action, Allow, AuthContext, Authorizer, Escalate
-from envoy.telegram.ports import CallbackAnswerer, SendRejected
+from envoy.telegram.ports import BusinessChatActivity, CallbackAnswerer, SendRejected
 
 logger = structlog.get_logger()
 MIRROR_WAIT = timedelta(seconds=3)
@@ -179,6 +179,7 @@ class SharedMeetingFlow:
         self._preferences = preferences
         self._translator = translator
         self._answerer = answerer
+        self._chat_activity = answerer if isinstance(answerer, BusinessChatActivity) else None
         self.inputs = inputs
         self._cards = SharedMeetingCards(steps, connections, execution, miniapp_url)
 
@@ -285,16 +286,10 @@ class SharedMeetingFlow:
             request.counterpart, request.initiator, steps.clock.now() - REPLY_WINDOW
         )
         if peer is None:
-            logger.info("shared_meeting_fallback", sid=str(job.session), reason="peer_chat_unseen")
-            await self._sessions.open(
-                connection,
-                request.counterpart,
-                request.cause,
-                active_limit=request.active_limit,
-                title=request.title,
-            )
+            await self._open_human(connection, request, "no_recent_peer_chat")
             return
         if self._access is not None and not await self._access.allows(request.counterpart):
+            await self._open_human(connection, request, "peer_access_required")
             return
         left = await steps.mandates.active(owner_for_user(request.initiator))
         right = await steps.mandates.active(owner_for_user(request.counterpart))
@@ -321,6 +316,9 @@ class SharedMeetingFlow:
             request.counterpart, peer_limit
         ):
             await self._notice(connection, tr("shared_meeting.limit"))
+            return
+        if not await self._peer_can_reply(peer, request.initiator):
+            await self._open_human(connection, request, "peer_chat_unavailable")
             return
         now = steps.clock.now()
         try:
@@ -367,6 +365,29 @@ class SharedMeetingFlow:
             ),
         )
         await self._advance(agreement)
+
+    async def _peer_can_reply(self, connection: BusinessConnection, chat_id: int) -> bool:
+        return connection.can_reply and (
+            self._chat_activity is None
+            or await self._chat_activity.send_business_typing(connection.id, chat_id)
+        )
+
+    async def _open_human(
+        self, connection: BusinessConnection, request: MeetingRequest, reason: str
+    ) -> None:
+        logger.info(
+            "shared_meeting_fallback",
+            session_id=str(pair_id(request.initiator, request.counterpart)),
+            update_id=request.cause,
+            reason=reason,
+        )
+        await self._sessions.open(
+            connection,
+            request.counterpart,
+            request.cause,
+            active_limit=request.active_limit,
+            title=request.title,
+        )
 
     async def _compile(
         self,
@@ -852,6 +873,20 @@ class SharedMeetingFlow:
         first, second = self._booking_keys(agreement)
         left_record = await steps.sessions.get(first[1])
         right_record = await steps.sessions.get(second[1])
+        if left_record is not None and left_record.shared_with is None:
+            return
+        if (
+            left_record is None
+            and right_record is None
+            and left is not None
+            and left.can_reply
+            and steps.clock.now() < agreement.deadline
+            and (right is None or not await self._peer_can_reply(right, agreement.initiator))
+        ):
+            await self._release(agreement)
+            await self._cards.finish(agreement, tr("shared_meeting.closed"), notify=False)
+            await self._open_human(left, agreement, "peer_chat_unavailable_at_confirmation")
+            return
         if left is None or right is None or not left.can_reply or not right.can_reply:
             record = left_record or right_record
             if record is not None:
