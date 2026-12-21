@@ -1,4 +1,5 @@
 envoy.77-83-87-131.sslip.io {
+	encode zstd gzip
 	respond /miniapp/admin/grafana/redeem 404
 	reverse_proxy 127.0.0.1:8080
 }
