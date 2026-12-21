@@ -457,6 +457,13 @@ class SessionFlow:
                 missing=action.missing,
             )
             await steps.append(ctx, decided)
+            logger.info(
+                "negotiation_action_authorized",
+                session_id=str(ctx.record.id),
+                step=decided.kind,
+                outcome=decided.verdict,
+                reason=verdict.reason if isinstance(verdict, Deny | Escalate) else decided.reason,
+            )
             if isinstance(verdict, Deny):
                 logger.info("authorizer_denied", sid=str(ctx.record.id), reason=verdict.reason)
                 await steps.notify_owner(ctx.record, self._messages.owner_notice(verdict.reason))
@@ -514,6 +521,13 @@ class SessionFlow:
             return
         record = ctx.record
         if not await self._steps.window_open(record):
+            logger.info(
+                "negotiation_delivery",
+                session_id=str(record.id),
+                step=decided.kind,
+                outcome="parked",
+                reason="reply_window_closed",
+            )
             await self._park(ctx, decided.cause)
             return
         if self._passed(decided.offer):
@@ -542,6 +556,13 @@ class SessionFlow:
             f"{record.id}:counterpart:{decided.cause}",
             send,
             retry_rejected=True,
+        )
+        logger.info(
+            "negotiation_delivery",
+            session_id=str(record.id),
+            step=decided.kind,
+            outcome=result.state,
+            message_id=result.message_id or None,
         )
         if result.state == "rejected":
             await self._park(ctx, decided.cause)

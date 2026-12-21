@@ -186,9 +186,10 @@ class UpdateProcessor:
     def cancel_admissions(self, update: BusinessMessageUpdate) -> None:
         self._dialogs.cancel_admissions((update.connection_id, update.chat_id))
 
-    async def process(self, update: Update, admission: DialogAdmission | None = None) -> None:
+    async def process(self, update: Update, admission: DialogAdmission | None = None) -> str:
         with observe("telegram_update", update.kind) as result:
             result.outcome = await self._process(update, admission or self.admission(update))
+            return result.outcome
 
     @staticmethod
     def _log_drop(update: Update, result: Dropped) -> None:
@@ -205,8 +206,11 @@ class UpdateProcessor:
             return "handled"
         if isinstance(update, BotMessageUpdate):
             if self._agents is not None:
+                logger.info("update_dispatched", step="agent_protocol")
                 await self._agents.receive(update)
-            return "handled"
+                return "handled"
+            logger.info("update_dropped", reason="agent_protocol_disabled")
+            return "dropped"
         if await self._ledger.begin(update.update_id) == "done":
             return "duplicate"
         result = await self._inbound.check(update, defer_business_text=True)
@@ -218,6 +222,7 @@ class UpdateProcessor:
             return "dropped"
         allowed = await self._subscription_gate(result.update, result.sender)
         if allowed:
+            logger.info("update_dispatched", sender_class=result.sender)
             try:
                 await self._dispatch(result.update, result.sender, admission)
             except DialogStopped:
@@ -750,6 +755,7 @@ class UpdateProcessor:
         if sender in ("owner_in_business_chat", "personal_in_business_chat") and is_stop_command(
             update
         ):
+            logger.info("business_message_routed", step="stop_meeting")
             async with self._dialogs.stop(key):
                 group = pair_id(update.user_id, update.chat_id)
                 async with self._dialogs.stop(("shared-meeting", group.int)):
@@ -767,6 +773,7 @@ class UpdateProcessor:
                     first_name=update.chat_first_name,
                 )
                 if (update.text or "").lower().split(maxsplit=1)[:1] == ["/envoy"]:
+                    logger.info("business_message_routed", step="refresh_peer_reply_window")
                     return
             if (
                 sender in ("owner_in_business_chat", "personal_in_business_chat")
@@ -786,16 +793,37 @@ class UpdateProcessor:
                     await self._start_meeting(update, sender == "personal_in_business_chat")
                 return
             record = await self._sessions.find_active(update.connection_id, update.chat_id)
-            if record is None or record.shared_with is not None:
+            if record is None:
+                logger.info(
+                    "business_message_routed", outcome="ignored", reason="no_active_session"
+                )
+                return
+            if record.shared_with is not None:
+                logger.info(
+                    "business_message_routed",
+                    outcome="ignored",
+                    reason="shared_session",
+                    session_id=str(record.id),
+                )
                 return
             if self._invitations is not None:
                 route = await self._invitations.repo.route(record.id)
                 if route is not None and route.startswith(AGENT_PREFIX):
+                    logger.info(
+                        "business_message_routed",
+                        outcome="ignored",
+                        reason="agent_protocol_session",
+                        session_id=str(record.id),
+                    )
                     return
             if update.done_task_ids:
+                logger.info("business_message_routed", step="checklist", session_id=str(record.id))
                 await self._execution.on_tasks_done(record, update)
                 await self._sessions_flow.present(record)
             elif record.agreed_at is not None:
+                logger.info(
+                    "business_message_routed", step="flush_delivery", session_id=str(record.id)
+                )
                 await self._sessions_flow.flush_undelivered(record)
             else:
                 checked = await self._inbound.filter_text(update, sender)
@@ -803,6 +831,12 @@ class UpdateProcessor:
                     self._log_drop(update, checked)
                     return
                 assert isinstance(checked.update, BusinessMessageUpdate)
+                logger.info(
+                    "business_message_routed",
+                    step="interpret_reply",
+                    route="bot_human",
+                    session_id=str(record.id),
+                )
                 await self._sessions_flow.on_counterpart(record, checked.update)
 
     async def _start_meeting(self, update: BusinessMessageUpdate, limited: bool) -> None:
@@ -825,6 +859,7 @@ class UpdateProcessor:
                 ):
                     if await self._shared_meetings.defer(update, limit):
                         return
+            logger.info("meeting_route_selected", route="bot_human", reason="no_eligible_peer")
             await self._sessions_flow.on_owner_command(update, active_limit=limit)
 
     async def resume(self, record: SessionRecord) -> None:

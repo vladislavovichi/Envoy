@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, aclosing, nullcontext
 from datetime import datetime
 from hashlib import sha256
+from time import perf_counter
 from uuid import uuid4
 
 import structlog
@@ -180,13 +181,20 @@ class Runtime:
             conversation_id=conversation_id,
             update_kind=update.kind,
         ):
+            start = perf_counter()
             try:
                 logger.info("update_received")
-                await self._processor.process(update, admission)
-                logger.info("update_processed")
-            except Exception as error:
-                logger.warning("update_failed", error=type(error).__name__)
+                outcome = await self._processor.process(update, admission)
+            except Exception:
+                logger.exception(
+                    "update_failed", duration_ms=round((perf_counter() - start) * 1000)
+                )
                 raise
+            logger.info(
+                "update_processed",
+                outcome=outcome,
+                duration_ms=round((perf_counter() - start) * 1000),
+            )
 
     async def run_due_jobs(self) -> None:
         await self._scheduled_jobs.run_due()

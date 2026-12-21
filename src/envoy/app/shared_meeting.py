@@ -209,6 +209,12 @@ class SharedMeetingFlow:
                 request.model_dump(mode="json"),
             )
         )
+        logger.info(
+            "shared_meeting_waiting_for_peer",
+            step="wait_for_mirrored_update",
+            session_id=str(pair_id(request.initiator, request.counterpart)),
+            update_id=request.cause,
+        )
         return True
 
     async def run(self, job: Job) -> None:
@@ -274,13 +280,17 @@ class SharedMeetingFlow:
 
     async def _prepare(self, job: Job, request: MeetingRequest) -> None:
         steps = self._steps
+        log = logger.bind(session_id=str(job.session), update_id=request.cause, step="prepare")
         connection = await self._connections.get(request.connection)
         if connection is None:
+            log.info("shared_meeting_skipped", reason="initiator_connection_missing")
             return
         if not connection.can_reply:
+            log.info("shared_meeting_skipped", reason="initiator_cannot_reply")
             await self._notice(connection, REPLY_PERMISSION)
             return
         if self._access is not None and not await self._access.allows(request.initiator):
+            log.info("shared_meeting_skipped", reason="initiator_access_required")
             return
         peer = await self._connections.recent_chat(
             request.counterpart, request.initiator, steps.clock.now() - REPLY_WINDOW
@@ -299,12 +309,14 @@ class SharedMeetingFlow:
             or left.mandate.template != "meeting"
             or right.mandate.template != "meeting"
         ):
+            log.info("shared_meeting_skipped", reason="meeting_mandate_missing")
             await self._notice(connection, tr("shared_meeting.missing_terms"))
             return
         if await self._has_active(connection, peer) or any(
             item.key != job.key and "offer" in item.payload
             for item in await steps.scheduler.pending(job.session)
         ):
+            log.info("shared_meeting_skipped", reason="meeting_already_active")
             await self._notice(connection, tr("shared_meeting.existing_meeting"))
             return
         peer_limit = (
@@ -315,18 +327,22 @@ class SharedMeetingFlow:
         if await self._at_limit(request.initiator, request.active_limit) or await self._at_limit(
             request.counterpart, peer_limit
         ):
+            log.info("shared_meeting_skipped", reason="active_meeting_limit")
             await self._notice(connection, tr("shared_meeting.limit"))
             return
         if not await self._peer_can_reply(peer, request.initiator):
             await self._open_human(connection, request, "peer_chat_unavailable")
             return
+        log.info("meeting_route_selected", route="bot_bot", reason="peer_chat_available")
         now = steps.clock.now()
         try:
             options = await self._select(request, left, right, now)
         except CalendarUnavailable:
+            log.info("shared_meeting_skipped", reason="calendar_unavailable")
             await self._notice(connection, tr("shared_meeting.calendar_retry"))
             return
         if not options:
+            log.info("shared_meeting_skipped", reason="no_common_offer")
             await self._notice(
                 connection,
                 tr("shared_meeting.no_match"),
@@ -379,6 +395,7 @@ class SharedMeetingFlow:
             "shared_meeting_fallback",
             session_id=str(pair_id(request.initiator, request.counterpart)),
             update_id=request.cause,
+            route="bot_human",
             reason=reason,
         )
         await self._sessions.open(
@@ -524,6 +541,15 @@ class SharedMeetingFlow:
         run_at = steps.clock.now() if agreement.ready else agreement.review_deadline
         job = Job(key, "shared_meeting", group, run_at, agreement.model_dump(mode="json"))
         await steps.scheduler.schedule(job)
+        logger.info(
+            "shared_meeting_next_step",
+            session_id=str(group),
+            update_id=agreement.cause,
+            key=key,
+            step="confirm" if agreement.ready else "review",
+            approvals_remaining=len(set(agreement.required) - set(agreement.approved)),
+            title_required=agreement.title is None,
+        )
         for pending in await steps.scheduler.pending(group):
             if pending.key.startswith(prefix) and pending.key != key:
                 await steps.scheduler.complete(pending.key)
@@ -994,6 +1020,13 @@ class SharedMeetingFlow:
                 return sent.message_id
 
             result = await deliver(steps.delivery, f"{first[1]}:shared-confirmation", send)
+            logger.info(
+                "shared_meeting_confirmation_delivery",
+                session_id=str(job.session),
+                update_id=agreement.cause,
+                outcome=result.state,
+                message_id=result.message_id or None,
+            )
             delivered = Delivered(cause=agreement.cause, message_id=result.message_id)
         for ctx in (first_ctx, second_ctx):
             if ctx.find(Delivered, agreement.cause) is None:

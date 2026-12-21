@@ -727,6 +727,13 @@ async def test_business_text_only_during_negotiation(stop):
     with capture_logs() as logs:
         await runtime._updates()
     assert not any(row["event"] == "update_failed" for row in logs)
+    processed = [row for row in logs if row["event"] == "update_processed"]
+    assert {row["outcome"] for row in processed} >= {"handled", "dropped"}
+    assert all(row["duration_ms"] >= 0 for row in processed)
+    assert any(
+        row["event"] == "business_message_routed" and row["reason"] == "no_active_session"
+        for row in logs
+    )
     messages = [row["message"] for row in logs if row["event"] == "user_message_received"]
     assert messages == ([] if stop else [offer])
     assert len(harness.llm.requests) == (0 if stop else 1)
