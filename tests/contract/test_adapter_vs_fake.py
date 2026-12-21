@@ -39,6 +39,19 @@ async def test_adapter_sends_message_via_fake(adapter, fake_bot_api) -> None:
     assert fake_bot_api.calls[-1].method == "sendRichMessage"
 
 
+async def test_business_chat_activity_follows_chat_pause(adapter, fake_bot_api) -> None:
+    fake_bot_api.inject_business_message("peer", 42, 42, "hello")
+    fake_bot_api.inject_business_message("peer", 43, 43, "hello")
+    assert await adapter.send_business_typing("peer", 42)
+
+    fake_bot_api.paused_business_chats.add(("peer", 42))
+    assert not await adapter.send_business_typing("peer", 42)
+    assert await adapter.send_business_typing("peer", 43)
+
+    fake_bot_api.paused_business_chats.remove(("peer", 42))
+    assert await adapter.send_business_typing("peer", 42)
+
+
 @pytest.mark.parametrize("fallback", [False, True])
 async def test_adapter_preserves_rich_text_offsets_and_button_rows(
     adapter, fake_bot_api, fallback

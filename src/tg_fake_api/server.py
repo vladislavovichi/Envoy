@@ -40,6 +40,7 @@ class FakeBotApiServer:
         self.checklists: list[dict[str, Any]] = []
         self.callback_answers: list[dict[str, Any]] = []
         self._last_incoming: dict[tuple[str, int], float] = {}
+        self.paused_business_chats: set[tuple[str, int]] = set()
         self._next_update_id = 1_000_000
         self.widgets: dict[int, dict[str, Any]] = {}
         self.invoices: list[dict[str, Any]] = []
@@ -295,7 +296,10 @@ class FakeBotApiServer:
         return query_id
 
     def _window_open(self, connection_id: str, chat_id: int) -> bool:
-        last = self._last_incoming.get((connection_id, chat_id))
+        key = (connection_id, chat_id)
+        if key in self.paused_business_chats:
+            return False
+        last = self._last_incoming.get(key)
         return last is not None and self.now() - last <= 24 * 3600
 
     def lose_next(self, method: str) -> None:
@@ -558,6 +562,11 @@ class FakeBotApiServer:
                 "chat": {"id": target, "type": "private"},
                 "text": params["text"],
             }
+        elif method == "sendChatAction":
+            connection = params.get("business_connection_id")
+            if connection is not None and not self._window_open(str(connection), int(chat)):
+                return _bad_request("Bad Request: business peer usage is missing")
+            result = True
         elif method in {"sendMessage", "sendRichMessage", "editMessageText"}:
             rich = _json_param(params.get("rich_message"))
             message_text = params.get("text")
