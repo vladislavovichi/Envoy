@@ -1,4 +1,5 @@
 import { t } from "./locale";
+import mandateSchema from "./generated/mandate.schema.json";
 
 type Body = Record<string, unknown>;
 type Guard<T> = (value: unknown) => value is T;
@@ -45,7 +46,17 @@ function shape<T extends Body>(fields: { [K in keyof T]: Guard<T[K]> }): Guard<P
   return (value): value is Parsed<T> => object(value) && entries.every(([key, guard]) => guard(value[key]));
 }
 
-const issue = shape({ id: string, choices: array(string) });
+const requiredMandateFields = shape({
+  template: (value): value is string => string(value) && mandateSchema.properties.template.enum.includes(value),
+  issues: array(shape({ id: string, kind: string })),
+  utility: shape({ weights: object, value_functions: object }),
+  reservation: shape({ minimum_utility: number }),
+  strategy: shape({ kind: string }),
+  limits: shape({ max_rounds: integer }),
+  escalation: object,
+});
+const placeIssue = shape({ choices: array(string) });
+const timeIssue = shape({ choices: array(date), ends: optional(array(nullable(date))) });
 const points = shape({ points: array((value): value is [number, number] =>
   Array.isArray(value) && value.length === 2 && value.every(number)) });
 const editableMeeting = shape({
@@ -65,13 +76,12 @@ const editableMeeting = shape({
 });
 
 const mandateBody: Guard<Body> = (value): value is Body => {
-  if (!object(value) || !string(value.template)) return false;
+  if (!requiredMandateFields(value) || value.issues.length === 0) return false;
   if (value.template !== "meeting") return true;
   if (!editableMeeting(value)) return false;
   const time = value.issues.find(item => item.id === "time");
   const place = value.issues.find(item => item.id === "place");
-  return shape({ choices: array(date), ends: optional(array(nullable(date))) })(time)
-    && issue(place) && time.choices.length > 0 && place.choices.length > 0
+  return timeIssue(time) && placeIssue(place) && time.choices.length > 0 && place.choices.length > 0
     && (time.ends === undefined || time.ends.length === time.choices.length);
 };
 
