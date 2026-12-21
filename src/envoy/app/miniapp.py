@@ -244,6 +244,7 @@ class OwnerApi:
 
     async def active(self, owner: OwnerId) -> dict[str, Any]:
         stored = await self._mandates.active(owner)
+        previous = await self._mandates.previous_week_schedule(owner)
         expiry = None if stored is None else stored.expires_at
         key = await self._store.owner_key(owner)
         delegation = await self._store.current(owner)
@@ -252,6 +253,11 @@ class OwnerApi:
             "enrolled": key is not None,
             "owner_key": b64(key) if key else None,
             "recovery_key": b64(recovery) if recovery else None,
+            "previous_schedule": (
+                None
+                if previous is None or (stored is not None and previous.id == stored.id)
+                else previous.mandate.model_dump(mode="json")
+            ),
             "mandate": (
                 None
                 if stored is None

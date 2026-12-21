@@ -266,11 +266,32 @@ async def test_delegation_and_active_status_end_at_weekly_boundary(parts) -> Non
     await api.confirm(OWNER, challenge.id, signature)
     assert (await store.current(OWNER)).expires_at == deadline
     clock.advance(timedelta(seconds=1))
-    assert (await api.active(OWNER))["mandate"] is None
+    status = await api.active(OWNER)
+    assert status["mandate"] is None
+    assert status["previous_schedule"] == active.mandate.model_dump(mode="json")
+    assert (await api.active(owner_for_user(STRANGER)))["previous_schedule"] is None
     with pytest.raises(SigningRejected, match="mandate_not_signed"):
         await sign(api, "delegate", {})
     await activate(api, meeting_timezone="Europe/Moscow", keep_across_weeks=True)
     assert "expires_at" not in (await api.active(OWNER))["mandate"]
+
+
+async def test_new_mandate_keeps_the_previous_week_available_for_copying(parts) -> None:
+    api, _, mandates, clock, _ = parts
+    await enroll(api)
+    await activate(api, meeting_timezone="Europe/Moscow")
+    previous = await mandates.active(OWNER)
+    assert previous is not None
+    assert previous.expires_at is not None
+    clock.advance(previous.expires_at - clock.now())
+    body = meeting_data(meeting_timezone="Europe/Moscow")
+    body["issues"][0]["choices"] = ["2026-12-08T12:00:00+03:00"]
+    params = {"body": body, "expected_mandate_id": None}
+    challenge, signature = await sign(api, "mandate", params)
+    await api.confirm(OWNER, challenge.id, signature)
+    status = await api.active(OWNER)
+    assert status["mandate"]["version"] == previous.version + 1
+    assert status["previous_schedule"] == previous.mandate.model_dump(mode="json")
 
 
 async def test_escalation_signature_binds_session_and_offer(parts) -> None:
