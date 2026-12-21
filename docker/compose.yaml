@@ -149,6 +149,8 @@ services:
     configs:
       - source: prometheus-config
         target: /etc/prometheus/prometheus.yml
+      - source: prometheus-work-rules
+        target: /etc/prometheus/envoy-work-rules.yml
     volumes:
       - prometheus-data:/prometheus
     healthcheck:
@@ -206,6 +208,8 @@ volumes:
 configs:
   prometheus-config:
     file: docker/prometheus.yml
+  prometheus-work-rules:
+    file: src/envoy/observability/prometheus-work-rules.yml
   loki-config:
     file: docker/loki.yml
   alloy-config:

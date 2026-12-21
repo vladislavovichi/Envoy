@@ -1,0 +1,20 @@
+groups:
+  - name: envoy-work
+    rules:
+      - alert: EnvoyTelegramInboxStalled
+        expr: |
+          envoy_telegram_inbox_depth > 0
+          and envoy_telegram_inbox_oldest_age_seconds > 120
+          and time() - envoy_telegram_inbox_last_progress_timestamp_seconds > 120
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Envoy has incoming Telegram updates and processing has stopped making progress
+      - alert: EnvoyScheduledJobsOverdue
+        expr: envoy_jobs_oldest_overdue_seconds > 120
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Envoy has overdue scheduled jobs that are eligible to run

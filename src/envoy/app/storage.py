@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -47,7 +48,11 @@ from envoy.journal.ports import JournalCommitter, JournalStore, KeyVault
 from envoy.llm.budget import InMemoryUsageLedger
 from envoy.llm.ports import UsageLedger
 from envoy.mandate.ports import InMemoryMandateStore, MandateStore
-from envoy.observability.postgres import collect_postgres_metrics, observe_postgres
+from envoy.observability.postgres import (
+    collect_postgres_metrics,
+    collect_work_metrics,
+    observe_postgres,
+)
 from envoy.payments.stars import InMemoryStarsStore, StarsStore
 from envoy.persistence.admin_invites import PgAdminInvites
 from envoy.persistence.caila_model import PgCailaModelStore
@@ -180,8 +185,15 @@ def stores_registry() -> Registry[Storage]:
                 result: object = await connection.scalar(text("SELECT 1"))
                 return result == 1
 
+        bot_prefix = (
+            settings.bot_token.get_secret_value().partition(":")[0] if settings.bot_token else ""
+        )
+        bot_id = int(bot_prefix) if bot_prefix.isdecimal() else None
+
         async def collect_metrics() -> None:
-            await collect_postgres_metrics(engine)
+            await asyncio.gather(
+                collect_postgres_metrics(engine), collect_work_metrics(engine, bot_id)
+            )
 
         master_key = bytes.fromhex(settings.master_key.get_secret_value())
         vault = PgKeyVault(sessions, master_key, cipher)

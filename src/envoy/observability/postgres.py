@@ -34,6 +34,54 @@ DATABASE_STATS = text("""
 """).execution_options(envoy_metrics_scrape=True)
 
 
+WORK_STATS = {
+    "inbox_depth": Gauge("envoy_telegram_inbox_depth", "Unfinished Telegram updates"),
+    "inbox_age": Gauge(
+        "envoy_telegram_inbox_oldest_age_seconds",
+        "Age of the oldest unfinished Telegram update",
+    ),
+    "inbox_retries": Gauge("envoy_telegram_inbox_retries", "Telegram updates waiting for retry"),
+    "inbox_terminal": Gauge("envoy_telegram_inbox_terminal", "Failed Telegram updates for review"),
+    "job_age": Gauge("envoy_jobs_oldest_overdue_seconds", "Age of the oldest eligible overdue job"),
+    "job_retries": Gauge("envoy_jobs_retries", "Scheduled jobs awaiting or paused during retry"),
+    "job_terminal": Gauge("envoy_jobs_terminal", "Failed scheduled jobs for review"),
+}
+for gauge in WORK_STATS.values():
+    gauge.set(float("nan"))
+
+WORK_QUERY = text("""
+    SELECT inbox.*, jobs.* FROM (
+        SELECT count(*) FILTER (WHERE NOT terminal) AS inbox_depth,
+               coalesce(extract(epoch FROM (now() - min(received_at)
+                   FILTER (WHERE NOT terminal))), 0) AS inbox_age,
+               count(*) FILTER (WHERE NOT terminal AND retry_at IS NOT NULL) AS inbox_retries,
+               count(*) FILTER (WHERE terminal) AS inbox_terminal
+        FROM telegram_inbox WHERE payload IS NOT NULL
+            AND (CAST(:bot_id AS bigint) IS NULL OR bot_id = :bot_id)
+    ) inbox CROSS JOIN (
+        SELECT coalesce(extract(epoch FROM (now() - min(coalesce(retry_at, run_at))
+                   FILTER (WHERE status = 'pending' AND coalesce(retry_at, run_at) <= now()))),
+                   0) AS job_age,
+               count(*) FILTER (WHERE status IN ('pending', 'paused') AND retry_at IS NOT NULL)
+                   AS job_retries,
+               count(*) FILTER (WHERE status = 'failed') AS job_terminal
+        FROM scheduled_jobs WHERE status IN ('pending', 'paused', 'failed')
+    ) jobs
+""").execution_options(envoy_metrics_scrape=True)
+
+
+async def collect_work_metrics(engine: AsyncEngine, bot_id: int | None = None) -> None:
+    try:
+        async with asyncio.timeout(2), engine.connect() as connection:
+            values = (await connection.execute(WORK_QUERY, {"bot_id": bot_id})).mappings().one()
+    except OSError, SQLAlchemyError, TimeoutError:
+        for gauge in WORK_STATS.values():
+            gauge.set(float("nan"))
+    else:
+        for key, gauge in WORK_STATS.items():
+            gauge.set(float(values[key]))
+
+
 async def collect_postgres_metrics(engine: AsyncEngine) -> None:
     try:
         async with asyncio.timeout(2), engine.connect() as connection:
