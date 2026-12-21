@@ -1,9 +1,8 @@
 import asyncio
 import base64
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, replace
-from functools import partial
 from typing import Literal, Protocol
 
 import structlog
@@ -13,7 +12,13 @@ from envoy.domain.ids import OwnerId, owner_for_user
 from envoy.domain.telegram import ManagedBotUpdate, Update
 from envoy.locale import tr
 from envoy.ports.rng import Rng
-from envoy.telegram.inbox import deliveries, retry_delivery
+from envoy.telegram.inbox import (
+    DurableDeliverySource,
+    UpdateDelivery,
+    deliveries,
+    record_failure,
+    retry_delivery,
+)
 from envoy.telegram.ports import BotManager, ManagedBotProfile
 
 logger = structlog.get_logger()
@@ -192,22 +197,30 @@ class ManagedBotFlow:
         self._running[record.bot_id] = _Running(token, client, task)
 
     async def _loop(self, bot_id: int, client: ManagedBotProfile, handler: UpdateHandler) -> None:
-        async def process(update: Update) -> None:
-            try:
-                await handler(update)
-            except Exception:
-                logger.exception("managed_bot_update_failed", bot=bot_id)
-                raise
+        if isinstance(client, DurableDeliverySource):
+            async with asyncio.TaskGroup() as group:
+                group.create_task(client.ingest_updates())
+                group.create_task(
+                    self._consume(bot_id, handler, client.inbox_deliveries(priority=None))
+                )
+        else:
+            await self._consume(bot_id, handler, deliveries(client))
 
-        async with aclosing(deliveries(client)) as stream:
+    @staticmethod
+    async def _consume(
+        bot_id: int, handler: UpdateHandler, updates: AsyncGenerator[UpdateDelivery]
+    ) -> None:
+        async with aclosing(updates) as stream:
             async for delivery in stream:
-                if delivery.acknowledge is None:
-                    try:
-                        await process(delivery.update)
-                    except Exception:
-                        continue
-                else:
-                    await retry_delivery(partial(process, delivery.update))
+                try:
+                    await handler(delivery.update)
+                except Exception as error:
+                    failure, terminal = await record_failure(delivery, error)
+                    logger.warning(
+                        "managed_bot_update_failed", bot=bot_id, error=failure, terminal=terminal
+                    )
+                    continue
+                if delivery.acknowledge is not None:
                     await retry_delivery(delivery.acknowledge)
 
     async def _stop(self, bot_id: int) -> None:

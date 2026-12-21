@@ -14,9 +14,15 @@ from envoy.app.jobs import ScheduledJobs
 from envoy.app.processor import UpdateProcessor
 from envoy.app.recovery import Recovery
 from envoy.domain.telegram import BusinessMessageUpdate, Update
-from envoy.observability.metrics import observe
+from envoy.observability.metrics import INBOX_PROGRESS, observe
 from envoy.ports.clock import Clock
-from envoy.telegram.inbox import UpdateDelivery, deliveries, retry_delivery
+from envoy.telegram.inbox import (
+    DurableDeliverySource,
+    UpdateDelivery,
+    deliveries,
+    record_failure,
+    retry_delivery,
+)
 from envoy.telegram.ports import UpdateSource
 
 logger = structlog.get_logger()
@@ -66,7 +72,14 @@ class Runtime:
             group.create_task(self._jobs())
 
     async def _updates(self) -> None:
-        pending: asyncio.Queue[PendingUpdate | None] = asyncio.Queue()
+        if isinstance(self._source, DurableDeliverySource):
+            source = self._source
+            async with asyncio.TaskGroup() as group:
+                group.create_task(source.ingest_updates())
+                group.create_task(self._consume_inbox(source, priority=True))
+                group.create_task(self._consume_inbox(source, priority=False))
+            return
+        pending: asyncio.Queue[PendingUpdate | None] = asyncio.Queue(maxsize=32)
         async with asyncio.TaskGroup() as group, aclosing(deliveries(self._source)) as stream:
             group.create_task(self._process_updates(pending))
             async for delivery in stream:
@@ -79,23 +92,53 @@ class Runtime:
                         await retry_delivery(delivery.supersede)
                     await self._handle(delivery)
                 else:
-                    pending.put_nowait((delivery, self._processor.admission(update)))
-                    await asyncio.sleep(0)
-            pending.put_nowait(None)
+                    await pending.put((delivery, self._processor.admission(update)))
+            await pending.put(None)
+
+    async def _consume_inbox(self, source: DurableDeliverySource, *, priority: bool) -> None:
+        async with aclosing(source.inbox_deliveries(priority=priority)) as stream:
+            async for delivery in stream:
+                update = delivery.update
+                admission = self._processor.admission(update)
+                if delivery.current is not None and not await retry_delivery(delivery.current):
+                    continue
+                try:
+                    if await self._processor.is_priority_stop(update):
+                        assert isinstance(update, BusinessMessageUpdate)
+                        self._processor.cancel_admissions(update)
+                        if delivery.supersede is not None:
+                            await retry_delivery(delivery.supersede)
+                        await self._process_update(update)
+                    elif priority and delivery.demote is not None:
+                        await retry_delivery(delivery.demote)
+                        continue
+                    elif admission is None or admission.valid:
+                        await self._process_update(update, admission)
+                except Exception as error:
+                    await self._record_failure(delivery, error)
+                else:
+                    if delivery.acknowledge is not None:
+                        await retry_delivery(delivery.acknowledge)
+                        INBOX_PROGRESS.set_to_current_time()
+
+    @staticmethod
+    async def _record_failure(delivery: UpdateDelivery, error: Exception) -> None:
+        failure, terminal = await record_failure(delivery, error)
+        if terminal and delivery.fail is not None:
+            INBOX_PROGRESS.set_to_current_time()
+        logger.warning(
+            "telegram_inbox_failure",
+            kind=delivery.update.kind,
+            error=failure,
+            attempts=delivery.attempts + 1,
+            terminal=terminal,
+        )
 
     async def _priority(self, delivery: UpdateDelivery) -> bool:
-        async def route() -> bool:
-            try:
-                return await self._processor.is_priority_stop(delivery.update)
-            except Exception:
-                logger.exception("stop_routing_failed", update_id=delivery.update.update_id)
-                raise
-
-        if delivery.acknowledge is not None:
-            return await retry_delivery(route)
         try:
-            return await route()
-        except Exception:
+            return await self._processor.is_priority_stop(delivery.update)
+        except Exception as error:
+            logger.warning("stop_routing_failed", error=type(error).__name__)
             return False
 
     async def _process_updates(self, pending: asyncio.Queue[PendingUpdate | None]) -> None:
@@ -115,7 +158,11 @@ class Runtime:
             except Exception:
                 pass
             return
-        await retry_delivery(process)
+        try:
+            await process()
+        except Exception as error:
+            await self._record_failure(delivery, error)
+            return
         await retry_delivery(delivery.acknowledge)
 
     async def _process_update(
@@ -137,8 +184,8 @@ class Runtime:
                 logger.info("update_received")
                 await self._processor.process(update, admission)
                 logger.info("update_processed")
-            except Exception:
-                logger.exception("update_failed")
+            except Exception as error:
+                logger.warning("update_failed", error=type(error).__name__)
                 raise
 
     async def run_due_jobs(self) -> None:

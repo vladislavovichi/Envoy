@@ -25,12 +25,16 @@ from envoy.domain.telegram import (
     BotMessageUpdate,
     BusinessConnection,
     BusinessMessageUpdate,
+    CallbackUpdate,
     InlineButton,
+    MessageUpdate,
     ReplyMarkup,
     SentMessage,
     SurfaceCapabilities,
     TextEntity,
     Update,
+    WidgetQueryUpdate,
+    is_stop_command,
 )
 from envoy.locale import tr
 from envoy.observability.metrics import observe
@@ -43,6 +47,7 @@ from envoy.payments.stars_api import (
 from envoy.protocol.envelope import PREFIX_PATTERN
 from envoy.telegram.formatting import heading_entities, rich_card_html
 from envoy.telegram.inbox import (
+    InboxEntry,
     IncomingUpdate,
     MemoryUpdateInbox,
     UpdateDelivery,
@@ -104,6 +109,7 @@ class AiogramAdapter:
         self._close_event = asyncio.Event()
         self._inbox = inbox if inbox is not None else MemoryUpdateInbox()
         self._inbox_ready = asyncio.Event()
+        self._priority_ready = asyncio.Event()
         self._uses_webhook = False
         self._username: str | None = None
         self._bot_id: int | None = int(token.split(":", 1)[0]) if token[:1].isdigit() else None
@@ -508,12 +514,69 @@ class AiogramAdapter:
 
     def _incoming(self, raw: dict[str, Any]) -> IncomingUpdate:
         update = self._map_update(raw)
-        dialog = (
-            (update.connection_id, update.chat_id)
-            if isinstance(update, BusinessMessageUpdate)
-            else None
+        dialog = None
+        if isinstance(update, BusinessMessageUpdate):
+            dialog = (update.connection_id, update.chat_id)
+        elif isinstance(
+            update, (MessageUpdate, BotMessageUpdate, CallbackUpdate, WidgetQueryUpdate)
+        ):
+            if update.chat_id is not None:
+                dialog = ("", update.chat_id)
+        return IncomingUpdate(
+            update.update_id,
+            raw,
+            dialog,
+            isinstance(update, BusinessMessageUpdate) and is_stop_command(update),
         )
-        return IncomingUpdate(update.update_id, raw, dialog)
+
+    def _wake_inbox(self) -> None:
+        self._inbox_ready.set()
+        self._priority_ready.set()
+
+    async def ingest_updates(self) -> None:
+        if self._uses_webhook:
+            await self._close_event.wait()
+            return
+        bot_id = await self.bot_id()
+        offset = 0
+        while not self._closed:
+            responses = await self._poll(offset)
+            batch = sorted(map(self._incoming, responses), key=lambda update: update.update_id)
+            if batch:
+                await retry_delivery(partial(self._inbox.put, bot_id, batch))
+                offset = batch[-1].update_id + 1
+                self._wake_inbox()
+
+    async def inbox_deliveries(self, *, priority: bool | None) -> AsyncGenerator[UpdateDelivery]:
+        bot_id = await self.bot_id()
+        wake = self._priority_ready if priority else self._inbox_ready
+        while not self._closed:
+            wake.clear()
+            entry = await retry_delivery(
+                partial(self._inbox.ready, bot_id, datetime.now(UTC), priority=priority)
+            )
+            if entry is not None:
+                yield await self._delivery(bot_id, entry)
+                continue
+            try:
+                await asyncio.wait_for(wake.wait(), timeout=1)
+            except TimeoutError:
+                pass
+
+    async def _delivery(self, bot_id: int, entry: InboxEntry) -> UpdateDelivery:
+        return UpdateDelivery(
+            await self._own(self._map_update(entry.update.payload)),
+            partial(self._inbox.complete, bot_id, entry),
+            partial(self._inbox.complete, bot_id, entry, supersede=True),
+            partial(self._inbox.current, bot_id, entry),
+            partial(self._demote, bot_id, entry),
+            partial(self._inbox.fail, bot_id, entry),
+            entry.attempts,
+        )
+
+    async def _demote(self, bot_id: int, entry: InboxEntry) -> None:
+        await self._inbox.demote(bot_id, entry)
+        self._wake_inbox()
 
     async def updates(self) -> AsyncIterator[Update]:
         async with aclosing(self.deliveries()) as stream:
@@ -531,11 +594,7 @@ class AiogramAdapter:
             if entries:
                 for entry in entries:
                     position = entry.position
-                    yield UpdateDelivery(
-                        await self._own(self._map_update(entry.update.payload)),
-                        partial(self._inbox.complete, bot_id, entry),
-                        partial(self._inbox.complete, bot_id, entry, supersede=True),
-                    )
+                    yield await self._delivery(bot_id, entry)
                 continue
             if self._uses_webhook:
                 await self._inbox_ready.wait()
@@ -591,7 +650,7 @@ class AiogramAdapter:
             except Exception:
                 logger.warning("webhook_inbox_write_failed", update_id=update.update_id)
                 raise web.HTTPServiceUnavailable() from None
-            self._inbox_ready.set()
+            self._wake_inbox()
             return web.json_response({"ok": True})
 
         app = web.Application()
@@ -601,5 +660,5 @@ class AiogramAdapter:
     async def close(self) -> None:
         self._closed = True
         self._close_event.set()
-        self._inbox_ready.set()
+        self._wake_inbox()
         await self._bot.session.close()
