@@ -33,4 +33,14 @@ jobs:
 
       - name: Run live catalog under budget
         if: ${{ env.ENVOY_CAILA_API_KEY != '' }}
-        run: poetry run pytest tests/redteam --no-cov -m live_llm
+        run: >-
+          poetry run python -m experiments.security --live
+          --model qwen/qwen4-35b-a3b --provider openrouter
+          --output test-results/security-live.csv
+
+      - name: Save live attack outcomes
+        if: ${{ always() && env.ENVOY_CAILA_API_KEY != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: redteam-live-results
+          path: test-results/security-live.csv

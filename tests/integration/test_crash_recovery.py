@@ -198,3 +198,73 @@ async def test_meeting_confirmation_recovers_at_write_boundaries(
         assert confirmations_sent == (0 if boundary == "accepted_send" else 1)
     finally:
         await restarted.app.close()
+
+
+async def kill_after_persisted_decision(pg_url):
+    """Child process deliberately dies without executing shutdown handlers."""
+    import os
+    import signal
+
+    driver = postgres_driver(pg_url)
+    await prepare(driver, meeting_mandate())
+
+    async def kill_before_claim(key, expected):
+        _, events = await session_events(driver)
+        assert any(isinstance(event, Decided) for event in events)
+        assert not any(isinstance(event, Delivered) for event in events)
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    driver.app.pipeline.stores.delivery.claim = kill_before_claim
+    await driver.feed(business(901, OWNER, "/envoy"))
+    raise AssertionError("Expected SIGKILL before delivery")
+
+
+async def test_real_process_kill_recovers_persisted_decision(pg_url, pg_session_factory) -> None:
+    import asyncio
+    import os
+    import signal
+    import sys
+    from time import perf_counter
+
+    worker = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        "import asyncio, os; "
+        "from tests.integration.test_crash_recovery import kill_after_persisted_decision; "
+        "asyncio.run(kill_after_persisted_decision(os.environ['ENVOY_CRASH_TEST_URL']))",
+        env={**os.environ, "ENVOY_CRASH_TEST_URL": pg_url},
+    )
+    try:
+        assert await asyncio.wait_for(worker.wait(), timeout=60) == -signal.SIGKILL
+    finally:
+        if worker.returncode is None:
+            worker.kill()
+            await worker.wait()
+
+    restarted = postgres_driver(pg_url)
+    try:
+        record, before = await session_events(restarted)
+        assert any(isinstance(event, Decided) for event in before)
+        assert not any(isinstance(event, Delivered) for event in before)
+        started = perf_counter()
+        await restarted.app.runtime._recovery.resume()
+        recovery_ms = (perf_counter() - started) * 1000
+        await restarted.feed(business(901, OWNER, "/envoy"))
+        await restarted.app.runtime._recovery.resume()
+        await restarted.feed(business(901, OWNER, "/envoy"))
+        recovered, events = await session_events(restarted)
+        assert recovered.id == record.id
+        assert events[: len(before)] == before
+        assert sum(isinstance(event, Decided) for event in events) == sum(
+            isinstance(event, Decided) for event in before
+        )
+        assert sum(isinstance(event, Delivered) for event in events) == 1
+        assert fold(events).state is SessionState.NEGOTIATING
+        assert fold(events).undelivered == ()
+        questions = [
+            text for text in restarted.counterpart_texts() if "когда и где" in text.lower()
+        ]
+        assert len(questions) == 1
+        print(f"SIGKILL recovery_ms={recovery_ms:.3f}; decisions_preserved; deliveries=1")
+    finally:
+        await restarted.app.close()
