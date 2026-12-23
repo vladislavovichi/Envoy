@@ -36,6 +36,7 @@ from envoy.app.locks import SessionLocks
 from envoy.app.meeting_bookings import MeetingBookings, meeting_interval
 from envoy.app.meeting_details import (
     meeting_decision_explanation,
+    meeting_starts,
     offer_minutes,
     with_meeting_duration,
 )
@@ -1101,8 +1102,19 @@ class AgentFlow:
         step.recovery = False
         await self._persist(step, base, inbound)
 
-    async def _refresh_calendar(self, step: Step) -> None:
-        mandate = self._meeting_mandate(step.stored, step.view)
+    async def _refresh_calendar(self, step: Step, offer: Offer | None = None) -> None:
+        mandate = step.stored.mandate
+        reference = offer or (step.view.pending.offer if step.view.pending else None)
+        minutes = (offer_minutes(reference) if reference else None) or step.view.duration_minutes
+        if mandate.template == "meeting" and minutes is not None:
+            starts = await meeting_starts(
+                mandate, step.now, self._meeting_bookings, step.session.owner_id, step.session.id
+            )
+            if reference is not None and isinstance(
+                start := reference.values.get("time"), datetime
+            ):
+                starts = (*starts, start)
+            mandate = with_meeting_duration(mandate, minutes, starts=starts)
         step.compiled = await with_calendar(
             self._calendar_links,
             step.session.owner_id,
@@ -1137,7 +1149,16 @@ class AgentFlow:
             ),
         ):
             try:
-                await self._refresh_calendar(step)
+                offer = (
+                    body.public_offer()
+                    if isinstance(body, OfferBody)
+                    else (
+                        step.session.offers.get(OfferHash(body.offer_hash))
+                        if isinstance(body, AcceptBody)
+                        else None
+                    )
+                )
+                await self._refresh_calendar(step, offer)
             except CalendarUnavailable:
                 step.notices.append((tr("agent.calendar_unavailable"), None))
                 if step.session.phase is Phase.HANDSHAKE:

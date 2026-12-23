@@ -12,6 +12,7 @@ from envoy.app.escalation import Choice, EscalationResolver, parse_cause
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.meeting_bookings import MeetingBookings, meeting_interval
 from envoy.app.meeting_details import (
+    meeting_starts,
     offer_minutes,
     suggested_meeting_title,
     with_meeting_duration,
@@ -99,7 +100,8 @@ def _all_times_passed(compiled: CompiledMandate, now: datetime) -> bool:
     if compiled.template != "meeting":
         return False
     return any(
-        isinstance(issue, DatetimeIssue) and max(issue.choices) <= now
+        isinstance(issue, DatetimeIssue)
+        and all((end or start) <= now for start, end in issue.end_times().items())
         for issue in compiled.grid.issues
     )
 
@@ -209,10 +211,20 @@ class SessionFlow:
                 )
                 return None
             try:
+                mandate = stored.mandate
+                if compiled.template == "meeting" and any(
+                    isinstance(issue, DatetimeIssue) and any(issue.ends) for issue in mandate.issues
+                ):
+                    # The duration is negotiated later; check whether any meeting can fit.
+                    starts = await meeting_starts(
+                        mandate, now, self._meeting_bookings, owner, identity
+                    )
+                    mandate = with_meeting_duration(mandate, 1, starts=starts)
+                    compiled = compile_mandate(mandate)
                 calendar_mandate = await with_calendar(
                     self._calendar_links,
                     owner,
-                    stored.mandate,
+                    mandate,
                     compiled,
                     now=now,
                     bookings=self._meeting_bookings,
@@ -293,21 +305,38 @@ class SessionFlow:
         )
 
     async def _refresh_calendar(
-        self, ctx: SessionContext, duration_minutes: int | None = None
+        self, ctx: SessionContext, duration_minutes: int | None = None, offer: Offer | None = None
     ) -> bool:
         now = self._steps.clock.now()
         mandate = ctx.stored.mandate
-        minutes = duration_minutes or ctx.view.duration_minutes
+        if _all_times_passed(self._steps.compile(ctx.stored), now):
+            await self._expire_meeting(ctx)
+            return False
+        reference = (
+            offer
+            or (ctx.view.pending.offer if ctx.view.pending else None)
+            or ctx.view.last_outgoing
+            or ctx.view.last_incoming
+        )
+        minutes = (
+            duration_minutes
+            or (offer_minutes(reference) if reference else None)
+            or ctx.view.duration_minutes
+        )
         if mandate.template == "meeting" and minutes is not None:
-            mandate = with_meeting_duration(mandate, minutes)
+            starts = await meeting_starts(
+                mandate, now, self._meeting_bookings, ctx.record.owner_id, ctx.record.id
+            )
+            if reference is not None and isinstance(
+                start := reference.values.get("time"), datetime
+            ):
+                starts = (*starts, start)
+            mandate = with_meeting_duration(mandate, minutes, starts=starts)
         compiled = (
             self._steps.compile(ctx.stored)
             if mandate is ctx.stored.mandate
             else compile_mandate(mandate)
         )
-        if _all_times_passed(compiled, now):
-            await self._expire_meeting(ctx)
-            return False
         try:
             ctx.compiled = await with_calendar(
                 self._calendar_links,
@@ -728,7 +757,7 @@ class SessionFlow:
                     end = next(
                         (
                             issue.end_times().get(time)
-                            for issue in ctx.compiled.grid.issues
+                            for issue in ctx.stored.mandate.issues
                             if issue.id == "time"
                             and isinstance(issue, DatetimeIssue)
                             and isinstance(time, datetime)
@@ -756,7 +785,15 @@ class SessionFlow:
             isinstance(intent, (Propose, OutsideOptions))
             or conversation.active_offer is not None
             and isinstance(intent, (AcceptIntent, DeclineOffer))
-        ) and not await self._refresh_calendar(ctx, minutes):
+        ) and not await self._refresh_calendar(
+            ctx,
+            minutes,
+            (
+                intent.offer
+                if isinstance(intent, (Propose, OutsideOptions))
+                else conversation.active_offer
+            ),
+        ):
             return
         if parsed is None:
             candidate = (

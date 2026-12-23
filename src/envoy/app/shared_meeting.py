@@ -10,6 +10,7 @@ from envoy.app.delivery import deliver
 from envoy.app.execution_flow import ExecutionFlow
 from envoy.app.meeting_bookings import Booking, MeetingBookings, meeting_interval
 from envoy.app.meeting_details import (
+    meeting_starts,
     offer_minutes,
     suggested_meeting_title,
     with_meeting_duration,
@@ -637,6 +638,11 @@ class SharedMeetingFlow:
         own_session, peer_session = (None, None)
         if fresh and isinstance(request, MeetingAgreement):
             own_session, peer_session = (session for _, session in self._booking_keys(request))
+        extra = await asyncio.gather(
+            meeting_starts(left.mandate, now, self._bookings, left.owner, own_session),
+            meeting_starts(right.mandate, now, self._bookings, right.owner, peer_session),
+        )
+        starts = (*starts, *extra[0], *extra[1])
         for length in lengths:
             if length < minimum:
                 continue
