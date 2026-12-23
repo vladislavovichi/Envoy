@@ -245,6 +245,9 @@ _TIME_ONLY = re.compile(
 def _standalone_datetime_part(text: str, now: datetime, timezone: str) -> str | None:
     part = " ".join(text.strip().lower().rstrip(".!?").split())
     part = part.removeprefix("в ").removesuffix(" хочу")
+    if part in _RELATIVE_DAYS:
+        today = now.astimezone(ZoneInfo(timezone)).date()
+        return (today + timedelta(days=_RELATIVE_DAYS[part])).isoformat()
     weekday = _WEEKDAYS.get(part)
     if weekday is not None:
         today = now.astimezone(ZoneInfo(timezone)).date()
@@ -449,7 +452,23 @@ class LlmTranslator:
             if len(time_issues) == 1 and active_offer is None
             else None
         )
-        if minutes is not None:
+        slots = _relative_time_slots(text, now, timezone) if len(time_issues) == 1 else []
+        normalized = " ".join(text.lower().strip().rstrip(".!").split())
+        if (
+            active_offer is not None
+            and context is not None
+            and context.last_question is None
+            and all(issue.id in active_offer.values for issue in issues if issue.id != "end")
+            and normalized in {"согласен", "согласна", "принимаю предложение", "i accept"}
+        ):
+            source = "local"
+            wire = IntentWire(kind="accept")
+        elif len(slots) == 1 and active_offer is None:
+            source = "local"
+            wire = IntentWire(
+                kind="propose", values=[WireValue(issue=time_issues[0], value=slots[0])]
+            )
+        elif minutes is not None:
             source = "local"
             wire = IntentWire(
                 kind="propose",
@@ -484,8 +503,18 @@ class LlmTranslator:
                         self._max_tokens,
                     )
                 )
-            except LanguageModelError as error:
+            except (LanguageModelError, TimeoutError, ValidationError) as error:
                 logger.warning("intent_translation_failed", error=type(error).__name__)
+                if previous:
+                    # Preserve established terms while asking for clarification.
+                    return TranslatedReply(
+                        Unclear(
+                            missing=tuple(issue.id for issue in issues if issue.id != "end"),
+                            partial=dict(previous),
+                        ),
+                        None,
+                        None,
+                    )
                 raise TranslationFailed("Intent translation failed") from error
         logger.info(
             "intent_translated", message=text, extracted=wire.model_dump(mode="json"), source=source
@@ -535,7 +564,7 @@ class LlmTranslator:
                     self._max_tokens,
                 )
             )
-        except LanguageModelError:
+        except LanguageModelError, TimeoutError, ValidationError:
             return None
         return proposal.meeting
 
@@ -546,10 +575,10 @@ class LlmTranslator:
                     system,
                     json.dumps(dict(data), ensure_ascii=False, separators=(",", ":")),
                     CounterofferChoice,
-                    self._max_tokens,
+                    min(self._max_tokens, 128),
                 )
             )
-        except LanguageModelError:
+        except LanguageModelError, TimeoutError, ValidationError:
             return None
         return choice.option_id
 
@@ -583,7 +612,13 @@ class LlmTranslator:
                 missing = tuple(issue for issue in wire.missing if issue in known)
                 return Unclear(missing=missing or tuple(known))
         values: dict[str, IssueValue] = {}
-        updated = {item.issue: item.value.strip() for item in wire.values}
+        updated: dict[str, str] = {}
+        conflicts: set[str] = set()
+        for item in wire.values:
+            raw = item.value.strip()
+            if item.issue in updated and updated[item.issue] != raw:
+                conflicts.add(item.issue)
+            updated[item.issue] = raw
         from_offer = wire.kind == "propose" and wire.base == "active_offer"
         if from_offer:
             if active_offer is None or (
@@ -601,6 +636,8 @@ class LlmTranslator:
                 and issue not in updated
                 and (wire.duration_minutes is not None or "time" in updated)
             ):
+                continue
+            if issue in conflicts or (issue == "end" and "time" in conflicts):
                 continue
             raw = updated.get(issue, previous.get(issue, ""))
             if not raw:
@@ -621,8 +658,9 @@ class LlmTranslator:
         ambiguous = (
             {issue for issue in wire.missing if issue in known} if wire.kind == "unclear" else set()
         )
+        ambiguous |= conflicts & known.keys()
         for issue in ambiguous:
-            if issue in values or issue not in updated:
+            if issue in values or issue not in updated or issue in conflicts:
                 partial.pop(issue, None)
         if "time" in ambiguous:
             partial.pop("end", None)
@@ -680,7 +718,7 @@ class LlmTranslator:
                     self._max_tokens,
                 )
             )
-        except LanguageModelError as error:
+        except (LanguageModelError, TimeoutError, ValidationError) as error:
             logger.warning("meeting_draft_translation_failed", error=type(error).__name__)
             raise TranslationFailed("Mandate translation failed") from error
         if previous is None or draft.template != previous.template:

@@ -309,3 +309,47 @@ async def test_unsupported_template_raises() -> None:
 async def test_incomplete_draft_fails(wire: MandateDraftWire) -> None:
     with pytest.raises(TranslationFailed):
         await draft(wire)
+
+
+async def test_exact_reply_survives_provider_outage_without_request() -> None:
+    from envoy.llm.translator import NegotiationContext
+
+    model = ScriptedLanguageModel()
+    translator = LlmTranslator(model)
+    offer = Offer(values={"time": NOW + timedelta(days=1), "place": "cafe"})
+    assert (
+        await translator.parse_intent(
+            "Согласен", ISSUES, NOW, "UTC", context=NegotiationContext([], None, offer)
+        )
+        == AcceptIntent()
+    )
+    intent = await translator.parse_intent(
+        "завтра в 10:00", ISSUES, NOW, "Europe/Moscow", previous={"place": "cafe"}
+    )
+    assert isinstance(intent, Propose)
+    assert intent.offer.values["time"] == datetime(
+        2026, 12, 1, 10, tzinfo=ZoneInfo("Europe/Moscow")
+    )
+    assert not model.requests
+
+
+async def test_conflicting_model_values_require_clarification() -> None:
+    intent, _ = await parse(
+        propose(
+            ("time", "2026-12-01T10:00:00+00:00"),
+            ("time", "2026-12-01T11:00:00+00:00"),
+            ("place", "cafe"),
+        )
+    )
+    assert intent == Unclear(missing=("time",), partial={"place": "cafe"})
+
+
+async def test_timeout_preserves_partial_conditions(mocker) -> None:
+    model = mocker.create_autospec(LanguageModel, instance=True)
+    model.complete.side_effect = TimeoutError
+    existing = {"place": "cafe"}
+    result = await LlmTranslator(model).parse_intent(
+        "можно попозже", ISSUES, NOW, "UTC", previous=existing
+    )
+    assert isinstance(result, Unclear)
+    assert result.partial == existing
