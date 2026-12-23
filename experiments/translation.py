@@ -5,10 +5,16 @@ import json
 from datetime import UTC, datetime, timedelta
 from time import perf_counter
 
-from envoy.domain.intent import AcceptIntent, Propose
+from envoy.domain.intent import AcceptIntent, Propose, Unclear
 from envoy.domain.offer import Offer
 from envoy.llm.budget import InMemoryUsageLedger, UsageTrackingLanguageModel
-from envoy.llm.translator import IntentWire, IssueDescriptor, LlmTranslator, NegotiationContext
+from envoy.llm.translator import (
+    CounterofferChoice,
+    IntentWire,
+    IssueDescriptor,
+    LlmTranslator,
+    NegotiationContext,
+)
 from envoy.observability.metrics import DURATION, LLM_ESTIMATED_TOKENS, OPERATIONS
 from envoy.ports.clock import FixedClock
 from tests.support.scripted_llm import ScriptedLanguageModel
@@ -26,13 +32,18 @@ class DelayedModel(ScriptedLanguageModel):
 async def main():
     model = DelayedModel(
         [
-            (lambda data: json.loads(data)["message"] == "Согласен", IntentWire(kind="accept")),
+            (lambda data: json.loads(data).get("message") == "Согласен", IntentWire(kind="accept")),
             (
-                lambda data: json.loads(data)["message"] == "завтра в 10:00",
+                lambda data: json.loads(data).get("message") == "завтра в 10:00",
                 IntentWire(
                     kind="propose", values=[{"issue": "time", "value": "2026-12-02T10:00:00+00:00"}]
                 ),
             ),
+            (
+                lambda data: json.loads(data).get("message") == "Может, как-нибудь после обеда?",
+                IntentWire(kind="unclear", missing=["time"]),
+            ),
+            (lambda data: "options" in json.loads(data), CounterofferChoice(option_id=1)),
         ]
     )
     translator = LlmTranslator(
@@ -50,6 +61,19 @@ async def main():
         assert isinstance(accepted, AcceptIntent)
         assert isinstance(proposed, Propose)
         assert proposed.offer.values == {"time": NOW + timedelta(days=1, hours=1), "place": "cafe"}
+        unclear = await translator.parse_intent(
+            "Может, как-нибудь после обеда?", issues, NOW, "UTC"
+        )
+        assert isinstance(unclear, Unclear)
+        assert unclear.missing == ("time",)
+        choice = await translator.choose_counteroffer(
+            [OFFER, proposed.offer],
+            [1, 2],
+            NegotiationContext([], None, OFFER),
+            "Если возможно попозже",
+            "UTC",
+        )
+        assert choice == proposed.offer
     labels = ("llm", "structured_completion", "ok")
     print(
         json.dumps(
