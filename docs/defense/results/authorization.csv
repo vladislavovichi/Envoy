@@ -1,0 +1,6 @@
+case,verdict,reason
+forbidden place,Deny,outside_constraints
+below reservation,Deny,below_reservation
+accept without approval,Escalate,confirm_action
+accept with unrelated approval,Escalate,confirm_action
+accept with matching owner approval,Allow,

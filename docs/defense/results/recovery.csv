@@ -1,0 +1,2 @@
+case,termination,recovery_ms,decision_preserved,deliveries,undelivered,state,duplicate_replays
+before_delivery_claim,SIGKILL,44.795,true,1,0,NEGOTIATING,2

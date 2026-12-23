@@ -57,7 +57,7 @@ def main():
         ),
     )
     with Path("docs/defense/results/authorization.csv").open("w", newline="") as stream:
-        writer = csv.writer(stream)
+        writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(("case", "verdict", "reason"))
         for name, action, approved, expected, reason in cases:
             verdict = authorizer.authorize(

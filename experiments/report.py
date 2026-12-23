@@ -74,6 +74,11 @@ def write_table(path, headers, rows):
     )
 
 
+def save_svg(fig, path):
+    fig.savefig(path, metadata={"Date": None})
+    path.write_text("\n".join(line.rstrip() for line in path.read_text().splitlines()) + "\n")
+
+
 def plot_strategies(summary, destination):
     fig, axes = plt.subplots(2, 2, figsize=(9.0, 6.2), layout="constrained")
     metrics = (
@@ -111,7 +116,7 @@ def plot_strategies(summary, destination):
             ax.set_ylim(*limits)
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="outside upper center", ncols=3, frameon=False)
-    fig.savefig(destination / "strategies.svg", metadata={"Date": None})
+    save_svg(fig, destination / "strategies.svg")
     plt.close(fig)
 
 
@@ -152,7 +157,7 @@ def plot_performance(rows, destination):
         ax.set_xlabel("Candidate grid size (cells)")
         ax.grid(alpha=0.25)
         ax.set_axisbelow(True)
-    fig.savefig(destination / "performance.svg", metadata={"Date": None})
+    save_svg(fig, destination / "performance.svg")
     plt.close(fig)
 
 
