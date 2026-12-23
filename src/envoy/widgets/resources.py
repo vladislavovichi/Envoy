@@ -14,10 +14,16 @@ WIDGET_KINDS: tuple[WidgetKind, ...] = ("dashboard", "escalation", "summary", "m
 _MESSAGE = re.compile(r"\{\{(html|js):([a-z0-9_.]+)\}\}")
 
 
+def widget_version(kind: WidgetKind) -> int:
+    return 2 if kind in {"dashboard", "escalation"} else CURRENT_VERSION
+
+
 def load_widget(
-    kind: WidgetKind, version: int = CURRENT_VERSION, *, locale: str = DEFAULT_LOCALE
+    kind: WidgetKind, version: int | None = None, *, locale: str = DEFAULT_LOCALE
 ) -> str:
-    return _load_widget(kind, version, resolve_locale(locale))
+    return _load_widget(
+        kind, widget_version(kind) if version is None else version, resolve_locale(locale)
+    )
 
 
 @cache

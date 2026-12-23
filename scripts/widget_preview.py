@@ -50,6 +50,10 @@ SAMPLES: dict[str, tuple[WidgetKind, dict[str, object], str]] = {
             ],
             "proximity": 50,
             "verified": None,
+            "explanation": (
+                "Выбран допустимый вариант с полезностью 82% от максимальной шкалы. "
+                "Сохранены условия собеседника: время."
+            ),
         },
         "light",
     ),
@@ -62,6 +66,7 @@ SAMPLES: dict[str, tuple[WidgetKind, dict[str, object], str]] = {
             "remaining": 3600,
             "issues": [{"name": "место", "ours": LONG_PLACE, "theirs": None}],
             "outcome": "pending",
+            "explanation": "Предложение соответствует мандату и проходит порог полезности (82%).",
         },
         "dark",
     ),

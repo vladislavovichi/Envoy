@@ -21,7 +21,7 @@ from envoy.locale import tr
 from envoy.ports.clock import Clock
 from envoy.security.widget_projection import Dashboard, EscalationCard, IssueRow, SummaryRow
 from envoy.telegram.ports import SendRejected, WidgetTransport
-from envoy.widgets.resources import CURRENT_VERSION, WidgetKind, load_widget
+from envoy.widgets.resources import WidgetKind, load_widget, widget_version
 
 logger = structlog.get_logger()
 STATE_LIMIT = 1024
@@ -68,6 +68,7 @@ def dashboard_state(card: Dashboard, limit: int | None = None) -> str:
             "issues": _issues(card.issues, limit),
             "proximity": card.proximity,
             "verified": card.verified,
+            **({"explanation": card.explanation} if card.explanation else {}),
         }
     )
 
@@ -82,6 +83,7 @@ def escalation_state(card: EscalationCard, now: datetime) -> str:
             "remaining": remaining if card.outcome == "pending" else 0,
             "issues": _issues(card.issues),
             "outcome": card.outcome,
+            **({"explanation": card.explanation} if card.explanation else {}),
         }
     )
 
@@ -133,7 +135,7 @@ class WidgetOwnerView:
         try:
             return await self._transport.send_widget(
                 target.chat_id,
-                load_widget(kind, CURRENT_VERSION),
+                load_widget(kind),
                 state,
                 caption,
                 thread_id=target.thread_id,
@@ -170,7 +172,7 @@ class WidgetOwnerView:
             await self._text.dashboard(target, session, card)
             return
         ref = record.dashboard_widget
-        if ref is not None and ref.version == CURRENT_VERSION:
+        if ref is not None and ref.version == widget_version("dashboard"):
             if card.revision <= ref.revision:
                 return
             if await self._edit(ref, state):
@@ -184,7 +186,8 @@ class WidgetOwnerView:
             await self._text.dashboard(target, session, card)
             return
         await self._sessions.set_dashboard_widget(
-            session, WidgetRef(target.chat_id, message_id, CURRENT_VERSION, card.revision)
+            session,
+            WidgetRef(target.chat_id, message_id, widget_version("dashboard"), card.revision),
         )
 
     async def escalation(
@@ -216,7 +219,7 @@ class WidgetOwnerView:
         await self._store.put_escalation(
             session,
             card.cause,
-            WidgetRef(target.chat_id, message_id, CURRENT_VERSION, card.revision),
+            WidgetRef(target.chat_id, message_id, widget_version("escalation"), card.revision),
         )
 
     def _prefix(
@@ -242,7 +245,7 @@ class WidgetOwnerView:
             if message_id is None:
                 await self._text.summary(target, day, rows)
                 return
-            ref = WidgetRef(target.chat_id, message_id, CURRENT_VERSION, SUMMARY_REVISION)
+            ref = WidgetRef(target.chat_id, message_id, widget_version("summary"), SUMMARY_REVISION)
             await self._store.put_summary(SummaryWidgetRef(target, day, ref, prefix))
             shown = len(prefix)
         else:
