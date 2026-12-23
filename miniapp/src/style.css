@@ -1018,6 +1018,20 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .calendar-conflict small, .calendar-busy-row small { display: block; font-size: .72rem; }
 .calendar-busy-row { grid-template-columns: minmax(0, 6.1rem) minmax(0, 1fr); }
 .calendar-busy-row small { color: var(--error); }
+.calendar-work-hours { display: grid; gap: 12px; }
+.calendar-work-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.calendar-work-day {
+  position: relative; display: grid; justify-items: center; gap: 5px;
+  padding: 8px 0; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--field); cursor: pointer; font-size: .85rem;
+}
+.calendar-work-day:has(input:checked) { color: var(--focus); border-color: var(--focus); background: var(--tint); }
+.calendar-work-day input { width: 15px; height: 15px; margin: 0; accent-color: var(--focus); }
+.calendar-free-period {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 10px 0; border-block-end: 1px solid var(--line); font-size: .9rem;
+}
+.calendar-free-period strong { white-space: nowrap; color: var(--focus); font-variant-numeric: tabular-nums; }
 .previous-schedule { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--field); }
 .previous-schedule p { font-weight: 600; }
 .week-copy { width: 100%; text-align: center; font-size: .9rem; }

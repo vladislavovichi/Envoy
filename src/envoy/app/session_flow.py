@@ -20,7 +20,12 @@ from envoy.app.meeting_details import (
 )
 from envoy.app.meeting_preferences import MeetingPreferenceStore
 from envoy.app.owner_view import OwnerPresenter
-from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
+from envoy.app.personal_calendar import (
+    CalendarLinks,
+    CalendarUnavailable,
+    resolve_calendar_mandate,
+    with_calendar,
+)
 from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
 from envoy.app.renderer import REPLY_PERMISSION, MessageRenderer
 from envoy.app.steps import SessionContext, SessionSteps
@@ -205,13 +210,17 @@ class SessionFlow:
                 return None
             compiled = steps.compile(stored)
             now = steps.clock.now()
-            if _all_times_passed(compiled, now):
+            if stored.mandate.calendar_schedule is None and _all_times_passed(compiled, now):
                 await steps.sender.send_message(
                     connection.user_chat_id, self._messages.owner_notice("meeting_time_passed")
                 )
                 return None
             try:
-                mandate = stored.mandate
+                mandate = await resolve_calendar_mandate(
+                    self._calendar_links, owner, stored.mandate, now
+                )
+                if mandate is not stored.mandate:
+                    compiled = compile_mandate(mandate)
                 if compiled.template == "meeting" and any(
                     isinstance(issue, DatetimeIssue) and any(issue.ends) for issue in mandate.issues
                 ):
@@ -309,7 +318,9 @@ class SessionFlow:
     ) -> bool:
         now = self._steps.clock.now()
         mandate = ctx.stored.mandate
-        if _all_times_passed(self._steps.compile(ctx.stored), now):
+        if mandate.calendar_schedule is None and _all_times_passed(
+            self._steps.compile(ctx.stored), now
+        ):
             await self._expire_meeting(ctx)
             return False
         reference = (
@@ -323,6 +334,15 @@ class SessionFlow:
             or (offer_minutes(reference) if reference else None)
             or ctx.view.duration_minutes
         )
+        try:
+            mandate = await resolve_calendar_mandate(
+                self._calendar_links, ctx.record.owner_id, mandate, now
+            )
+        except CalendarUnavailable:
+            await self._steps.notify_owner(
+                ctx.record, self._messages.owner_notice("calendar_unavailable")
+            )
+            return False
         if mandate.template == "meeting" and minutes is not None:
             starts = await meeting_starts(
                 mandate, now, self._meeting_bookings, ctx.record.owner_id, ctx.record.id
@@ -636,8 +656,10 @@ class SessionFlow:
         await self.recover_resolution(ctx)
         if _closed(ctx):
             return
-        if ctx.view.state is SessionState.NEGOTIATING and _all_times_passed(
-            ctx.compiled, self._steps.clock.now()
+        if (
+            ctx.stored.mandate.calendar_schedule is None
+            and ctx.view.state is SessionState.NEGOTIATING
+            and _all_times_passed(ctx.compiled, self._steps.clock.now())
         ):
             await self._expire_meeting(ctx)
             return
@@ -711,7 +733,9 @@ class SessionFlow:
         await self._flush_undelivered(ctx)
         if ctx.view.state is not SessionState.NEGOTIATING or not ctx.view.disclosed:
             return
-        if _all_times_passed(ctx.compiled, self._steps.clock.now()):
+        if ctx.stored.mandate.calendar_schedule is None and _all_times_passed(
+            ctx.compiled, self._steps.clock.now()
+        ):
             await self._expire_meeting(ctx)
             return
         parsed = ctx.find(IntentParsed, cause)
@@ -761,6 +785,7 @@ class SessionFlow:
                             if issue.id == "time"
                             and isinstance(issue, DatetimeIssue)
                             and isinstance(time, datetime)
+                            and ctx.stored.mandate.calendar_schedule is None
                         ),
                         None,
                     )

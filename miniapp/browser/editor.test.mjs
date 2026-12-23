@@ -63,7 +63,9 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
       const respond = (json, status = 200) => route.fulfill({ json, status });
       switch (path) {
         case "/miniapp/admin/status": return respond({}, 403);
-        case "/miniapp/profile/calendar": return respond({ connected: true, checked_at: "2026-12-21T06:00:00Z", blocked_slots: 1, complete: true, busy_intervals: [["2026-12-22T07:15:00Z", "2026-12-22T07:45:00Z"]] });
+        case "/miniapp/profile/calendar":
+        case "/miniapp/profile/calendar/sync":
+          return respond({ connected: true, checked_at: "2026-12-21T06:00:00Z", blocked_slots: 1, complete: true, busy_intervals: [["2026-12-22T07:15:00Z", "2026-12-22T07:45:00Z"]] });
         case "/miniapp/meeting-preferences": return respond(preferences);
         case "/miniapp/mandates/active": return respond({
           enrolled: true, owner_key: vectors.ed25519.public_key, recovery_key: null,
@@ -95,7 +97,7 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     assert.equal(await copy.isVisible(), false);
     await page.getByRole("button", { name: "Предыдущая неделя" }).click();
     if (process.env.ENVOY_EDITOR_SCREENSHOT) {
-      await page.locator(".availability").screenshot({ path: "/tmp/envoy-previous-week.png" });
+      await page.locator(".availability:visible").screenshot({ path: "/tmp/envoy-previous-week.png" });
     }
     await copy.click();
     assert.equal(await copy.isVisible(), false);
@@ -127,6 +129,24 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     if (process.env.ENVOY_EDITOR_SCREENSHOT) {
       await page.screenshot({ path: process.env.ENVOY_EDITOR_SCREENSHOT });
     }
+    await page.getByRole("switch", { name: /Доступность из Яндекс Календаря/ }).check();
+    await page.getByText("Свободные периоды на ближайшие 7 дней", { exact: true }).waitFor();
+    await page.getByText(/10:45.*18:00/).waitFor();
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await page.locator(".availability:visible").screenshot({ path: "/tmp/envoy-calendar-driven.png" });
+    }
+    await review.click();
+    await confirm.click();
+    await page.getByText("Условия опубликованы.", { exact: true }).waitFor();
+    assert.deepEqual(publish.params.body.calendar_schedule, {
+      weekdays: [0, 1, 2, 3, 4], start_minute: 540, end_minute: 1080,
+    });
+    await page.reload();
+    await page.getByRole("switch", { name: /Доступность из Яндекс Календаря/ }).waitFor();
+    assert.equal(await page.getByRole("switch", { name: /Доступность из Яндекс Календаря/ }).isChecked(), true);
+    await page.getByText("Действующие условия", { exact: true }).click();
+    await page.locator(".active-choices").getByText("Свободные периоды на ближайшие 7 дней", { exact: true }).waitFor();
+    assert.equal(await page.locator(".active-choices").getByText(/2000/).count(), 0);
     assert.deepEqual(unexpected, []);
   } finally {
     await browser?.close();

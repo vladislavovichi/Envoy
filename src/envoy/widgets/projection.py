@@ -104,6 +104,8 @@ def slot_label(value: datetime, end: datetime | None, label: Any) -> str:
 
 
 def apply_request(mandate: Mandate, view: WidgetMandateView, request: MandateRequest) -> Mandate:
+    if mandate.calendar_schedule is not None:
+        raise MandateRequestRejected("bad_format")
     if request.revision != view.revision:
         raise MandateRequestRejected("stale_revision")
     if any(index >= len(view.slots) for index in request.selected):

@@ -11,7 +11,7 @@ import { DraftStore } from "./draft";
 import { playGlint } from "./dom";
 import { button, disclosure, element, meetingEditor } from "./editor";
 import { buildMandate, readMeetingMandate, type MeetingState } from "./mandate";
-import { dayChoices, isPastWeekSlot, weekStart } from "./schedule";
+import { calendarFreePeriods, dayChoices, isPastWeekSlot, minuteLabel, weekStart } from "./schedule";
 import { StorageUnavailable } from "./storage";
 import { stores, webApp } from "./telegram";
 import { systemStatusPanel } from "./system-status";
@@ -84,13 +84,20 @@ function review(state: MeetingState): HTMLElement {
     }
     node.append(details);
   };
-  row(t("app.review_when"), state.slots.map((slot) => {
+  if (state.calendar_schedule) {
+    const { weekdays, start_minute, end_minute } = state.calendar_schedule;
+    const day = new Intl.DateTimeFormat(dateLocale, { weekday: "short", timeZone: "UTC" });
+    row(t("app.review_when"), [
+      t("calendar.free_next_week"),
+      `${weekdays.map(index => day.format(new Date(Date.UTC(2026, 11, 21 + index)))).join(", ")} · ${minuteLabel(start_minute)}–${minuteLabel(end_minute)}`,
+    ]);
+  } else row(t("app.review_when"), state.slots.map((slot) => {
     const [start, end] = slot.split("/");
     return end ? `${formatDate(`${start}Z`, DATE)} — ${end.includes("T") ? formatDate(`${end}Z`, DATE) : end}` : formatDate(`${start}Z`, DATE);
   }));
   row(t("common.timezone"), [state.timezone]);
   row(t("common.where"), state.places);
-  row(t("app.validity"), [state.keep_across_weeks ? t("app.until_replaced") : t("app.until_monday")]);
+  row(t("app.validity"), [state.keep_across_weeks || state.calendar_schedule ? t("app.until_replaced") : t("app.until_monday")]);
   if (state.excluded.length) row(t("common.excluded_places"), state.excluded);
 
   row(t("app.confirmation"), [state.confirm_before_agreeing ? t("app.manual") : t("app.auto")]);
@@ -108,11 +115,34 @@ function review(state: MeetingState): HTMLElement {
   return result;
 }
 
-function activeChoices(mandate: NonNullable<ActiveStatus["mandate"]>): HTMLElement | null {
+function activeChoices(mandate: NonNullable<ActiveStatus["mandate"]>, calendar?: CalendarStatus): HTMLElement | null {
   const issues = mandate.body.issues;
   if (!Array.isArray(issues)) return null;
   const node = element("div", undefined, { class: "active-choices" });
+  const state = readMeetingMandate(mandate.body, DEFAULTS.timezone);
   for (const [id, label] of [["time", t("app.review_when")], ["place", t("common.where")]]) {
+    if (id === "time" && state?.calendar_schedule) {
+      const { weekdays, start_minute, end_minute } = state.calendar_schedule;
+      const day = new Intl.DateTimeFormat(dateLocale, { weekday: "short", timeZone: "UTC" });
+      const group = element("div");
+      group.append(element("strong", t("calendar.source")),
+        element("p", `${weekdays.map(index => day.format(new Date(Date.UTC(2026, 11, 21 + index)))).join(", ")} · ${minuteLabel(start_minute)}–${minuteLabel(end_minute)}`));
+      if (calendar?.connected && calendar.complete && calendar.checked_at) {
+        const format = new Intl.DateTimeFormat(dateLocale, { timeZone: state.timezone, dateStyle: "medium", timeStyle: "short" });
+        const lower = Date.parse(calendar.checked_from ?? calendar.checked_at);
+        const upper = calendar.checked_until ? Date.parse(calendar.checked_until) : lower + 7 * 86400000;
+        const free = calendarFreePeriods(state.calendar_schedule, state.timezone, [...(calendar.busy_intervals ?? []), ...(calendar.reserved_intervals ?? [])])
+          .map(([start, end]) => [Math.max(start, lower), Math.min(end, upper)] as const)
+          .filter(([start, end]) => end > start);
+        const list = element("ul");
+        list.append(...free.map(([start, end]) => element("li", format.formatRange(new Date(start), new Date(end)))));
+        group.append(element("strong", t("calendar.free_next_week")), free.length ? list : element("p", t("calendar.no_free")));
+      } else {
+        group.append(element("p", t("calendar.exact_required"), { class: "muted" }));
+      }
+      node.append(group);
+      continue;
+    }
     const issue = issues.find((issue: unknown) =>
       issue && typeof issue === "object" && "id" in issue && issue.id === id && "choices" in issue,
     );
@@ -442,7 +472,11 @@ async function showEditor(
   const calendarSync = calendarSyncControl(api, status => {
     calendar = status;
     editor.setCalendar(status);
-  });
+    if (displayed?.body.calendar_schedule) {
+      const choices = activeChoices(displayed, calendar);
+      if (choices) activeDetails.querySelector(".active-choices")?.replaceWith(choices);
+    }
+  }, () => Boolean(displayed?.body.calendar_schedule || editor.current(true).calendar_schedule));
 
   function createEditor(mandate: MeetingState | null, history: MeetingState | null) {
     const form = meetingEditor(mandate ?? { ...state, ...preferences }, () => {
@@ -457,6 +491,10 @@ async function showEditor(
       }
       : preferences);
     form.setCalendar(calendar);
+    form.node.addEventListener("change", event => {
+      if ((event.target as HTMLInputElement).id === "calendar-source"
+        && (event.target as HTMLInputElement).checked) void calendarSync.refresh();
+    });
     form.node.append(preferenceFeedback);
     return form;
   }
@@ -704,7 +742,7 @@ async function showEditor(
         const expiryFormat = new Intl.DateTimeFormat(dateLocale, { dateStyle: "long", timeStyle: "short", timeZone: zone });
         activeDetails.append(element("p", t("app.expiry", { date: formatDate(mandate.expires_at, expiryFormat) }), { class: "muted" }));
       }
-      const choices = activeChoices(mandate);
+      const choices = activeChoices(mandate, calendar);
       if (choices) activeDetails.append(choices);
       if (app.mode === "sign") {
         const cancel = button(t("app.cancel_terms"), "text-button error");
@@ -811,7 +849,7 @@ async function showEditor(
     });
   }
   renderStatus(initial);
-  header.after(calendarSync, editor.node, active, activeDetails, security, agent);
+  header.after(calendarSync.node, editor.node, active, activeDetails, security, agent);
   root.append(controls, dialog);
   return syncPreferences;
 }

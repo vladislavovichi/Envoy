@@ -13,7 +13,18 @@ export interface MeetingState {
   private_calendar?: boolean;
   keep_across_weeks?: boolean;
   deposit_stars?: number;
+  calendar_schedule?: CalendarSchedule;
 }
+
+export interface CalendarSchedule {
+  weekdays: number[];
+  start_minute: number;
+  end_minute: number;
+}
+
+export const DEFAULT_CALENDAR_SCHEDULE: CalendarSchedule = {
+  weekdays: [0, 1, 2, 3, 4], start_minute: 540, end_minute: 1080,
+};
 
 export const DEPOSIT_PROVIDER = "stars";
 export const DEPOSIT_WARNING = t("mandate.gift_warning");
@@ -37,6 +48,7 @@ interface SavedMeeting {
   deposit?: { provider: string; required: string; amount: number };
   meeting_timezone?: string;
   keep_across_weeks?: boolean;
+  calendar_schedule?: CalendarSchedule;
 }
 
 function excludedPlaces(rule: Constraint): string[] {
@@ -68,7 +80,7 @@ export function readMeetingMandate(body: Record<string, unknown> | undefined, ti
   const saved = body as unknown as SavedMeeting;
   timezone = saved.meeting_timezone ?? timezone;
   return {
-    slots: meetingTimes(saved, zoneFormatter(timezone)).map(({ local }) => local),
+    slots: saved.calendar_schedule ? [] : meetingTimes(saved, zoneFormatter(timezone)).map(({ local }) => local),
     timezone,
     places: [...saved.issues.find(({ id }) => id === "place")!.choices],
     excluded: [...new Set(saved.hard_constraints?.flatMap(excludedPlaces))],
@@ -78,6 +90,7 @@ export function readMeetingMandate(body: Record<string, unknown> | undefined, ti
     confirm_before_agreeing: saved.escalation.always?.includes("accept_deal") ?? false,
     private_calendar: saved.privacy?.psi_slots ?? false,
     keep_across_weeks: saved.keep_across_weeks ?? false,
+    ...(saved.calendar_schedule ? { calendar_schedule: saved.calendar_schedule } : {}),
     deposit_stars: saved.deposit?.provider === DEPOSIT_PROVIDER && saved.deposit.required === "always" ? saved.deposit.amount : 0,
   };
 }
@@ -184,7 +197,16 @@ function points(entries: Array<[number, number]>): Array<[number, number]> {
 export function validate(state: MeetingState, savedRounds?: number): string[] {
   const errors: string[] = [];
   const bounds = formBounds(savedRounds);
-  if (state.slots.length === 0) errors.push(t("common.time_required"));
+  if (!state.calendar_schedule && state.slots.length === 0) errors.push(t("common.time_required"));
+  if (state.calendar_schedule) {
+    const { weekdays, start_minute, end_minute } = state.calendar_schedule;
+    if (!weekdays.length || new Set(weekdays).size !== weekdays.length
+      || weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)
+      || !Number.isInteger(start_minute) || !Number.isInteger(end_minute)
+      || start_minute < 0 || end_minute > 1440 || start_minute >= end_minute) {
+      errors.push(t("calendar.work_hours_error"));
+    }
+  }
   if (new Set(state.slots.map(slot => slot.split("/")[0])).size !== state.slots.length) errors.push(t("mandate.duplicate_times"));
   if (state.places.length === 0) errors.push(t("common.place_required"));
   if (new Set(state.places).size !== state.places.length) errors.push(t("mandate.duplicate_places"));
@@ -217,7 +239,9 @@ export function buildMandate(
   const existing = new Map(saved && original?.timezone === state.timezone
     ? meetingTimes(saved, formatter).map(({ local, start, end }) => [local.split("/")[0], { local, start, end }])
     : []);
-  const intervals = state.slots.map((slot) => {
+  const intervals = state.calendar_schedule
+    ? [{ start: "2000-01-03T00:00:00Z", end: "2000-01-03T00:01:00Z" }]
+    : state.slots.map((slot) => {
     const [local = "", finish] = slot.split("/");
     const previous = existing.get(local);
     if (previous?.local === slot) return { start: previous.start, end: previous.end };
@@ -243,7 +267,7 @@ export function buildMandate(
       value_functions: {
         time: {
           points: points(
-            intervals.map(({ start }, rank) => [Date.parse(start) / 1000, rankValue(rank, intervals.length)]),
+            intervals.map(({ start }, rank) => [Date.parse(start) / 1000, state.calendar_schedule ? 1 : rankValue(rank, intervals.length)]),
           ),
         },
         place: {
@@ -265,6 +289,7 @@ export function buildMandate(
   if (!saved || !original) {
     return {
       ...mandate,
+      ...(state.calendar_schedule ? { calendar_schedule: state.calendar_schedule } : {}),
       ...(deposit > 0 ? { limits: { ...mandate.limits, max_deposit: deposit }, deposit: depositPolicy } : {}),
       ...(state.private_calendar ? { privacy: { psi_slots: true } } : {}),
       ...(state.keep_across_weeks ? { keep_across_weeks: true } : {}),
@@ -273,8 +298,9 @@ export function buildMandate(
 
   const result = { ...active };
   const changed = (field: keyof MeetingState) => JSON.stringify(state[field]) !== JSON.stringify(original[field]);
-  const timeIssueChanged = changed("timezone") || changed("slots");
-  const timeRankChanged = changed("timezone")
+  const calendarChanged = changed("calendar_schedule");
+  const timeIssueChanged = changed("timezone") || changed("slots") || calendarChanged;
+  const timeRankChanged = changed("timezone") || calendarChanged
     || state.slots.map(slot => slot.split("/")[0]).join() !== original.slots.map(slot => slot.split("/")[0]).join();
   if (timeIssueChanged || changed("places")) {
     result.issues = saved.issues.map(issue => issue.id === "time"
@@ -302,6 +328,10 @@ export function buildMandate(
   if (changed("confirm_before_agreeing")) result.escalation = { ...saved.escalation, ...mandate.escalation };
   if (Boolean(state.private_calendar) !== original.private_calendar) result.privacy = { ...saved.privacy, psi_slots: state.private_calendar ?? false };
   if (Boolean(state.keep_across_weeks) !== original.keep_across_weeks) result.keep_across_weeks = state.keep_across_weeks ?? false;
+  if (calendarChanged) {
+    if (state.calendar_schedule) result.calendar_schedule = state.calendar_schedule;
+    else delete result.calendar_schedule;
+  }
   if (deposit !== original.deposit_stars) {
     if (deposit > 0) result.deposit = { ...(original.deposit_stars ? saved.deposit : {}), ...depositPolicy };
     else delete result.deposit;
@@ -318,6 +348,7 @@ export function describeChanges(
     template: t("mandate.diff_template"),
     meeting_timezone: t("mandate.diff_timezone"),
     keep_across_weeks: t("mandate.diff_validity"),
+    calendar_schedule: t("calendar.source"),
     issues: t("mandate.diff_issues"),
     utility: t("mandate.diff_priority"),
     hard_constraints: t("mandate.diff_excluded"),

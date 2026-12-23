@@ -440,6 +440,7 @@ def _miniapp(
             storage.subscriptions, settings.owner_ids, clock, storage.admin_invites
         ),
         calendar_links=calendar,
+        meeting_bookings=pipeline.stores.meeting_bookings,
         meeting_preferences=storage.meeting_preferences,
         summary_settings=summary_settings,
         caila_models=caila_models,

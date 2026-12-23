@@ -160,20 +160,24 @@ export async function showCalendar(content: HTMLElement, status: HTMLElement, ap
   await load();
 }
 
-export function calendarSyncControl(api: ApiClient, onChange: (calendar: CalendarStatus) => void): HTMLElement {
+export function calendarSyncControl(
+  api: ApiClient, onChange: (calendar: CalendarStatus) => void, live: () => boolean = () => false,
+) {
   const row = element("div", undefined, { class: "calendar-sync" });
   const sync = syncButton();
   const status = element("p", undefined, { class: "muted", role: "status" });
   row.hidden = true;
   row.append(status, sync);
+  let current: CalendarStatus = { connected: false };
   function render(calendar: CalendarStatus): void {
+    current = calendar;
     row.hidden = !calendar.connected;
     status.textContent = summary(calendar);
     onChange(calendar);
   }
   changes.addEventListener("calendar", event => render((event as CustomEvent<CalendarStatus>).detail));
-  void api.calendar().then(render, () => undefined);
-  sync.onclick = async () => {
+  async function synchronize(): Promise<void> {
+    if (sync.disabled) return;
     sync.disabled = true;
     status.textContent = t("calendar.syncing");
     try { publish(await api.syncCalendar()); }
@@ -182,6 +186,18 @@ export function calendarSyncControl(api: ApiClient, onChange: (calendar: Calenda
       status.textContent = error instanceof ApiError && error.reason === "calendar_not_connected"
         ? t("calendar.removed") : t("calendar.sync_error");
     } finally { sync.disabled = false; }
+  }
+  void api.calendar().then(calendar => {
+    render(calendar);
+    if (calendar.connected && (live() || !calendar.checked_at)) void synchronize();
+  }, () => undefined);
+  sync.onclick = synchronize;
+  const refresh = () => {
+    if (row.isConnected && document.visibilityState === "visible" && current.connected && live()) {
+      void synchronize();
+    }
   };
-  return row;
+  document.addEventListener("visibilitychange", refresh);
+  setInterval(refresh, 60_000);
+  return { node: row, refresh: synchronize };
 }

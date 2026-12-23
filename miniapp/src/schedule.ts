@@ -1,5 +1,5 @@
 import { t } from "./locale";
-import { zonedIso } from "./mandate";
+import { zonedIso, type CalendarSchedule } from "./mandate";
 
 export function dayChoices(timezone: string, now = new Date()): [string, string] {
   const today = new Intl.DateTimeFormat("sv-SE", {
@@ -12,6 +12,42 @@ export function calendarDay(day: string, offset: number): string {
   const date = new Date(`${day}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + offset);
   return date.toISOString().slice(0, 10);
+}
+
+export function minuteLabel(minute: number): string {
+  return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+}
+
+export function calendarFreePeriods(
+  schedule: CalendarSchedule,
+  timezone: string,
+  occupied: [string, string][],
+  now = new Date(),
+): [number, number][] {
+  const [today] = dayChoices(timezone, now);
+  const earliest = Math.floor(now.getTime() / 60000) * 60000 + 60000;
+  const busy = occupied.map(([start, end]) => [Date.parse(start), Date.parse(end)] as const)
+    .filter(([start, end]) => Number.isFinite(start) && end > start)
+    .sort(([left], [right]) => left - right);
+  const free: [number, number][] = [];
+  function at(day: string, minute: number): number {
+    return Date.parse(zonedIso(`${minute === 1440 ? calendarDay(day, 1) : day}T${minuteLabel(minute % 1440)}`, timezone));
+  }
+  for (let offset = 0; offset < 7; offset++) {
+    const day = calendarDay(today, offset);
+    if (!schedule.weekdays.includes((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7)) continue;
+    let cursor = Math.max(earliest, at(day, schedule.start_minute));
+    const end = at(day, schedule.end_minute);
+    if (cursor >= end) continue;
+    for (const [begins, finishes] of busy) {
+      if (finishes <= cursor) continue;
+      if (begins >= end) break;
+      if (cursor < begins) free.push([cursor, begins]);
+      cursor = Math.max(cursor, finishes);
+    }
+    if (cursor < end) free.push([cursor, end]);
+  }
+  return free;
 }
 
 export function weekStart(day: string): string {

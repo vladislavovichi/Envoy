@@ -9,9 +9,12 @@ export type MeetingPreferences = ReturnType<typeof preferencesResponse>;
 export interface CalendarStatus {
   connected: boolean;
   checked_at?: string | null;
+  checked_from?: string;
+  checked_until?: string;
   configured?: boolean;
   blocked_slots?: number;
   busy_intervals?: [string, string][];
+  reserved_intervals?: [string, string][];
   complete?: boolean;
 }
 

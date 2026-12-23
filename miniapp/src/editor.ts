@@ -1,7 +1,7 @@
-import { t } from "./locale";
-import type { MeetingPreferences } from "./api";
-import { DEPOSIT_WARNING, formBounds, type MeetingState } from "./mandate";
-import { dayChoices } from "./schedule";
+import { dateLocale, t } from "./locale";
+import type { CalendarStatus, MeetingPreferences } from "./api";
+import { DEFAULT_CALENDAR_SCHEDULE, DEPOSIT_WARNING, formBounds, type CalendarSchedule, type MeetingState } from "./mandate";
+import { calendarFreePeriods, dayChoices, minuteLabel } from "./schedule";
 
 import { availability } from "./availability";
 import { button, disclosure, element, field } from "./dom";
@@ -124,6 +124,73 @@ export function meetingEditor(
     zones.append(element("option", undefined, { value: zone }));
   }
   const slots = availability(state.slots, timezone, onChange, saved, previousSlots);
+  const calendarMode = toggle(t("calendar.source"), t("calendar.source_hint"), Boolean(state.calendar_schedule));
+  calendarMode.input.id = "calendar-source";
+  const calendarControls = element("section", undefined, { class: "availability calendar-work-hours" });
+  const selectedSchedule = state.calendar_schedule ?? DEFAULT_CALENDAR_SCHEDULE;
+  const weekdays = Array.from({ length: 7 }, (_, index) => {
+    const input = element("input", undefined, { type: "checkbox" });
+    input.checked = selectedSchedule.weekdays.includes(index);
+    const label = new Intl.DateTimeFormat(dateLocale, { weekday: "short", timeZone: "UTC" })
+      .format(new Date(Date.UTC(2026, 11, 21 + index)));
+    const node = element("label", undefined, { class: "calendar-work-day" });
+    node.append(element("span", label), input);
+    return { input, node };
+  });
+  const days = element("div", undefined, { class: "calendar-work-days" });
+  days.append(...weekdays.map(({ node }) => node));
+  const startHour = element("input", undefined, { type: "time", value: minuteLabel(selectedSchedule.start_minute), required: "" });
+  const endHour = element("input", undefined, { type: "time", value: minuteLabel(selectedSchedule.end_minute % 1440), required: "" });
+  const hours = element("div", undefined, { class: "field-grid" });
+  hours.append(field(t("calendar.work_start"), startHour), field(t("calendar.work_end"), endHour));
+  const freePreview = element("div", undefined, { class: "availability-list", role: "status" });
+  calendarControls.append(element("h2", t("calendar.work_hours")), days, hours,
+    element("h3", t("calendar.free_next_week")), freePreview);
+  let calendar: CalendarStatus = { connected: false };
+  const parseMinutes = (value: string) => value ? Number(value.slice(0, 2)) * 60 + Number(value.slice(3)) : NaN;
+  const calendarSchedule = (): CalendarSchedule => ({
+    weekdays: weekdays.flatMap(({ input }, index) => input.checked ? [index] : []),
+    start_minute: parseMinutes(startHour.value),
+    end_minute: endHour.value === "00:00" ? 1440 : parseMinutes(endHour.value),
+  });
+  function renderCalendarMode(): void {
+    const enabled = calendarMode.input.checked;
+    calendarMode.node.hidden = !calendar.connected && !enabled;
+    calendarControls.hidden = !enabled;
+    slots.node.hidden = slots.priorities.hidden = enabled;
+    keep.node.hidden = enabled;
+    freePreview.replaceChildren();
+    if (!enabled) return;
+    const schedule = calendarSchedule();
+    if (!calendar.connected || !calendar.complete || !calendar.checked_at) {
+      freePreview.append(element("p", t("calendar.exact_required"), { class: "muted" }));
+      return;
+    }
+    if (!schedule.weekdays.length || !(schedule.start_minute < schedule.end_minute)) return;
+    try {
+      const zone = timezone.value.trim();
+      const dateFormat = new Intl.DateTimeFormat(dateLocale, { timeZone: zone, day: "numeric", month: "short", weekday: "short" });
+      const timeFormat = new Intl.DateTimeFormat(dateLocale, { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+      const lower = Date.parse(calendar.checked_from ?? calendar.checked_at);
+      const upper = calendar.checked_until ? Date.parse(calendar.checked_until) : lower + 7 * 86400000;
+      const free = calendarFreePeriods(schedule, zone, [...(calendar.busy_intervals ?? []), ...(calendar.reserved_intervals ?? [])])
+        .map(([start, end]) => [Math.max(start, lower), Math.min(end, upper)] as const)
+        .filter(([start, end]) => end > start);
+      if (!free.length) freePreview.append(element("p", t("calendar.no_free"), { class: "muted" }));
+      for (const [start, end] of free) {
+        const row = element("div", undefined, { class: "calendar-free-period" });
+        const day = dateFormat.format(start);
+        const finish = dateFormat.format(end) === day ? timeFormat.format(end) : "24:00";
+        row.append(element("span", day), element("strong", `${timeFormat.format(start)}–${finish}`));
+        freePreview.append(row);
+      }
+    } catch {
+      freePreview.append(element("p", t("calendar.work_hours_error"), { class: "muted" }));
+    }
+  }
+  calendarMode.input.addEventListener("change", renderCalendarMode);
+  calendarControls.addEventListener("input", renderCalendarMode);
+  timezone.addEventListener("input", renderCalendarMode);
   const places = placeFields(state.places, onChange);
   const rules = element("div", undefined, { class: "rules" });
   const confirm = toggle(t("editor.confirm"), "", state.confirm_before_agreeing);
@@ -238,7 +305,8 @@ export function meetingEditor(
   depositContent.append(field(t("editor.deposit_amount"), deposit, t("editor.deposit_hint")), element("p", DEPOSIT_WARNING, { class: "notice" }));
   depositSection.append(depositContent);
   advancedContent.append(slots.priorities, preferences, depositSection);
-  node.append(slots.node, places.node, rules);
+  node.append(calendarMode.node, calendarControls, slots.node, places.node, rules);
+  renderCalendarMode();
   node.addEventListener("input", (event) => {
     if ((event.target as HTMLElement).closest(".day-sheet")) return;
     node.querySelectorAll("[aria-invalid]").forEach(input => input.removeAttribute("aria-invalid"));
@@ -247,7 +315,11 @@ export function meetingEditor(
 
   return {
     node,
-    setCalendar: slots.setCalendar,
+    setCalendar: (status: CalendarStatus) => {
+      calendar = status;
+      slots.setCalendar(status);
+      renderCalendarMode();
+    },
     setPreferences: (preferences: Partial<MeetingPreferences>) => {
       for (const key of preferenceKeys) {
         const value = preferences[key];
@@ -272,7 +344,12 @@ export function meetingEditor(
         timezone.focus();
         throw new Error(t("editor.timezone_error"));
       }
-      slots.check();
+      if (calendarMode.input.checked) {
+        const schedule = calendarSchedule();
+        if (!calendar.connected || !schedule.weekdays.length || !(schedule.start_minute < schedule.end_minute)) {
+          throw new Error(t("calendar.work_hours_error"));
+        }
+      } else slots.check();
       places.check();
       for (const input of [reservation, rounds, deposit]) {
         if (input.value && input.validity.valid) continue;
@@ -284,7 +361,7 @@ export function meetingEditor(
       }
     },
     current: (includePast = false) => ({
-      slots: slots.values(includePast),
+      slots: calendarMode.input.checked ? [] : slots.values(includePast),
       timezone: timezone.value.trim(),
       places: places.values(),
       excluded: excluded.value.split("\n").map((line) => line.trim()).filter(Boolean),
@@ -295,6 +372,7 @@ export function meetingEditor(
       private_calendar: privacy.input.checked,
       keep_across_weeks: keep.input.checked,
       deposit_stars: deposit.valueAsNumber,
+      ...(calendarMode.input.checked ? { calendar_schedule: calendarSchedule() } : {}),
     }),
   };
 }

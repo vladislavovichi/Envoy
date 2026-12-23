@@ -1,5 +1,5 @@
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from math import ceil
 from typing import Literal
@@ -25,6 +25,7 @@ from envoy.app.personal_calendar import (
     CalendarLinks,
     CalendarUnavailable,
     calendar_meeting_starts,
+    resolve_calendar_mandate,
     with_calendar,
 )
 from envoy.app.personal_plan import PersonalAccess, PersonalPlans
@@ -500,6 +501,7 @@ class SharedMeetingFlow:
         *,
         starts: tuple[datetime, ...] = (),
     ) -> CompiledMandate:
+        stored = await self._resolve(stored, now)
         mandate = (
             stored.mandate
             if minutes is None
@@ -509,12 +511,18 @@ class SharedMeetingFlow:
             self._calendar_links,
             stored.owner,
             mandate,
-            self._steps.compile(stored) if minutes is None else compile_mandate(mandate),
+            compile_mandate(mandate),
             now=now,
             bookings=self._bookings,
             session=session,
             use_snapshot=session is None,
         )
+
+    async def _resolve(self, stored: StoredMandate, now: datetime) -> StoredMandate:
+        mandate = await resolve_calendar_mandate(
+            self._calendar_links, stored.owner, stored.mandate, now
+        )
+        return stored if mandate is stored.mandate else replace(stored, mandate=mandate)
 
     async def _propose_option(
         self,
@@ -619,6 +627,7 @@ class SharedMeetingFlow:
         count: int = 1,
         fresh: bool = False,
     ) -> list[SharedOption]:
+        left, right = await asyncio.gather(self._resolve(left, now), self._resolve(right, now))
         preferences = [await self._preferences.get(side.owner) for side in (left, right)]
         preferred = [
             item.get("default_duration_minutes", DEFAULT_MEETING_MINUTES) for item in preferences

@@ -18,6 +18,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from envoy.app.admin_invites import PAGE_SIZE, USERNAME, AccessRole
 from envoy.app.caila_models import CailaModels
+from envoy.app.meeting_bookings import MeetingBookings
 from envoy.app.meeting_preferences import (
     DEFAULT_CONFIRMATION_TIMEOUT_MINUTES,
     MeetingPreferenceOverrides,
@@ -40,6 +41,7 @@ from envoy.app.owner_signing import (
 )
 from envoy.app.personal_calendar import (
     CalendarLinks,
+    CalendarSnapshot,
     CalendarSync,
     CalendarUnavailable,
     YandexCalendar,
@@ -197,6 +199,7 @@ class OwnerApi:
         delegation_ttl: timedelta = DELEGATION_TTL,
         access: PersonalAccess | None = None,
         calendar_links: CalendarLinks | None = None,
+        meeting_bookings: MeetingBookings | None = None,
         meeting_preferences: MeetingPreferenceStore | None = None,
         summary_settings: SummarySettings | None = None,
         caila_models: CailaModels | None = None,
@@ -222,6 +225,7 @@ class OwnerApi:
         self._delegation_ttl = delegation_ttl
         self._access = access
         self._calendar_links = calendar_links
+        self._meeting_bookings = meeting_bookings
         self._meeting_preferences = meeting_preferences
         self._summary_settings = summary_settings
         self._caila_models = caila_models
@@ -851,6 +855,35 @@ class OwnerApi:
         logger.info("admin_caila_model_updated", actor=user.id, model=model)
         return web.json_response({"model": model}, headers={"Cache-Control": "no-store"})
 
+    async def _calendar_snapshot(
+        self, owner: OwnerId, snapshot: CalendarSnapshot
+    ) -> dict[str, Any]:
+        window = snapshot.availability.window
+        reserved = (
+            await self._meeting_bookings.busy(owner, window, None)
+            if self._meeting_bookings is not None
+            else ()
+        )
+        return {
+            "checked_at": snapshot.checked_at.isoformat(),
+            "checked_from": window[0].isoformat(),
+            "checked_until": window[1].isoformat(),
+            "blocked_slots": len(snapshot.blocked_slots),
+            "busy_intervals": [
+                [start.isoformat(), end.isoformat()] for start, end in snapshot.busy_intervals
+            ],
+            "complete": snapshot.availability.occupied is not None,
+            **(
+                {
+                    "reserved_intervals": [
+                        [start.isoformat(), end.isoformat()] for start, end in reserved
+                    ]
+                }
+                if reserved
+                else {}
+            ),
+        }
+
     async def _http_calendar(self, request: web.Request) -> web.Response:
         user = self._user(request)
         owner = owner_for_user(user.id)
@@ -891,15 +924,7 @@ class OwnerApi:
                         else {}
                     ),
                     **(
-                        {
-                            "checked_at": snapshot.checked_at.isoformat(),
-                            "blocked_slots": len(snapshot.blocked_slots),
-                            "busy_intervals": [
-                                [start.isoformat(), end.isoformat()]
-                                for start, end in snapshot.busy_intervals
-                            ],
-                            "complete": snapshot.availability.occupied is not None,
-                        }
+                        await self._calendar_snapshot(owner, snapshot)
                         if snapshot is not None
                         else {}
                     ),
@@ -917,13 +942,7 @@ class OwnerApi:
             return web.json_response(
                 {
                     "connected": True,
-                    "checked_at": snapshot.checked_at.isoformat(),
-                    "blocked_slots": len(snapshot.blocked_slots),
-                    "busy_intervals": [
-                        [start.isoformat(), end.isoformat()]
-                        for start, end in snapshot.busy_intervals
-                    ],
-                    "complete": snapshot.availability.occupied is not None,
+                    **await self._calendar_snapshot(owner, snapshot),
                 },
                 headers={"Cache-Control": "no-store"},
             )

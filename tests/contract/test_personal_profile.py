@@ -6,6 +6,7 @@ from uuid import UUID
 
 import aiohttp
 
+from envoy.app.meeting_bookings import InMemoryMeetingBookings
 from envoy.app.meeting_preferences import InMemoryMeetingPreferences
 from envoy.app.miniapp import OwnerApi, b64, sign_init_data, unb64
 from envoy.app.owner_signing import InMemoryOwnerSigningStore
@@ -13,7 +14,7 @@ from envoy.app.personal_calendar import CalendarSync, InMemoryCalendarLinks, Yan
 from envoy.app.personal_plan import InMemorySubscriptions, PersonalAccess
 from envoy.crypto.aead import ContentCipher
 from envoy.crypto.keys import SigningKey
-from envoy.domain.ids import AgentId, owner_for_user
+from envoy.domain.ids import AgentId, SessionId, owner_for_user
 from envoy.mandate.ports import InMemoryMandateStore
 from envoy.persistence.admin_invites import PgAdminInvites
 from envoy.persistence.calendar_links import PgCalendarLinks
@@ -46,6 +47,9 @@ async def test_calendar_api_is_private_and_requires_a_subscription(aiohttp_serve
     access = PersonalAccess(subscriptions, frozenset({1}), FixedClock(NOW))
     links = InMemoryCalendarLinks()
     mandates = InMemoryMandateStore(SequentialIdGenerator())
+    bookings = InMemoryMeetingBookings()
+    reserved = NOW + timedelta(hours=1), NOW + timedelta(hours=2)
+    assert await bookings.reserve(owner_for_user(2), SessionId(UUID(int=20)), reserved)
     api = OwnerApi(
         InMemoryOwnerSigningStore(mandates),
         mandates,
@@ -58,6 +62,7 @@ async def test_calendar_api_is_private_and_requires_a_subscription(aiohttp_serve
         bot_id=501,
         access=access,
         calendar_links=CalendarSync(links, mandates, access.clock),
+        meeting_bookings=bookings,
     )
     mocker.patch.object(
         YandexCalendar,
@@ -87,16 +92,22 @@ async def test_calendar_api_is_private_and_requires_a_subscription(aiohttp_serve
             assert await response.json() == {
                 "connected": True,
                 "checked_at": NOW.isoformat(),
+                "checked_from": NOW.isoformat(),
+                "checked_until": (NOW + timedelta(days=7)).isoformat(),
                 "blocked_slots": 0,
                 "busy_intervals": [],
+                "reserved_intervals": [[reserved[0].isoformat(), reserved[1].isoformat()]],
                 "complete": True,
             }
         async with client.get(path, headers=headers(2)) as response:
             assert await response.json() == {
                 "connected": True,
                 "checked_at": NOW.isoformat(),
+                "checked_from": NOW.isoformat(),
+                "checked_until": (NOW + timedelta(days=7)).isoformat(),
                 "blocked_slots": 0,
                 "busy_intervals": [],
+                "reserved_intervals": [[reserved[0].isoformat(), reserved[1].isoformat()]],
                 "complete": True,
             }
         async with client.patch(path, headers=headers(2), json={"enabled": False}) as response:

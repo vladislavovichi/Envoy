@@ -40,7 +40,12 @@ from envoy.app.meeting_details import (
     offer_minutes,
     with_meeting_duration,
 )
-from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
+from envoy.app.personal_calendar import (
+    CalendarLinks,
+    CalendarUnavailable,
+    resolve_calendar_mandate,
+    with_calendar,
+)
 from envoy.app.ports import SessionRepository
 from envoy.app.psi_flow import PrivacyNegotiation, PsiVerdict, free_slots, slot_issue
 from envoy.app.renderer import TemplateRenderer
@@ -66,6 +71,7 @@ from envoy.domain.events import (
 )
 from envoy.domain.ids import MandateId, OfferHash, OwnerId, SessionId, owner_for_user
 from envoy.domain.intent import Propose
+from envoy.domain.meeting import DEFAULT_MEETING_MINUTES
 from envoy.domain.offer import IssueValue, Offer
 from envoy.domain.session import IllegalTransition, SessionState, SessionView, apply, fold
 from envoy.domain.telegram import (
@@ -1103,9 +1109,13 @@ class AgentFlow:
         await self._persist(step, base, inbound)
 
     async def _refresh_calendar(self, step: Step, offer: Offer | None = None) -> None:
-        mandate = step.stored.mandate
+        mandate = await resolve_calendar_mandate(
+            self._calendar_links, step.session.owner_id, step.stored.mandate, step.now
+        )
         reference = offer or (step.view.pending.offer if step.view.pending else None)
         minutes = (offer_minutes(reference) if reference else None) or step.view.duration_minutes
+        if minutes is None and step.stored.mandate.calendar_schedule is not None:
+            minutes = DEFAULT_MEETING_MINUTES
         if mandate.template == "meeting" and minutes is not None:
             starts = await meeting_starts(
                 mandate, step.now, self._meeting_bookings, step.session.owner_id, step.session.id

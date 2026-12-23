@@ -28,7 +28,7 @@ from envoy.llm.translator import (
     WireValue,
     build_meeting_mandate,
 )
-from envoy.mandate.schema import Cmp, Requires
+from envoy.mandate.schema import CalendarSchedule, Cmp, Requires
 from envoy.ports.clock import FixedClock
 from envoy.ports.registry import Registry
 from envoy.telegram.memory import FakeTransport
@@ -447,8 +447,11 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
 
 
 @pytest.mark.parametrize("confirm_before_agreeing", [False, True])
+@pytest.mark.parametrize("calendar_managed", [False, True])
 async def test_meetings_reuse_both_sides_of_a_partially_booked_window(
     confirm_before_agreeing: bool,
+    calendar_managed: bool,
+    mocker,
 ) -> None:
     llm = ScriptedLanguageModel()
     driver = build(start=MEETING_START, model=llm)
@@ -462,12 +465,44 @@ async def test_meetings_reuse_both_sides_of_a_partially_booked_window(
         mandate = build_meeting_mandate(
             MandateDraftWire(
                 template="meeting",
-                time_slots=[f"{window_start.isoformat()}/{window_end.isoformat()}"],
+                time_slots=(
+                    ["2000-01-03T00:00:00+00:00/2000-01-03T00:01:00+00:00"]
+                    if calendar_managed
+                    else [f"{window_start.isoformat()}/{window_end.isoformat()}"]
+                ),
                 places=["офис"],
                 confirm_before_agreeing=confirm_before_agreeing,
             ),
             "UTC",
         )
+        if calendar_managed:
+            mandate = mandate.model_copy(
+                update={
+                    "calendar_schedule": CalendarSchedule(
+                        weekdays=(3,), start_minute=600, end_minute=720
+                    ),
+                    "meeting_timezone": "UTC",
+                }
+            )
+            flow = driver.app.pipeline.processor._shared_meetings
+            assert flow is not None
+            assert flow._calendar_links is not None
+            await flow._calendar_links.set(
+                owner,
+                YandexCalendar(
+                    "https://caldav.yandex.ru/calendars/user%40yandex.ru/events-default/",
+                    "user@yandex.ru",
+                    "app-password",
+                ),
+            )
+            calendar_reports = mocker.patch.object(
+                YandexCalendar,
+                "_report",
+                return_value=(
+                    200,
+                    "BEGIN:VCALENDAR\nBEGIN:VFREEBUSY\nEND:VFREEBUSY\nEND:VCALENDAR",
+                ),
+            )
         draft = await stores.mandates.save_draft(owner, mandate, b"m" * 32)
         await stores.mandates.activate(draft.id, b"signature")
         await driver.feed(BusinessConnectionUpdate(driver.next_id(), connection))
@@ -499,6 +534,27 @@ async def test_meetings_reuse_both_sides_of_a_partially_booked_window(
                     for item in reversed(driver.transport.widgets.values())
                     if item.allow_queries
                 )
+                if calendar_managed and begin == 30:
+                    empty_calendar = calendar_reports.return_value
+                    calendar_reports.return_value = (
+                        200,
+                        "BEGIN:VCALENDAR\nBEGIN:VFREEBUSY\n"
+                        "FREEBUSY:20261203T103000Z/20261203T110000Z\n"
+                        "END:VFREEBUSY\nEND:VCALENDAR",
+                    )
+                    await driver.widget(
+                        f"a:{json.loads(card.state)['cause']}", card.message.message_id
+                    )
+                    assert not await stores.meeting_bookings.busy(owner, (start, end), None)
+                    record = await stores.sessions.find_active(CONNECTION, chat)
+                    assert record is not None
+                    assert (await driver.app.pipeline.steps.load(record)).view.pending is not None
+                    calendar_reports.return_value = empty_calendar
+                    card = next(
+                        item
+                        for item in reversed(driver.transport.widgets.values())
+                        if item.allow_queries
+                    )
                 await driver.widget(f"a:{json.loads(card.state)['cause']}", card.message.message_id)
                 assert driver.transport.widget_answers[-1][1] == "ok"
             booked = await stores.meeting_bookings.busy(owner, (window_start, window_end), None)
@@ -534,6 +590,7 @@ async def test_meetings_reuse_both_sides_of_a_partially_booked_window(
         "booked_prefix",
         "calendar_busy_prefix",
         "calendar_busy_prefix_fallback",
+        "calendar_managed",
         "private_windows",
         "auto_duration",
         "compromise_duration",
@@ -560,10 +617,12 @@ async def test_shared_business_meeting(scenario: str, mocker) -> None:
         "model_proposes_busy_time",
         "calendar_busy_prefix",
         "calendar_busy_prefix_fallback",
+        "calendar_managed",
     }:
         start = (
             "2026-12-03T11:15:00+00:00"
             if scenario.startswith(("model_proposes", "calendar_busy_prefix"))
+            or scenario == "calendar_managed"
             else "2026-12-03T10:00:00+00:00"
         )
         model.add(
@@ -576,7 +635,7 @@ async def test_shared_business_meeting(scenario: str, mocker) -> None:
                 )
             ),
         )
-    if scenario == "calendar_busy_prefix":
+    if scenario in {"calendar_busy_prefix", "calendar_managed"}:
         mocker.patch.object(
             YandexCalendar,
             "_report",
@@ -692,6 +751,7 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
         "booked_prefix",
         "calendar_busy_prefix",
         "calendar_busy_prefix_fallback",
+        "calendar_managed",
         "private_windows",
     }
     try:
@@ -760,7 +820,11 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
             mandate = build_meeting_mandate(
                 MandateDraftWire(
                     template="meeting",
-                    time_slots=[f"{overlap}/{end}"] if staggered and user == COUNTERPART else slots,
+                    time_slots=(
+                        ["2000-01-03T00:00:00+00:00/2000-01-03T00:01:00+00:00"]
+                        if scenario == "calendar_managed" and user == OWNER
+                        else [f"{overlap}/{end}"] if staggered and user == COUNTERPART else slots
+                    ),
                     places=(
                         [*places, "переговорная"]
                         if scenario in {"counter_terms", "alternative_place"}
@@ -770,6 +834,15 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
                 ),
                 "UTC",
             )
+            if scenario == "calendar_managed" and user == OWNER:
+                mandate = mandate.model_copy(
+                    update={
+                        "calendar_schedule": CalendarSchedule(
+                            weekdays=(3,), start_minute=600, end_minute=780
+                        ),
+                        "meeting_timezone": "UTC",
+                    }
+                )
             if scenario in {"counter_terms", "alternative_place", "occupied"}:
                 mandate = mandate.model_copy(
                     update={
@@ -792,7 +865,12 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
                 )
             draft = await stores.mandates.save_draft(owner_for_user(user), mandate, b"m" * 32)
             await stores.mandates.activate(draft.id, b"signature")
-            if scenario.startswith("calendar_busy_prefix") and user == COUNTERPART:
+            if (
+                scenario.startswith("calendar_busy_prefix")
+                and user == COUNTERPART
+                or scenario == "calendar_managed"
+                and user == OWNER
+            ):
                 flow = pipeline.processor._shared_meetings
                 assert flow is not None
                 assert flow._calendar_links is not None
@@ -998,6 +1076,7 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
                 "booked_prefix": "2026-12-03T12:00:00+00:00",
                 "calendar_busy_prefix": "2026-12-03T12:00:00+00:00",
                 "calendar_busy_prefix_fallback": "2026-12-03T12:00:00+00:00",
+                "calendar_managed": "2026-12-03T12:00:00+00:00",
             }.get(scenario, overlap)
             expected_end = (datetime.fromisoformat(start) + timedelta(minutes=30)).isoformat()
         if scenario == "confirm":

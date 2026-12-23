@@ -38,6 +38,7 @@ class StoredMandate:
             self.activated_at is None
             or self.mandate.template != "meeting"
             or self.mandate.keep_across_weeks
+            or self.mandate.calendar_schedule is not None
         ):
             return None
         zone = (

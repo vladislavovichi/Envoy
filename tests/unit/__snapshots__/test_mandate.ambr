@@ -72,6 +72,41 @@
         'title': 'BlindPrice',
         'type': 'object',
       }),
+      'CalendarSchedule': dict({
+        'additionalProperties': False,
+        'properties': dict({
+          'end_minute': dict({
+            'exclusiveMinimum': 0,
+            'maximum': 1440,
+            'title': 'End Minute',
+            'type': 'integer',
+          }),
+          'start_minute': dict({
+            'exclusiveMaximum': 1440,
+            'minimum': 0,
+            'title': 'Start Minute',
+            'type': 'integer',
+          }),
+          'weekdays': dict({
+            'items': dict({
+              'maximum': 6,
+              'minimum': 0,
+              'type': 'integer',
+            }),
+            'maxItems': 7,
+            'minItems': 1,
+            'title': 'Weekdays',
+            'type': 'array',
+          }),
+        }),
+        'required': list([
+          'weekdays',
+          'start_minute',
+          'end_minute',
+        ]),
+        'title': 'CalendarSchedule',
+        'type': 'object',
+      }),
       'Cmp': dict({
         'additionalProperties': False,
         'properties': dict({
@@ -779,6 +814,17 @@
     }),
     'additionalProperties': False,
     'properties': dict({
+      'calendar_schedule': dict({
+        'anyOf': list([
+          dict({
+            '$ref': '#/$defs/CalendarSchedule',
+          }),
+          dict({
+            'type': 'null',
+          }),
+        ]),
+        'default': None,
+      }),
       'deposit': dict({
         'anyOf': list([
           dict({
