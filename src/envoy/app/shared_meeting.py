@@ -21,7 +21,12 @@ from envoy.app.meeting_preferences import (
     MeetingPreferenceStore,
     minimum_duration,
 )
-from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
+from envoy.app.personal_calendar import (
+    CalendarLinks,
+    CalendarUnavailable,
+    calendar_meeting_starts,
+    with_calendar,
+)
 from envoy.app.personal_plan import PersonalAccess, PersonalPlans
 from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
 from envoy.app.renderer import REPLY_PERMISSION, MessageRenderer
@@ -91,6 +96,29 @@ def _time_windows(stored: StoredMandate) -> dict[datetime, datetime | None]:
     )
 
 
+def _calendar_probe_starts(
+    windows: tuple[dict[datetime, datetime | None], dict[datetime, datetime | None]],
+    now: datetime,
+    duration: timedelta,
+) -> tuple[datetime, ...]:
+    candidates: set[datetime] = set()
+    next_minute = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    for own_start, own_end in windows[0].items():
+        if own_end is None:
+            continue
+        for peer_start, peer_end in windows[1].items():
+            if peer_end is None:
+                continue
+            start = max(own_start, peer_start, next_minute)
+            last = min(own_end, peer_end) - duration
+            if last < start:
+                continue
+            step = timedelta(minutes=max(15, ceil((last - start) / timedelta(minutes=1) / 16)))
+            candidates.update(start + i * step for i in range((last - start) // step + 1))
+            candidates.add(last)
+    return tuple(sorted(candidates))
+
+
 def _places(issues: tuple[Issue, ...]) -> tuple[str, ...]:
     return next(issue.choices for issue in issues if isinstance(issue, PlaceIssue))
 
@@ -109,7 +137,13 @@ def _matching_place(place: str, choices: tuple[str, ...]) -> str | None:
 
 
 def _required_confirmations(
-    authorizer: Authorizer, left: AuthContext, right: AuthContext, own: Offer, peer: Offer
+    authorizer: Authorizer,
+    left: AuthContext,
+    right: AuthContext,
+    own: Offer,
+    peer: Offer,
+    *,
+    diagnostic_request: MeetingRequest | None = None,
 ) -> tuple[int, ...] | None:
     required = []
     for owner, context, offer in (
@@ -120,6 +154,16 @@ def _required_confirmations(
         if verdict == Escalate("confirm_action"):
             required.append(owner)
         elif not isinstance(verdict, Allow):
+            if diagnostic_request is not None:
+                logger.info(
+                    "shared_meeting_proposal_rejected",
+                    session_id=str(
+                        pair_id(diagnostic_request.initiator, diagnostic_request.counterpart)
+                    ),
+                    update_id=diagnostic_request.cause,
+                    participant="initiator" if context is left else "counterpart",
+                    reason=verdict.reason,
+                )
             return None
     return tuple(required)
 
@@ -550,6 +594,7 @@ class SharedMeetingFlow:
             AuthContext(view, peer, request.initiator, now, True),
             offer,
             peer_offer,
+            diagnostic_request=request,
         )
         if required is None:
             return None
@@ -604,6 +649,7 @@ class SharedMeetingFlow:
             for owner, pref in zip(owners, preferences, strict=True)
             if pref.get("confirm_before_agreeing")
         }
+        refresh_calendars = fresh
         if (
             minutes is None
             and not isinstance(request, MeetingAgreement)
@@ -620,6 +666,8 @@ class SharedMeetingFlow:
                         option.offer, option.scores, tuple(sorted(required.union(option.required)))
                     )
                 ]
+            # The model's proposal may have been rejected using a cached calendar snapshot.
+            refresh_calendars = True
         view = SessionView(state=SessionState.NEGOTIATING, disclosed=True)
         next_minute = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
         starts = tuple(
@@ -638,20 +686,32 @@ class SharedMeetingFlow:
         own_session, peer_session = (None, None)
         if fresh and isinstance(request, MeetingAgreement):
             own_session, peer_session = (session for _, session in self._booking_keys(request))
-        extra = await asyncio.gather(
+        own_free, peer_free, own_calendar, peer_calendar = await asyncio.gather(
             meeting_starts(left.mandate, now, self._bookings, left.owner, own_session),
             meeting_starts(right.mandate, now, self._bookings, right.owner, peer_session),
+            calendar_meeting_starts(
+                self._calendar_links, left.owner, windows[0], now, fresh=refresh_calendars
+            ),
+            calendar_meeting_starts(
+                self._calendar_links, right.owner, windows[1], now, fresh=refresh_calendars
+            ),
         )
-        starts = (*starts, *extra[0], *extra[1])
+        starts = (*starts, *own_free, *peer_free, *(own_calendar or ()), *(peer_calendar or ()))
+        probe_calendar = own_calendar is None or peer_calendar is None
         for length in lengths:
             if length < minimum:
                 continue
             # Try shorter fallbacks only when no duration in the preferred range fits.
             if minutes is None and length < shorter and options:
                 continue
+            candidates = (
+                (*starts, *_calendar_probe_starts(windows, now, timedelta(minutes=length)))
+                if probe_calendar
+                else starts
+            )
             own, peer = await asyncio.gather(
-                self._compile(left, now, length, own_session, starts=starts),
-                self._compile(right, now, length, peer_session, starts=starts),
+                self._compile(left, now, length, own_session, starts=candidates),
+                self._compile(right, now, length, peer_session, starts=candidates),
             )
             for option in _common_offer(
                 AuthContext(view, own, request.counterpart, now, True),

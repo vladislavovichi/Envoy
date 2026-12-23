@@ -435,6 +435,52 @@ class CalendarSync:
             await asyncio.gather(self._worker, return_exceptions=True)
 
 
+async def calendar_meeting_starts(
+    links: CalendarLinks | None,
+    owner: OwnerId,
+    windows: dict[datetime, datetime | None],
+    now: datetime,
+    *,
+    fresh: bool = False,
+) -> tuple[datetime, ...] | None:
+    ends: dict[datetime, datetime] = {}
+    for start, end in windows.items():
+        if end is not None and end > now:
+            start = max(start, now)
+            ends[start] = max(ends.get(start, end), end)
+    if links is None or not ends or (calendar := await links.get(owner)) is None:
+        return ()
+    window = min(ends), max(ends.values())
+    availability = None
+    if isinstance(links, CalendarSync):
+        snapshot = links.snapshot(owner, calendar)
+        if fresh or snapshot is None or now - snapshot.checked_at >= SYNC_INTERVAL:
+            snapshot = await links.sync(owner)
+        if snapshot is None:
+            return ()
+        cached = snapshot.availability
+        if (
+            cached.window[0] <= window[0]
+            and window[1] <= cached.window[1]
+            and (cached.occupied is not None or ends.items() <= cached.checked_ends.items())
+        ):
+            availability = cached
+    if availability is None:
+        availability = await calendar.availability(ends, window=window)
+    if availability.occupied is None:
+        # A calendar-query can report a conflict without the event's actual end.
+        return None if availability.busy_slots else ()
+    return tuple(
+        sorted(
+            {
+                end
+                for _, end in availability.occupied
+                if any(start <= end < finish for start, finish in ends.items())
+            }
+        )
+    )
+
+
 async def with_calendar(
     links: CalendarLinks | None,
     owner: OwnerId,
