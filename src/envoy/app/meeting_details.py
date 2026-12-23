@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta
 from itertools import islice
 
+from envoy.app.meeting_bookings import MeetingBookings
+from envoy.domain.ids import OwnerId, SessionId
 from envoy.domain.meeting import MAX_MEETING_MINUTES, meeting_title
 from envoy.domain.offer import Offer
 from envoy.locale import tr
@@ -31,6 +33,29 @@ def with_offer_duration(offer: Offer, minutes: int) -> Offer:
     if "end" in offer.values or not isinstance(start, datetime):
         return offer
     return Offer(values={**offer.values, "end": start + timedelta(minutes=minutes)})
+
+
+async def meeting_starts(
+    mandate: Mandate,
+    now: datetime,
+    bookings: MeetingBookings | None,
+    owner: OwnerId,
+    session: SessionId | None,
+) -> tuple[datetime, ...]:
+    windows = {
+        start: end
+        for issue in mandate.issues
+        if isinstance(issue, DatetimeIssue) and issue.id == "time"
+        for start, end in issue.end_times().items()
+        if end is not None and end > now
+    }
+    if not windows:
+        return ()
+    starts = {now.replace(second=0, microsecond=0) + timedelta(minutes=1)}
+    if bookings is not None:
+        reserved = await bookings.busy(owner, (min(windows), max(windows.values())), session)
+        starts.update(end for _, end in reserved)
+    return tuple(sorted(starts))
 
 
 def with_meeting_duration(

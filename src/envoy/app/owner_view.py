@@ -152,24 +152,25 @@ def owner_decision_explanation(ctx: SessionContext, decision: Decided | None) ->
     ):
         return None
     offer = decision.offer
-    mandate = ctx.stored.mandate
-    minutes = offer_minutes(offer)
-    if minutes is not None:
-        start = offer.values.get("time")
-        starts = (
-            (start,) if ctx.record.shared_with is not None and isinstance(start, datetime) else ()
-        )
-        mandate = with_meeting_duration(mandate, minutes, starts=starts)
-    compiled = compile_mandate(mandate)
-    reason = meeting_decision_explanation(compiled, offer, accepted=decision.kind == "accept_offer")
-    if reason is None:
-        return None
     parsed = ctx.find(IntentParsed, decision.cause)
     requested = (
         parsed.intent.offer
         if parsed is not None and isinstance(parsed.intent, (Propose, OutsideOptions))
         else None
     )
+    mandate = ctx.stored.mandate
+    minutes = offer_minutes(offer)
+    if minutes is not None:
+        starts = tuple(
+            start
+            for candidate in (offer, requested)
+            if candidate is not None and isinstance(start := candidate.values.get("time"), datetime)
+        )
+        mandate = with_meeting_duration(mandate, minutes, starts=starts)
+    compiled = compile_mandate(mandate)
+    reason = meeting_decision_explanation(compiled, offer, accepted=decision.kind == "accept_offer")
+    if reason is None:
+        return None
     if requested is None:
         return reason
     if decision.kind == "send_offer":
