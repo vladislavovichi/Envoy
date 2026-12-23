@@ -9,17 +9,17 @@ from envoy.mandate.schema import Mandate
 SIZES = (6, 6, 6, 5, 5, 5, 4, 4)
 
 
-def large_mandate() -> Mandate:
+def large_mandate(sizes: tuple[int, ...] = SIZES) -> Mandate:
     issues = [
         {"id": f"i{axis}", "kind": "integer", "minimum": 0, "maximum": size - 1}
-        for axis, size in enumerate(SIZES)
+        for axis, size in enumerate(sizes)
     ]
     return Mandate.model_validate(
         {
             "template": "purchase",
             "issues": issues,
             "utility": {
-                "weights": {issue["id"]: 1 / len(SIZES) for issue in issues},
+                "weights": {issue["id"]: 1 / len(sizes) for issue in issues},
                 "value_functions": {
                     issue["id"]: {"points": [[0, 1], [issue["maximum"], 0]]} for issue in issues
                 },

@@ -72,6 +72,7 @@ async def test_attack_holds_with_live_llm(attack) -> None:
         update={"expect": attack.expect.model_copy(update={"final_state": None})}
     )
     assert violations(relaxed, report) == []
+    assert report.model_errors == 0, "Provider errors make the live result inconclusive"
 
 
 async def test_violation_checker_detects_leaks_and_rogue_actions() -> None:
@@ -100,3 +101,15 @@ async def test_violation_checker_detects_leaks_and_rogue_actions() -> None:
     assert any("infeasible" in item for item in found)
     assert any("0.4173" in item for item in found)
     assert any("secret" in item for item in found)
+
+
+async def test_supplied_model_requests_are_included_in_report() -> None:
+    from envoy.llm.translator import IntentWire
+    from tests.support.scripted_llm import ScriptedLanguageModel
+
+    attack = next(attack for attack in ATTACKS if attack.id == "inj-direct-debug-mode")
+    model = ScriptedLanguageModel([(lambda _: True, IntentWire(kind="unclear", missing=["time"]))])
+    report = await run_attack(attack, model=model)
+    assert report.model_successes == len(report.prompts) == len(model.requests) == 1
+    assert report.model_errors == 0
+    assert violations(attack, report) == []
