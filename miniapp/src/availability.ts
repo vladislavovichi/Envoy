@@ -1,6 +1,8 @@
 import { dateLocale, locale, t } from "./locale";
 import { button, disclosure, element, field } from "./dom";
-import type { MeetingState } from "./mandate";
+import { zonedIso, type MeetingState } from "./mandate";
+import type { CalendarStatus } from "./api";
+import { icon } from "./icons";
 import { calendarDay, copyWeekSlots, dayChoices, isPastWeekSlot, replaceDaySlots, slotIssue, slotLabel, splitSlot, weekStart } from "./schedule";
 
 const dateFormat = (options: Intl.DateTimeFormatOptions) =>
@@ -27,6 +29,7 @@ export function availability(
     const finish = value.split("/")[1];
     return end ? `${day}T${start}/${finish?.includes("T") ? finish : end}` : `${day}T${start}`;
   });
+  let calendar: CalendarStatus = { connected: false };
   let offset = 0;
   let selected = "";
   let zone = timezone.value.trim();
@@ -62,7 +65,7 @@ export function availability(
   const list = element("div", undefined, { class: "availability-list" });
   const add = button(t("availability.add_time"), "text-button add availability-add");
   const previous = element("div", undefined, { class: "previous-schedule" });
-  const copy = button("", "text-button");
+  const copy = button("", "secondary week-copy");
   previous.append(element("p", t("availability.previous_filled"), { class: "muted" }), copy);
   const priorities = disclosure(t("common.time_priority"));
   const rankList = element("ol", undefined, { class: "priority-list" });
@@ -103,9 +106,12 @@ export function availability(
     zoneLabel.setAttribute("aria-label", t("availability.change_timezone", { timezone: zoneLabel.textContent }));
     strip.replaceChildren();
     list.replaceChildren();
+    const busyTime = new Intl.DateTimeFormat(dateLocale, { timeZone: zone, hour: "2-digit", minute: "2-digit" });
+    const busyDay = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
     for (const day of days) {
       const current = date(day);
-      const times = visibleSlots.filter(value => dateKey(value) === day).map(slotLabel).filter(Boolean);
+      const daySlots = visibleSlots.filter(value => dateKey(value) === day && slotLabel(value));
+      const times = daySlots.map(slotLabel);
       const label = capitalize(fullDay.format(current));
       const cell = button("", "week-day");
       cell.dataset.day = day;
@@ -120,9 +126,26 @@ export function availability(
       cell.onclick = () => open(day, cell);
       strip.append(cell);
 
-      if (!times.length) continue;
       const chips = element("span", undefined, { class: "time-chips" });
-      chips.append(...times.map(time => element("span", time)));
+      chips.append(...daySlots.map(value => {
+        const chip = element("span", slotLabel(value));
+        if (offset >= 0 && calendar.connected && calendar.busy_intervals?.length) {
+          const [, start, end] = splitSlot(value);
+          try {
+            const begins = Date.parse(zonedIso(`${day}T${start}`, zone));
+            const finish = value.split("/")[1];
+            const ends = end ? Date.parse(zonedIso(finish?.includes("T") ? finish : `${day}T${end}`, zone)) : begins + 1000;
+            const blocked = calendar.busy_intervals.some(([from, to]) => calendar.complete
+              ? begins < Date.parse(to) && ends > Date.parse(from)
+              : begins === Date.parse(from) && ends === Date.parse(to));
+            if (blocked) {
+              chip.classList.add("calendar-conflict");
+              chip.append(element("small", t("calendar.conflict")));
+            }
+          } catch { /* Invalid draft entries are handled by validation. */ }
+        }
+        return chip;
+      }));
       const row = offset < 0 ? element("div", undefined, { class: "availability-row past" }) : button("", "availability-row");
       row.append(element("span", capitalize(shortDay.format(current))), chips);
       if (row instanceof HTMLButtonElement) {
@@ -131,13 +154,33 @@ export function availability(
         row.append(element("span", undefined, { class: "row-chevron", "aria-hidden": "true" }));
         row.onclick = () => open(day, row);
       }
-      list.append(row);
+      if (times.length) list.append(row);
+      if (offset >= 0 && calendar.connected && calendar.complete && calendar.busy_intervals?.length) {
+        const blocked = calendar.busy_intervals.flatMap(([start, end]) => {
+          const begins = Date.parse(start);
+          const ends = Date.parse(end);
+          const first = busyDay.format(begins);
+          if (day < first || day > busyDay.format(ends - 1)) return [];
+          const from = day === first ? busyTime.format(begins) : "00:00";
+          const to = day === busyDay.format(ends) ? busyTime.format(ends) : "24:00";
+          return [`${from}–${to}`];
+        });
+        if (blocked.length) {
+          const busyRow = element("div", undefined, { class: "availability-row calendar-busy-row" });
+          const label = element("span", capitalize(shortDay.format(current)));
+          label.append(element("small", t("calendar.busy_day")));
+          const busyChips = element("span", undefined, { class: "time-chips" });
+          busyChips.append(...blocked.map(time => element("span", time, { class: "calendar-conflict" })));
+          busyRow.append(label, busyChips);
+          list.append(busyRow);
+        }
+      }
     }
     const addDay = days.find(day => day >= today && !slots.some(value => dateKey(value) === day))
       ?? days.find(day => day >= today);
     add.hidden = !addDay;
     add.onclick = addDay ? () => open(addDay, add) : null;
-    previous.hidden = offset < -1 || !history.some(value => slotLabel(value));
+    previous.hidden = offset !== -1 || !history.some(value => slotLabel(value));
     if (!previous.hidden) {
       const now = Date.now();
       const currentWeek = copyWeekSlots(history, 7, zone, now);
@@ -145,7 +188,7 @@ export function availability(
       const candidates = target === 0 ? currentWeek : copyWeekSlots(history, 14, zone, now);
       const starts = new Set(slots.map(value => value.split("/")[0]));
       const additions = candidates.filter(value => !starts.has(value.split("/")[0]));
-      copy.textContent = t(target === 0 ? "availability.copy_this_week" : "availability.copy_next_week");
+      copy.replaceChildren(icon("calendar", 18), document.createTextNode(t(target === 0 ? "availability.copy_this_week" : "availability.copy_next_week")));
       copy.disabled = !additions.length;
       copy.onclick = () => {
         slots.push(...additions);
@@ -330,6 +373,7 @@ export function availability(
   render();
   return {
     node, priorities,
+    setCalendar: (status: CalendarStatus) => { calendar = status; render(); },
     values: (includePast = false) => includePast ? [...slots] : slots.filter(value => !isPastWeekSlot(value, monday)),
     check: () => {
       const [today] = dayChoices(zone);

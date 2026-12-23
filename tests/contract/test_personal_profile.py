@@ -84,9 +84,32 @@ async def test_calendar_api_is_private_and_requires_a_subscription(aiohttp_serve
         async with client.post(path + "/sync", headers=headers(1)) as response:
             assert response.status == 409
         async with client.post(path + "/sync", headers=headers(2)) as response:
-            assert await response.json() == {"connected": True, "checked_at": NOW.isoformat()}
+            assert await response.json() == {
+                "connected": True,
+                "checked_at": NOW.isoformat(),
+                "blocked_slots": 0,
+                "busy_intervals": [],
+                "complete": True,
+            }
         async with client.get(path, headers=headers(2)) as response:
-            assert await response.json() == {"connected": True, "checked_at": NOW.isoformat()}
+            assert await response.json() == {
+                "connected": True,
+                "checked_at": NOW.isoformat(),
+                "blocked_slots": 0,
+                "busy_intervals": [],
+                "complete": True,
+            }
+        async with client.patch(path, headers=headers(2), json={"enabled": False}) as response:
+            assert await response.json() == {"connected": False, "configured": True}
+        assert await links.get(owner_for_user(2)) is None
+        assert await links.configured(owner_for_user(2))
+        async with client.get(path, headers=headers(2)) as response:
+            assert await response.json() == {"connected": False, "configured": True}
+        async with client.post(path + "/sync", headers=headers(2)) as response:
+            assert response.status == 409
+        async with client.patch(path, headers=headers(2), json={"enabled": True}) as response:
+            assert await response.json() == {"connected": True, "configured": True}
+        assert await links.get(owner_for_user(2)) == CALENDAR
         async with client.delete(path, headers=headers(2)) as response:
             assert await response.json() == {"connected": False}
     assert await links.get(owner_for_user(2)) is None
@@ -249,8 +272,16 @@ async def test_personal_profile_persists_and_demo_payment_is_atomic(pg_session_f
         assert CALENDAR.password.encode() not in row.credentials
     assert await PgCalendarLinks(pg_session_factory, cipher, key).get(owner) == CALENDAR
     assert await store.get(owner_for_user(3)) is None
+    assert await store.set_enabled(owner, False)
+    restarted = PgCalendarLinks(pg_session_factory, cipher, key)
+    assert await restarted.get(owner) is None
+    assert await restarted.configured(owner)
+    assert owner not in await restarted.owners()
+    assert await restarted.set_enabled(owner, True)
+    assert await restarted.get(owner) == CALENDAR
     await store.set(owner, None)
     assert await store.get(owner) is None
+    assert not await store.configured(owner)
 
 
 async def test_admin_invite_persists_and_grants_exactly_one_admin(pg_session_factory) -> None:

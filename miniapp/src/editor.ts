@@ -247,6 +247,7 @@ export function meetingEditor(
 
   return {
     node,
+    setCalendar: slots.setCalendar,
     setPreferences: (preferences: Partial<MeetingPreferences>) => {
       for (const key of preferenceKeys) {
         const value = preferences[key];
