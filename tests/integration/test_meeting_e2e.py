@@ -6,6 +6,7 @@ import pytest
 from aiohttp import web
 
 from envoy.app.bootstrap import build_application, default_registries
+from envoy.app.personal_calendar import YandexCalendar
 from envoy.app.session_flow import session_id_for
 from envoy.app.settings import Settings
 from envoy.domain.events import OwnerResolved
@@ -531,6 +532,8 @@ async def test_meetings_reuse_both_sides_of_a_partially_booked_window(
         "model_proposes_inside_window",
         "model_proposes_busy_time",
         "booked_prefix",
+        "calendar_busy_prefix",
+        "calendar_busy_prefix_fallback",
         "private_windows",
         "auto_duration",
         "compromise_duration",
@@ -548,17 +551,19 @@ async def test_meetings_reuse_both_sides_of_a_partially_booked_window(
         "miniapp_cancel",
     ],
 )
-async def test_shared_business_meeting(scenario: str) -> None:
+async def test_shared_business_meeting(scenario: str, mocker) -> None:
     model = ScriptedLanguageModel()
     if scenario in {
         "auto_duration",
         "no_common",
         "model_proposes_inside_window",
         "model_proposes_busy_time",
+        "calendar_busy_prefix",
+        "calendar_busy_prefix_fallback",
     }:
         start = (
             "2026-12-03T11:15:00+00:00"
-            if scenario.startswith("model_proposes")
+            if scenario.startswith(("model_proposes", "calendar_busy_prefix"))
             else "2026-12-03T10:00:00+00:00"
         )
         model.add(
@@ -571,6 +576,36 @@ async def test_shared_business_meeting(scenario: str) -> None:
                 )
             ),
         )
+    if scenario == "calendar_busy_prefix":
+        mocker.patch.object(
+            YandexCalendar,
+            "_report",
+            return_value=(
+                200,
+                "BEGIN:VCALENDAR\nBEGIN:VFREEBUSY\n"
+                "FREEBUSY:20261203T104500Z/20261203T120000Z\n"
+                "END:VFREEBUSY\nEND:VCALENDAR",
+            ),
+        )
+    elif scenario == "calendar_busy_prefix_fallback":
+        from xml.etree import ElementTree
+
+        async def report(_client, body: str) -> tuple[int, str]:
+            if "free-busy-query" in body:
+                return 403, ""
+            interval = ElementTree.fromstring(body).find(
+                ".//{urn:ietf:params:xml:ns:caldav}time-range"
+            )
+            assert interval is not None
+            start, end = interval.attrib["start"], interval.attrib["end"]
+            if start < "20261203T120000Z" and end > "20261203T104500Z":
+                return 207, (
+                    '<d:multistatus xmlns:d="DAV:"><d:response>'
+                    "<d:status>HTTP/1.1 200 OK</d:status></d:response></d:multistatus>"
+                )
+            return 207, '<d:multistatus xmlns:d="DAV:"/>'
+
+        mocker.patch.object(YandexCalendar, "_report", side_effect=report)
     await shared_business_meeting(build(start=MEETING_START, model=model), scenario)
     if scenario == "private_windows":
         assert all("participants" not in request.data for request in model.requests)
@@ -655,6 +690,8 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
         "model_proposes_inside_window",
         "model_proposes_busy_time",
         "booked_prefix",
+        "calendar_busy_prefix",
+        "calendar_busy_prefix_fallback",
         "private_windows",
     }
     try:
@@ -755,6 +792,18 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
                 )
             draft = await stores.mandates.save_draft(owner_for_user(user), mandate, b"m" * 32)
             await stores.mandates.activate(draft.id, b"signature")
+            if scenario.startswith("calendar_busy_prefix") and user == COUNTERPART:
+                flow = pipeline.processor._shared_meetings
+                assert flow is not None
+                assert flow._calendar_links is not None
+                await flow._calendar_links.set(
+                    owner_for_user(user),
+                    YandexCalendar(
+                        "https://caldav.yandex.ru/calendars/user%40yandex.ru/events-default/",
+                        "user@yandex.ru",
+                        "app-password",
+                    ),
+                )
             if scenario == "private_windows" and user == COUNTERPART:
                 await stores.meeting_preferences.update(
                     owner_for_user(user), {"private_calendar": True}
@@ -947,6 +996,8 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
             start = {
                 "model_proposes_inside_window": "2026-12-03T11:15:00+00:00",
                 "booked_prefix": "2026-12-03T12:00:00+00:00",
+                "calendar_busy_prefix": "2026-12-03T12:00:00+00:00",
+                "calendar_busy_prefix_fallback": "2026-12-03T12:00:00+00:00",
             }.get(scenario, overlap)
             expected_end = (datetime.fromisoformat(start) + timedelta(minutes=30)).isoformat()
         if scenario == "confirm":
