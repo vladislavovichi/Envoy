@@ -1,6 +1,6 @@
 import json
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -21,13 +21,15 @@ class PgCalendarLinks:
 
     async def owners(self) -> tuple[OwnerId, ...]:
         async with self._sessions() as session:
-            owners = await session.scalars(select(CalendarLinkRow.owner_id))
+            owners = await session.scalars(
+                select(CalendarLinkRow.owner_id).where(CalendarLinkRow.enabled)
+            )
             return tuple(OwnerId(owner) for owner in owners)
 
     async def get(self, owner: OwnerId) -> YandexCalendar | None:
         async with self._sessions() as session:
             row = await session.get(CalendarLinkRow, owner)
-            if row is None:
+            if row is None or not row.enabled:
                 return None
             try:
                 payload = self._cipher.decrypt(self._key, row.credentials, self._aad(owner))
@@ -44,13 +46,29 @@ class PgCalendarLinks:
                 return
             payload = json.dumps([calendar.url, calendar.login, calendar.password]).encode()
             credentials = self._cipher.encrypt(self._key, payload, self._aad(owner))
-            statement = insert(CalendarLinkRow).values(owner_id=owner, credentials=credentials)
+            statement = insert(CalendarLinkRow).values(
+                owner_id=owner, credentials=credentials, enabled=True
+            )
             await session.execute(
                 statement.on_conflict_do_update(
                     index_elements=["owner_id"],
-                    set_={"credentials": statement.excluded.credentials},
+                    set_={"credentials": statement.excluded.credentials, "enabled": True},
                 )
             )
+
+    async def configured(self, owner: OwnerId) -> bool:
+        async with self._sessions() as session:
+            return await session.get(CalendarLinkRow, owner) is not None
+
+    async def set_enabled(self, owner: OwnerId, enabled: bool) -> bool:
+        async with self._sessions.begin() as session:
+            result = await session.scalar(
+                update(CalendarLinkRow)
+                .where(CalendarLinkRow.owner_id == owner)
+                .values(enabled=enabled)
+                .returning(CalendarLinkRow.owner_id)
+            )
+            return result is not None
 
     @staticmethod
     def _aad(owner: OwnerId) -> bytes:

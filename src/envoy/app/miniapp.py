@@ -549,6 +549,7 @@ class OwnerApi:
         if self._access is not None and self._calendar_links is not None:
             app.router.add_route("GET", "/miniapp/profile/calendar", self._http_calendar)
             app.router.add_route("PUT", "/miniapp/profile/calendar", self._http_calendar)
+            app.router.add_route("PATCH", "/miniapp/profile/calendar", self._http_calendar)
             app.router.add_route("DELETE", "/miniapp/profile/calendar", self._http_calendar)
             if isinstance(self._calendar_links, CalendarSync):
                 app.router.add_post("/miniapp/profile/calendar/sync", self._http_calendar)
@@ -859,6 +860,16 @@ class OwnerApi:
         if request.method == "DELETE":
             await links.set(owner, None)
             return web.json_response({"connected": False})
+        if request.method == "PATCH":
+            body = await self._json(request)
+            enabled = body.get("enabled")
+            if body.keys() != {"enabled"} or not isinstance(enabled, bool):
+                raise web.HTTPBadRequest()
+            if enabled and not await access.allows(user.id):
+                return web.json_response({"error": "subscription_required"}, status=403)
+            if not await links.set_enabled(owner, enabled):
+                return web.json_response({"error": "calendar_not_connected"}, status=409)
+            return web.json_response({"connected": enabled, "configured": True})
         if not await access.allows(user.id):
             return web.json_response({"error": "subscription_required"}, status=403)
         if request.method == "GET":
@@ -866,15 +877,32 @@ class OwnerApi:
                 calendar = await links.get(owner)
             except CalendarUnavailable:
                 return web.json_response({"error": "calendar_unavailable"}, status=502)
-            checked_at = (
-                links.checked_at(owner, calendar)
+            snapshot = (
+                links.snapshot(owner, calendar)
                 if isinstance(links, CalendarSync) and calendar is not None
                 else None
             )
             return web.json_response(
                 {
                     "connected": calendar is not None,
-                    **({"checked_at": checked_at.isoformat()} if checked_at else {}),
+                    **(
+                        {"configured": True}
+                        if calendar is None and await links.configured(owner)
+                        else {}
+                    ),
+                    **(
+                        {
+                            "checked_at": snapshot.checked_at.isoformat(),
+                            "blocked_slots": len(snapshot.blocked_slots),
+                            "busy_intervals": [
+                                [start.isoformat(), end.isoformat()]
+                                for start, end in snapshot.busy_intervals
+                            ],
+                            "complete": snapshot.availability.occupied is not None,
+                        }
+                        if snapshot is not None
+                        else {}
+                    ),
                 },
                 headers={"Cache-Control": "no-store"},
             )
@@ -887,7 +915,16 @@ class OwnerApi:
             if snapshot is None:
                 return web.json_response({"error": "calendar_not_connected"}, status=409)
             return web.json_response(
-                {"connected": True, "checked_at": snapshot.checked_at.isoformat()},
+                {
+                    "connected": True,
+                    "checked_at": snapshot.checked_at.isoformat(),
+                    "blocked_slots": len(snapshot.blocked_slots),
+                    "busy_intervals": [
+                        [start.isoformat(), end.isoformat()]
+                        for start, end in snapshot.busy_intervals
+                    ],
+                    "complete": snapshot.availability.occupied is not None,
+                },
                 headers={"Cache-Control": "no-store"},
             )
 

@@ -510,6 +510,7 @@ class CalendarLinkRow(Base):
     __tablename__ = "personal_calendars"
     owner_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     credentials: Mapped[bytes] = mapped_column(LargeBinary)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
 
 
 class MeetingPreferencesRow(Base):

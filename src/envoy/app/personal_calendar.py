@@ -93,8 +93,10 @@ class YandexCalendar:
         assert result is not None
         return result
 
-    async def availability(self, ends: dict[datetime, datetime]) -> CalendarAvailability:
-        window = min(ends), max(ends.values())
+    async def availability(
+        self, ends: dict[datetime, datetime], *, window: Interval | None = None
+    ) -> CalendarAvailability:
+        window = window or (min(ends), max(ends.values()))
         timeout = aiohttp.ClientTimeout(total=8, connect=3)
         try:
             async with asyncio.timeout(20), aiohttp.ClientSession(timeout=timeout) as client:
@@ -247,23 +249,39 @@ class CalendarLinks(Protocol):
     async def owners(self) -> tuple[OwnerId, ...]: ...
     async def get(self, owner: OwnerId) -> YandexCalendar | None: ...
     async def set(self, owner: OwnerId, calendar: YandexCalendar | None) -> None: ...
+    async def configured(self, owner: OwnerId) -> bool: ...
+    async def set_enabled(self, owner: OwnerId, enabled: bool) -> bool: ...
 
 
 class InMemoryCalendarLinks:
     def __init__(self) -> None:
         self._links: dict[OwnerId, YandexCalendar] = {}
+        self._disabled: set[OwnerId] = set()
 
     async def owners(self) -> tuple[OwnerId, ...]:
-        return tuple(self._links)
+        return tuple(owner for owner in self._links if owner not in self._disabled)
 
     async def get(self, owner: OwnerId) -> YandexCalendar | None:
-        return self._links.get(owner)
+        return self._links.get(owner) if owner not in self._disabled else None
 
     async def set(self, owner: OwnerId, calendar: YandexCalendar | None) -> None:
+        self._disabled.discard(owner)
         if calendar is None:
             self._links.pop(owner, None)
         else:
             self._links[owner] = calendar
+
+    async def configured(self, owner: OwnerId) -> bool:
+        return owner in self._links
+
+    async def set_enabled(self, owner: OwnerId, enabled: bool) -> bool:
+        if owner not in self._links:
+            return False
+        if enabled:
+            self._disabled.discard(owner)
+        else:
+            self._disabled.add(owner)
+        return True
 
 
 @dataclass(frozen=True)
@@ -271,6 +289,8 @@ class CalendarSnapshot:
     calendar: YandexCalendar
     checked_at: datetime
     availability: CalendarAvailability
+    blocked_slots: frozenset[datetime] = frozenset()
+    busy_intervals: tuple[Interval, ...] = ()
 
 
 class CalendarSync:
@@ -292,11 +312,21 @@ class CalendarSync:
         await self._links.set(owner, calendar)
         self._snapshots.pop(owner, None)
 
-    def checked_at(self, owner: OwnerId, calendar: YandexCalendar) -> datetime | None:
+    async def configured(self, owner: OwnerId) -> bool:
+        return await self._links.configured(owner)
+
+    async def set_enabled(self, owner: OwnerId, enabled: bool) -> bool:
+        changed = await self._links.set_enabled(owner, enabled)
+        self._snapshots.pop(owner, None)
+        return changed
+
+    def snapshot(self, owner: OwnerId, calendar: YandexCalendar) -> CalendarSnapshot | None:
         snapshot = self._snapshots.get(owner)
-        return (
-            snapshot.checked_at if snapshot is not None and snapshot.calendar == calendar else None
-        )
+        return snapshot if snapshot is not None and snapshot.calendar == calendar else None
+
+    def checked_at(self, owner: OwnerId, calendar: YandexCalendar) -> datetime | None:
+        snapshot = self.snapshot(owner, calendar)
+        return snapshot.checked_at if snapshot is not None else None
 
     async def busy(
         self,
@@ -325,6 +355,7 @@ class CalendarSync:
         return await task
 
     async def _sync(self, owner: OwnerId) -> CalendarSnapshot | None:
+        self._snapshots.pop(owner, None)
         try:
             calendar = await self.get(owner)
             if calendar is None:
@@ -348,10 +379,24 @@ class CalendarSync:
                 for start, end in (time.end_times().items() if time is not None else ())
                 if start > now
             }
-            availability = await calendar.availability(intervals or {now: now + _SECOND})
+            window = now, (
+                max(now + timedelta(days=7), *intervals.values())
+                if intervals
+                else now + timedelta(days=7)
+            )
+            availability = await calendar.availability(
+                intervals or {now: now + _SECOND}, window=window
+            )
             if await self.get(owner) != calendar:
                 return None
-            snapshot = CalendarSnapshot(calendar, now, availability)
+            blocked = availability.busy(intervals) if intervals else frozenset()
+            assert blocked is not None
+            busy_intervals = availability.occupied
+            if busy_intervals is None:
+                busy_intervals = tuple((start, intervals[start]) for start in sorted(blocked))
+            snapshot = CalendarSnapshot(
+                calendar, self._clock.now(), availability, blocked, busy_intervals
+            )
             self._snapshots[owner] = snapshot
             return snapshot
         finally:

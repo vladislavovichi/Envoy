@@ -11,9 +11,11 @@ from envoy.app.personal_calendar import (
     InMemoryCalendarLinks,
     YandexCalendar,
     parse_busy,
+    with_calendar,
 )
 from envoy.domain.ids import owner_for_user
 from envoy.llm.translator import MandateDraftWire, build_meeting_mandate
+from envoy.mandate.compiler import compile_mandate
 from envoy.mandate.ports import InMemoryMandateStore
 from envoy.ports.clock import FixedClock
 from envoy.ports.ids import SequentialIdGenerator
@@ -177,6 +179,16 @@ async def test_sync_refreshes_busy_intervals_and_expires_cached_availability(moc
     )
 
     await sync.refresh_all()
+    snapshot = sync.snapshot(owner, calendar)
+    assert snapshot is not None
+    assert snapshot.blocked_slots == {start}
+    assert snapshot.busy_intervals == parse_busy(RAW_REPORT)
+    compiled = compile_mandate(mandate)
+    assert compiled.constraints.mask().any()
+    filtered = await with_calendar(
+        sync, owner, mandate, compiled, now=clock.now(), use_snapshot=True
+    )
+    assert not filtered.constraints.mask().any()
     assert await sync.busy(owner, calendar, (start,), {start: start.replace(hour=6)}) == set()
     assert await sync.busy(owner, calendar, (start,), {start: start.replace(hour=7)}) == {start}
     assert reports.await_count == 1
@@ -184,13 +196,21 @@ async def test_sync_refreshes_busy_intervals_and_expires_cached_availability(moc
     clock.advance(timedelta(minutes=1))
     await sync.sync(owner)
     assert sync.checked_at(owner, calendar) == clock.now()
+    filtered = await with_calendar(
+        sync, owner, mandate, compiled, now=clock.now(), use_snapshot=True
+    )
+    assert filtered.constraints.mask().any()
     assert await sync.busy(owner, calendar, (start,), {start: start.replace(hour=7)}) == set()
     assert reports.await_count == 2
 
     clock.advance(timedelta(minutes=5))
     assert await sync.busy(owner, calendar, (start,), {start: start.replace(hour=7)}) == {start}
     assert reports.await_count == 3
+    reports.side_effect = CalendarUnavailable
+    with pytest.raises(CalendarUnavailable):
+        await sync.sync(owner)
+    assert sync.checked_at(owner, calendar) is None
     await sync.set(owner, None)
     await sync.refresh_all()
     assert sync.checked_at(owner, calendar) is None
-    assert reports.await_count == 3
+    assert reports.await_count == 4
