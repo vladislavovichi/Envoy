@@ -250,3 +250,16 @@ def test_meeting_alternatives_use_observed_preferences_and_exclude_repeats() -> 
         for candidate in alternatives
     )
     assert all(candidate.values["place"] != "station" for candidate in alternatives)
+
+
+def test_unavailable_venue_offers_distinct_times_as_fallbacks() -> None:
+    subject = engine()
+    requested = offer(1, "station")
+    choices = subject.meeting_alternatives(requested, (), 5, {})
+    assert len(choices) == 5
+    assert choices[0].values["time"] == SLOTS[1]
+    assert len({candidate.values["time"] for candidate in choices}) > 1
+    assert all(candidate.values["place"] != "station" for candidate in choices)
+    compiled = compile_mandate(meeting_mandate())
+    assert all(compiled.constraints.is_feasible(candidate) for candidate in choices)
+    assert all(compiled.utility.value(candidate) >= compiled.reservation for candidate in choices)

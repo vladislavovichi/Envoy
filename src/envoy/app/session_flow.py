@@ -871,6 +871,34 @@ class SessionFlow:
                     return None
                 return Action("ask_clarification", missing=missing or ctx.compiled.grid.ids)
 
+    @staticmethod
+    def _refused_meeting_terms(ctx: SessionContext) -> tuple[tuple[str, IssueValue], ...]:
+        """Recover explicit refusals from delivered offers and subsequent replies."""
+        rejected: set[tuple[str, IssueValue]] = set()
+        active = None
+        for event in ctx.events:
+            match event:
+                case Delivered():
+                    decision = ctx.find(Decided, event.cause)
+                    if decision is not None and decision.kind in (
+                        "send_offer",
+                        "ask_clarification",
+                    ):
+                        active = decision.offer
+                case IntentParsed(intent=DeclineOffer(issues=issues)) if active is not None:
+                    rejected.update(
+                        (issue, active.values[issue])
+                        for issue in issues
+                        if issue in ctx.compiled.grid.ids and issue in active.values
+                    )
+                case IntentParsed(intent=Propose(offer=offer) | OutsideOptions(offer=offer)) if (
+                    offer is not None
+                ):
+                    rejected.difference_update(offer.values.items())
+                case IntentParsed(intent=AcceptIntent()) if active is not None:
+                    rejected.difference_update(active.values.items())
+        return tuple(sorted(rejected, key=lambda item: (item[0], str(item[1]))))
+
     async def _meeting_action(
         self,
         ctx: SessionContext,
@@ -905,7 +933,12 @@ class SessionFlow:
                 }
             )
         options = self._engines(compiled).meeting_alternatives(
-            preferred, ctx.view.own_history, COUNTEROFFER_LIMIT, declined, history=ctx.view.history
+            preferred,
+            ctx.view.own_history,
+            COUNTEROFFER_LIMIT,
+            declined,
+            history=ctx.view.history,
+            refused=self._refused_meeting_terms(ctx),
         )
         if not options:
             return Action("reject_session", reason="no_feasible_offer")

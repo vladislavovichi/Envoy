@@ -168,6 +168,7 @@ class NegotiationEngine:
         *,
         fixed: Mapping[str, IssueValue] | None = None,
         history: Sequence[Offer] = (),
+        refused: Sequence[tuple[str, IssueValue]] = (),
     ) -> list[Offer]:
         compiled = self._compiled
         grid = compiled.grid
@@ -179,7 +180,7 @@ class NegotiationEngine:
             index = grid.index_of(offer)
             if index is not None:
                 available[index] = False
-        for issue, value in declined.items():
+        for issue, value in (*declined.items(), *refused):
             available &= ~self._pinned({issue: value})
         candidates = np.flatnonzero(available)
         if not candidates.size:
@@ -208,12 +209,18 @@ class NegotiationEngine:
         same_place = positions[places] == place_position
         preservation = 2 * same_time + same_place
         closest = preservation == preservation.max()
+        # If the requested venue cannot be offered, include other feasible times
+        # instead of returning only the places at the requested instant.
+        if not same_place.any() and closest.sum() < limit:
+            closest = np.ones_like(closest)
         candidates = candidates[closest]
         utilities = own.ravel()[candidates]
         # Current explicit terms take priority; observed preferences break otherwise
         # equivalent choices before the owner's utility.
         opponent = self._opponent.utilities(grid, history).ravel()[candidates]
-        order = np.lexsort((candidates, -utilities, -opponent, distance[closest]))
+        order = np.lexsort(
+            (candidates, -utilities, -opponent, distance[closest], -preservation[closest])
+        )
         ordered = candidates[order]
         _, first_at_time = np.unique(positions[starts][closest][order], return_index=True)
         first = np.zeros(ordered.size, dtype=np.bool_)
