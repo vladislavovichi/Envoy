@@ -4,6 +4,7 @@ from itertools import islice
 from envoy.domain.meeting import MAX_MEETING_MINUTES, meeting_title
 from envoy.domain.offer import Offer
 from envoy.locale import tr
+from envoy.mandate.compiler import CompiledMandate
 from envoy.mandate.schema import MAX_GRID_CELLS, Cmp, DatetimeIssue, Mandate
 
 
@@ -83,3 +84,18 @@ def with_meeting_duration(
                 }
             )
     return mandate
+
+
+def meeting_decision_explanation(
+    compiled: CompiledMandate, offer: Offer, *, accepted: bool
+) -> str | None:
+    """Summarize the selected terms for the owner using the compiled mandate."""
+    if compiled.template != "meeting" or not compiled.constraints.is_feasible(offer):
+        return None
+    utility = compiled.utility.value(offer)
+    if utility < compiled.reservation:
+        return None
+    return tr(
+        "renderer.decision_accept" if accepted else "renderer.decision_counter",
+        utility=round(utility * 100),
+    )

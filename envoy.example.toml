@@ -9,7 +9,7 @@ inbound_rate_per_minute = 20
 
 agent_name = "Envoy"
 default_timezone = "Europe/Moscow"
-owner_view = "text"
+owner_view = "widget"
 widget_topic_links = "request"
 summary_enabled = true
 summary_hour = 20

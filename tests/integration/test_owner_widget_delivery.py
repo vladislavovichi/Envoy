@@ -231,3 +231,17 @@ def test_existing_record_defaults_to_no_dashboard() -> None:
         SessionId(UUID(int=1)), OwnerId(UUID(int=1)), MandateId(UUID(int=1)), "c", 1, 1, None, T0
     )
     assert record.dashboard_widget is None
+
+
+async def test_decision_explanation_is_visible_only_to_owner() -> None:
+    harness = await escalated()
+    dashboard = harness.widgets_of(DASHBOARD)[0]
+    state = state_of(harness, dashboard.message.message_id)
+    escalation = harness.widgets_of(ESCALATION)[0]
+    explanation = state["explanation"]
+    assert "полезности" in explanation
+    assert "Сохранены условия собеседника" in explanation
+    assert explanation == state_of(harness, escalation.message.message_id)["explanation"]
+    assert explanation in escalation.caption
+    assert all(explanation not in text for text in harness.to_counterpart())
+    assert all("порог полезности" not in text for text in harness.to_counterpart())

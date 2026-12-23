@@ -776,6 +776,11 @@ class SessionFlow:
                 intent=validate_intent(intent, ctx.compiled.grid),
                 title=title if ctx.compiled.template == "meeting" else None,
                 duration_minutes=minutes if ctx.compiled.template == "meeting" else None,
+                declined_offer=(
+                    conversation.active_offer or Offer(values={})
+                    if isinstance(intent, DeclineOffer)
+                    else None
+                ),
                 conversation_text=(
                     (update.text or "")[:CONTEXT_TURN_CHARS]
                     if not isinstance(intent, OffTopic)
@@ -871,6 +876,36 @@ class SessionFlow:
                     return None
                 return Action("ask_clarification", missing=missing or ctx.compiled.grid.ids)
 
+    @staticmethod
+    def _refused_meeting_terms(ctx: SessionContext) -> tuple[tuple[str, IssueValue], ...]:
+        """Recover explicit refusals from delivered offers and subsequent replies."""
+        rejected: set[tuple[str, IssueValue]] = set()
+        active = None
+        for event in ctx.events:
+            match event:
+                case Delivered():
+                    decision = ctx.find(Decided, event.cause)
+                    if decision is not None and decision.kind in (
+                        "send_offer",
+                        "ask_clarification",
+                    ):
+                        active = decision.offer
+                case IntentParsed(intent=DeclineOffer(issues=issues), declined_offer=reference):
+                    refused_offer = reference if reference is not None else active
+                    if refused_offer is not None:
+                        rejected.update(
+                            (issue, refused_offer.values[issue])
+                            for issue in issues
+                            if issue in ctx.compiled.grid.ids and issue in refused_offer.values
+                        )
+                case IntentParsed(intent=Propose(offer=offer) | OutsideOptions(offer=offer)) if (
+                    offer is not None
+                ):
+                    rejected.difference_update(offer.values.items())
+                case IntentParsed(intent=AcceptIntent()) if active is not None:
+                    rejected.difference_update(active.values.items())
+        return tuple(sorted(rejected, key=lambda item: (item[0], str(item[1]))))
+
     async def _meeting_action(
         self,
         ctx: SessionContext,
@@ -905,7 +940,12 @@ class SessionFlow:
                 }
             )
         options = self._engines(compiled).meeting_alternatives(
-            preferred, ctx.view.own_history, COUNTEROFFER_LIMIT, declined
+            preferred,
+            ctx.view.own_history,
+            COUNTEROFFER_LIMIT,
+            declined,
+            history=ctx.view.history,
+            refused=self._refused_meeting_terms(ctx),
         )
         if not options:
             return Action("reject_session", reason="no_feasible_offer")
@@ -915,15 +955,17 @@ class SessionFlow:
             ranks = {score: rank for rank, score in enumerate(sorted(set(scores), reverse=True), 1)}
             try:
                 async with asyncio.timeout(COUNTEROFFER_TIMEOUT):
-                    alternative = await self._translator.choose_counteroffer(
+                    chosen = await self._translator.choose_counteroffer(
                         options,
                         [ranks[score] for score in scores],
                         context,
                         latest_reply,
                         self._timezone,
                     )
-            except TimeoutError:
-                logger.info("counteroffer_selection_timed_out")
+                    if chosen in options:
+                        alternative = chosen
+            except TimeoutError, TranslationFailed:
+                logger.info("counteroffer_selection_failed")
         reason = None
         if requested is not None:
             time_changed = any(

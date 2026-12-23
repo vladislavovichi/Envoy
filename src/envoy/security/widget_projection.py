@@ -37,6 +37,7 @@ class Dashboard:
     issues: tuple[IssueRow, ...]
     proximity: int | None
     verified: bool | None
+    explanation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ class EscalationCard:
     expires_at: datetime
     issues: tuple[IssueRow, ...]
     outcome: CardOutcome
+    explanation: str | None = None
 
 
 @dataclass(frozen=True)

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from envoy.widgets.resources import CURRENT_VERSION, WIDGET_KINDS, load_widget
+from envoy.widgets.resources import WIDGET_KINDS, load_widget, widget_version
 
 SOURCE = Path("src/envoy/widgets/resources")
 FORBIDDEN_TAGS = {"form", "input", "textarea", "select", "iframe", "img", "link", "object", "embed"}
@@ -47,7 +47,7 @@ def kind(request):
 
 
 def test_packaged_resource_matches_source_tree(kind) -> None:
-    name = f"{kind}-v{CURRENT_VERSION}.html"
+    name = f"{kind}-v{widget_version(kind)}.html"
     packaged = files("envoy.widgets").joinpath("resources", name)
     assert packaged.read_text("utf-8") == (SOURCE / name).read_text("utf-8")
 
@@ -114,3 +114,10 @@ def test_browser_previews_include_stub_and_samples(tmp_path) -> None:
     for text in written.values():
         assert "envoy-preview-stub" in text
         assert text.index("window.TelegramWidget") < text.index("(function(){")
+
+
+def test_legacy_negotiation_widgets_remain_loadable() -> None:
+    for kind in ("dashboard", "escalation"):
+        assert widget_version(kind) == 2
+        assert 'id="explanation"' not in load_widget(kind, 1)
+        assert 'id="explanation"' in load_widget(kind)

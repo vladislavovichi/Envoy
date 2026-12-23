@@ -923,3 +923,45 @@ async def test_durable_runtime_stop_cancels_older_work_and_allows_later_commands
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await adapter.close()
+
+
+async def test_declined_time_is_not_reintroduced_after_a_place_refusal() -> None:
+    harness = await started()
+    await harness.counterpart("за городом", propose(SLOTS[0].isoformat(), "за городом"))
+    first = (await harness.view()).last_outgoing
+    assert first is not None
+    await harness.counterpart(
+        "это время не подходит", IntentWire(kind="decline_offer", declined=["time"])
+    )
+    second = (await harness.view()).last_outgoing
+    assert second is not None
+    assert second.values["time"] != first.values["time"]
+    await harness.counterpart(
+        "это место не подходит", IntentWire(kind="decline_offer", declined=["place"])
+    )
+    third = (await harness.view()).last_outgoing
+    assert third is not None
+    assert third.values["time"] != first.values["time"]
+    assert third.values["place"] != second.values["place"]
+
+
+async def test_decline_cannot_target_an_offer_delivered_while_processing_reply(monkeypatch) -> None:
+    harness = await started(greet=False)
+    send = harness.transport.send_message
+
+    async def unavailable(chat_id, text, **kwargs):
+        if text.startswith("Предлагаю"):
+            raise SendRejected("Temporary failure")
+        return await send(chat_id, text, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(harness.transport, "send_message", unavailable)
+        await harness.counterpart("за городом", propose(SLOTS[0].isoformat(), "за городом"))
+    assert (await harness.view()).undelivered
+    await harness.counterpart(
+        "это место не подходит", IntentWire(kind="decline_offer", declined=["place"])
+    )
+    from envoy.domain.events import IntentParsed
+
+    parsed = [event for event in await harness.events() if isinstance(event, IntentParsed)][-1]
+    assert parsed.declined_offer == Offer(values={})

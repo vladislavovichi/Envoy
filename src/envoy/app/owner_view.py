@@ -1,16 +1,24 @@
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime
 from typing import Protocol
 
 import structlog
 
+from envoy.app.meeting_details import (
+    meeting_decision_explanation,
+    offer_minutes,
+    with_meeting_duration,
+)
 from envoy.app.ports import OwnerTarget, OwnerViewStore, SessionRecord, WidgetRef
 from envoy.app.renderer import ISSUE_LABELS, TemplateRenderer
 from envoy.app.steps import SessionContext
 from envoy.domain.events import Closed, Decided, Escalated, IntentParsed, Outcome, OwnerResolved
 from envoy.domain.ids import SessionId
-from envoy.domain.intent import Propose
+from envoy.domain.intent import OutsideOptions, Propose
 from envoy.domain.offer import Offer
 from envoy.domain.telegram import ReplyMarkup, TextEntity
+from envoy.locale import tr
+from envoy.mandate.compiler import compile_mandate
 from envoy.security.widget_projection import (
     CardOutcome,
     Dashboard,
@@ -134,6 +142,54 @@ class TextOwnerView:
         await self.deliver(target, self._renderer.owner_summary(day, rows, len(rows)))
 
 
+def owner_decision_explanation(ctx: SessionContext, decision: Decided | None) -> str | None:
+    if (
+        ctx.stored.mandate.template != "meeting"
+        or decision is None
+        or decision.offer is None
+        or decision.verdict == "deny"
+        or decision.kind not in {"send_offer", "accept_offer"}
+    ):
+        return None
+    offer = decision.offer
+    mandate = ctx.stored.mandate
+    minutes = offer_minutes(offer)
+    if minutes is not None:
+        start = offer.values.get("time")
+        starts = (
+            (start,) if ctx.record.shared_with is not None and isinstance(start, datetime) else ()
+        )
+        mandate = with_meeting_duration(mandate, minutes, starts=starts)
+    compiled = compile_mandate(mandate)
+    reason = meeting_decision_explanation(compiled, offer, accepted=decision.kind == "accept_offer")
+    if reason is None:
+        return None
+    parsed = ctx.find(IntentParsed, decision.cause)
+    requested = (
+        parsed.intent.offer
+        if parsed is not None and isinstance(parsed.intent, (Propose, OutsideOptions))
+        else None
+    )
+    if requested is not None:
+        kept = [
+            ISSUE_LABELS[issue]
+            for issue in ("time", "place")
+            if offer.values.get(issue) == requested.values.get(issue)
+        ]
+    else:
+        kept = []
+    if requested is not None and decision.kind == "send_offer":
+        if not compiled.constraints.is_feasible(requested):
+            reason += " " + tr("renderer.decision_outside")
+        elif compiled.utility.value(requested) < compiled.reservation:
+            reason += " " + tr("renderer.decision_below")
+        else:
+            reason += " " + tr("renderer.decision_availability")
+    if kept:
+        reason += " " + tr("renderer.decision_kept", terms=", ".join(kept))
+    return reason
+
+
 class OwnerPresenter:
     def __init__(self, view: OwnerView, renderer: TemplateRenderer) -> None:
         self._view = view
@@ -144,12 +200,14 @@ class OwnerPresenter:
         return self._projection
 
     def dashboard(self, ctx: SessionContext) -> Dashboard:
-        return self._projection.dashboard(
+        card = self._projection.dashboard(
             revision=len(ctx.events),
             view=ctx.view,
             max_rounds=ctx.stored.mandate.limits.max_rounds,
             issues=[issue.id for issue in ctx.compiled.grid.issues],
         )
+
+        return replace(card, explanation=owner_decision_explanation(ctx, ctx.view.last_decision))
 
     def escalations(self, ctx: SessionContext) -> list[EscalationCard]:
         cards: list[EscalationCard] = []
@@ -164,13 +222,16 @@ class OwnerPresenter:
             outcome, revision = self._outcome(ctx, event.cause, index)
             decided = ctx.find(Decided, event.cause)
             cards.append(
-                self._projection.escalation(
-                    revision=revision,
-                    cause=event.cause,
-                    expires_at=event.expires_at,
-                    offer=None if decided is None else decided.offer,
-                    theirs=theirs,
-                    outcome=outcome,
+                replace(
+                    self._projection.escalation(
+                        revision=revision,
+                        cause=event.cause,
+                        expires_at=event.expires_at,
+                        offer=None if decided is None else decided.offer,
+                        theirs=theirs,
+                        outcome=outcome,
+                    ),
+                    explanation=owner_decision_explanation(ctx, decided),
                 )
             )
         return cards

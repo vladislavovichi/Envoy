@@ -27,6 +27,7 @@ DEPLOYMENT_DEFAULTS = {
     "journal_store": "postgres",
     "telegram_transport": "aiogram",
     "default_timezone": "Europe/Moscow",
+    "owner_view": "widget",
     "caila_endpoint": DEFAULT_CAILA_ENDPOINT,
     "caila_model": DEFAULT_CAILA_MODEL,
     "miniapp_host": "127.0.0.1",

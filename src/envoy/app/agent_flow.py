@@ -34,7 +34,11 @@ from envoy.app.invitations import (
 from envoy.app.journal import SessionJournal
 from envoy.app.locks import SessionLocks
 from envoy.app.meeting_bookings import MeetingBookings, meeting_interval
-from envoy.app.meeting_details import offer_minutes, with_meeting_duration
+from envoy.app.meeting_details import (
+    meeting_decision_explanation,
+    offer_minutes,
+    with_meeting_duration,
+)
 from envoy.app.personal_calendar import CalendarLinks, CalendarUnavailable, with_calendar
 from envoy.app.ports import SessionRepository
 from envoy.app.psi_flow import PrivacyNegotiation, PsiVerdict, free_slots, slot_issue
@@ -592,6 +596,9 @@ class AgentFlow:
             tr("agent.agreement_confirmed", terms=terms),
             *(f"• {item}" for item in items),
         ]
+        explanation = meeting_decision_explanation(step.compiled, offer, accepted=True)
+        if explanation:
+            lines.append("\n" + tr("renderer.explanation_block", explanation=explanation))
         buttons = []
         data = f"{CALLBACK_PREFIX}{{}}:{step.session.id.hex}:0"
         if step.session.deposit_opened:
@@ -1413,6 +1420,7 @@ class AgentFlow:
                 MEETING_COUNTER_LIMIT,
                 {},
                 fixed=fixed,
+                history=self._peer_offers(step),
             )
             options.extend(
                 Counter(offer)
@@ -1857,6 +1865,9 @@ class AgentFlow:
                 terms += tr("agent.duration", minutes=minutes)
             if step.view.title:
                 terms += tr("agent.title", title=step.view.title)
+        explanation = meeting_decision_explanation(step.compiled, offer, accepted=True)
+        if explanation:
+            terms += "\n\n" + tr("renderer.explanation_block", explanation=explanation)
         data = f"{CALLBACK_PREFIX}{{}}:{step.session.id.hex}:{cause}"
         step.notices.append(
             (

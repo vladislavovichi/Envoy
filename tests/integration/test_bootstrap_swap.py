@@ -161,6 +161,9 @@ async def test_composition_root_wires_ports_with_autospec_mocks(mocker) -> None:
     registries.surfaces.register("custom", lambda sender: FakeTransport())
     app = build_application(settings(telegram_transport="custom"), registries=registries)
     try:
+        from envoy.app.owner_view import TextOwnerView
+
+        assert isinstance(app.pipeline.owner_view, TextOwnerView)
         assert (await app.sender.send_message(42, "hello")).message_id == 1
         sender.send_message.assert_awaited_once_with(
             42,
@@ -170,5 +173,15 @@ async def test_composition_root_wires_ports_with_autospec_mocks(mocker) -> None:
             thread_id=None,
             entities=(TextEntity("bold", 0, 5),),
         )
+    finally:
+        await app.close()
+
+
+async def test_bootstrap_enables_owner_widgets_by_default() -> None:
+    from envoy.widgets.owner_view import WidgetOwnerView
+
+    app = build_application(settings())
+    try:
+        assert isinstance(app.pipeline.owner_view, WidgetOwnerView)
     finally:
         await app.close()

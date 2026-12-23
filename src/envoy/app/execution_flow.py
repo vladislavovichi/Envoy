@@ -7,6 +7,7 @@ import structlog
 
 from envoy.app.delivery import deliver
 from envoy.app.meeting_details import offer_minutes
+from envoy.app.owner_view import owner_decision_explanation
 from envoy.app.ports import BusinessConnectionRepository, Job, SessionRecord
 from envoy.app.renderer import MessageRenderer
 from envoy.app.steps import SessionContext, SessionSteps
@@ -122,6 +123,7 @@ class ExecutionFlow:
         text: str,
         *,
         title: str | None = None,
+        explanation: str | None = None,
         reminder: bool = False,
         message_id: int | None = None,
         delivery_key: str | None = None,
@@ -134,6 +136,8 @@ class ExecutionFlow:
             key=self._zone.key,
             counterpart_chat_id=record.counterpart_chat_id,
         )
+        if explanation:
+            details += "\n\n" + tr("renderer.explanation_block", explanation=explanation)
         buttons: list[tuple[InlineButton, ...]] = []
         username = await self._counterpart_username(record)
         if username:
@@ -216,6 +220,7 @@ class ExecutionFlow:
             ctx.record,
             self._renderer.deal_summary(ctx.view.agreed),
             title=ctx.view.title,
+            explanation=owner_decision_explanation(ctx, ctx.view.last_decision),
             message_id=message_id if isinstance(message_id, int) else None,
             delivery_key=f"{ctx.record.id}:owner-confirmation",
         )
