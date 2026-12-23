@@ -776,6 +776,11 @@ class SessionFlow:
                 intent=validate_intent(intent, ctx.compiled.grid),
                 title=title if ctx.compiled.template == "meeting" else None,
                 duration_minutes=minutes if ctx.compiled.template == "meeting" else None,
+                declined_offer=(
+                    conversation.active_offer or Offer(values={})
+                    if isinstance(intent, DeclineOffer)
+                    else None
+                ),
                 conversation_text=(
                     (update.text or "")[:CONTEXT_TURN_CHARS]
                     if not isinstance(intent, OffTopic)
@@ -885,12 +890,14 @@ class SessionFlow:
                         "ask_clarification",
                     ):
                         active = decision.offer
-                case IntentParsed(intent=DeclineOffer(issues=issues)) if active is not None:
-                    rejected.update(
-                        (issue, active.values[issue])
-                        for issue in issues
-                        if issue in ctx.compiled.grid.ids and issue in active.values
-                    )
+                case IntentParsed(intent=DeclineOffer(issues=issues), declined_offer=reference):
+                    refused_offer = reference if reference is not None else active
+                    if refused_offer is not None:
+                        rejected.update(
+                            (issue, refused_offer.values[issue])
+                            for issue in issues
+                            if issue in ctx.compiled.grid.ids and issue in refused_offer.values
+                        )
                 case IntentParsed(intent=Propose(offer=offer) | OutsideOptions(offer=offer)) if (
                     offer is not None
                 ):
