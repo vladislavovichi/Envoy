@@ -485,7 +485,7 @@ class SharedMeetingFlow:
         windows = (_time_windows(left), _time_windows(right))
         places = (_places(left.mandate.issues), _places(right.mandate.issues))
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(30):
                 proposal = await self._translator.propose_shared_meeting(
                     {
                         "meeting_title": request.title,
