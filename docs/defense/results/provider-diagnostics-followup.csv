@@ -1,0 +1,3 @@
+date,revision,probe,client,model,provider,response_status,elapsed_ms,successful_calls
+2026-12-23,3937f8264f6015caab8e6bdf3d0cef7bd465f00b,neutral-hello,urllib,qwen/qwen4-35b-a3b,openrouter,403,257.960,0
+2026-12-23,3937f8264f6015caab8e6bdf3d0cef7bd465f00b,neutral-hello,aiohttp,qwen/qwen4-35b-a3b,openrouter,403,344.568,0
