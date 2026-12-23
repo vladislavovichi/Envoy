@@ -232,3 +232,21 @@ def test_proximity_ignores_missing_history(observed: tuple[Offer, ...]) -> None:
     model = LastOfferProximity()
     assert not model.utilities(compiled.grid, observed).any()
     assert model.value(compiled.grid, offer(0, "office"), observed) == 0
+
+
+def test_meeting_alternatives_use_observed_preferences_and_exclude_repeats() -> None:
+    subject = engine()
+    observed = offer(3, "cafe")
+    choices = subject.meeting_alternatives(None, (), 3, {}, history=[observed])
+    assert len(choices) == 3
+    assert choices[0] == observed
+    assert len({candidate.values["time"] for candidate in choices}) == 3
+    alternatives = subject.meeting_alternatives(
+        None, choices, 3, {"place": "cafe"}, history=[observed]
+    )
+    assert alternatives
+    assert all(
+        candidate not in choices and candidate.values["place"] != "cafe"
+        for candidate in alternatives
+    )
+    assert all(candidate.values["place"] != "station" for candidate in alternatives)

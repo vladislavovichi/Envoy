@@ -167,6 +167,7 @@ class NegotiationEngine:
         declined: Mapping[str, IssueValue],
         *,
         fixed: Mapping[str, IssueValue] | None = None,
+        history: Sequence[Offer] = (),
     ) -> list[Offer]:
         compiled = self._compiled
         grid = compiled.grid
@@ -209,7 +210,10 @@ class NegotiationEngine:
         closest = preservation == preservation.max()
         candidates = candidates[closest]
         utilities = own.ravel()[candidates]
-        order = np.lexsort((candidates, -utilities, distance[closest]))
+        # Current explicit terms take priority; observed preferences break otherwise
+        # equivalent choices before the owner's utility.
+        opponent = self._opponent.utilities(grid, history).ravel()[candidates]
+        order = np.lexsort((candidates, -utilities, -opponent, distance[closest]))
         ordered = candidates[order]
         _, first_at_time = np.unique(positions[starts][closest][order], return_index=True)
         first = np.zeros(ordered.size, dtype=np.bool_)

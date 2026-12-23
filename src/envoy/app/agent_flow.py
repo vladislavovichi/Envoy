@@ -1413,6 +1413,7 @@ class AgentFlow:
                 MEETING_COUNTER_LIMIT,
                 {},
                 fixed=fixed,
+                history=self._peer_offers(step),
             )
             options.extend(
                 Counter(offer)

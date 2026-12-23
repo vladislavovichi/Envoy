@@ -905,7 +905,7 @@ class SessionFlow:
                 }
             )
         options = self._engines(compiled).meeting_alternatives(
-            preferred, ctx.view.own_history, COUNTEROFFER_LIMIT, declined
+            preferred, ctx.view.own_history, COUNTEROFFER_LIMIT, declined, history=ctx.view.history
         )
         if not options:
             return Action("reject_session", reason="no_feasible_offer")
@@ -915,15 +915,17 @@ class SessionFlow:
             ranks = {score: rank for rank, score in enumerate(sorted(set(scores), reverse=True), 1)}
             try:
                 async with asyncio.timeout(COUNTEROFFER_TIMEOUT):
-                    alternative = await self._translator.choose_counteroffer(
+                    chosen = await self._translator.choose_counteroffer(
                         options,
                         [ranks[score] for score in scores],
                         context,
                         latest_reply,
                         self._timezone,
                     )
-            except TimeoutError:
-                logger.info("counteroffer_selection_timed_out")
+                    if chosen in options:
+                        alternative = chosen
+            except TimeoutError, TranslationFailed:
+                logger.info("counteroffer_selection_failed")
         reason = None
         if requested is not None:
             time_changed = any(
