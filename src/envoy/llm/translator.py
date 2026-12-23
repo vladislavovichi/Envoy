@@ -445,6 +445,7 @@ class LlmTranslator:
         previous: Mapping[str, str] | None = None,
         context: NegotiationContext | None = None,
     ) -> TranslatedReply:
+        issue_ids = {issue.id for issue in issues}
         time_issues = [
             issue.id for issue in issues if issue.kind == "datetime" and issue.id != "end"
         ]
@@ -454,7 +455,7 @@ class LlmTranslator:
                 text,
                 bare_minutes=context is not None and context.expects_duration,
             )
-            if "end" in {issue.id for issue in issues}
+            if "end" in issue_ids
             else None
         )
         part = (
@@ -480,6 +481,7 @@ class LlmTranslator:
         normalized = " ".join(text.lower().strip().rstrip(".!").split())
         shift = re.fullmatch(r"на (.+) (позже|раньше)", normalized)
         shift_minutes = meeting_minutes(shift[1], bare_minutes=False) if shift else None
+        source = "local"
         if shift is not None and shift_minutes is not None and time_issues == ["time"]:
             direction = 1 if shift[2] == "позже" else -1
             if active_offer is None or not isinstance(active_offer.values.get("time"), datetime):
@@ -507,10 +509,9 @@ class LlmTranslator:
                     )
                     for issue in ("time", "end")
                     if isinstance(value := active_offer.values.get(issue), datetime)
-                    and issue in {descriptor.id for descriptor in issues}
+                    and issue in issue_ids
                 ],
             )
-            source = "local"
         elif (
             active_offer is not None
             and context is not None
@@ -518,22 +519,18 @@ class LlmTranslator:
             and all(issue.id in active_offer.values for issue in issues if issue.id != "end")
             and normalized in {"согласен", "согласна", "принимаю предложение", "i accept"}
         ):
-            source = "local"
             wire = IntentWire(kind="accept")
         elif len(slots) == 1 and active_offer is None:
-            source = "local"
             wire = IntentWire(
                 kind="propose", values=[WireValue(issue=time_issues[0], value=slots[0])]
             )
         elif minutes is not None:
-            source = "local"
             wire = IntentWire(
                 kind="propose",
                 duration_minutes=minutes,
                 base="active_offer" if active_offer is not None else None,
             )
         elif part is not None:
-            source = "local"
             wire = IntentWire(kind="propose", values=[WireValue(issue=time_issues[0], value=part)])
         else:
             source = "model"
@@ -563,7 +560,6 @@ class LlmTranslator:
             except (LanguageModelError, TimeoutError, ValidationError) as error:
                 logger.warning("intent_translation_failed", error=type(error).__name__)
                 if previous:
-                    # Preserve established terms while asking for clarification.
                     return TranslatedReply(
                         Unclear(
                             missing=tuple(issue.id for issue in issues if issue.id != "end"),
