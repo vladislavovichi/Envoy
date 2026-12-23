@@ -353,3 +353,66 @@ async def test_timeout_preserves_partial_conditions(mocker) -> None:
     )
     assert isinstance(result, Unclear)
     assert result.partial == existing
+
+
+@pytest.mark.parametrize("clock", ["2026-03-29T02:30:00", "2026-10-25T02:30:00"])
+async def test_dst_transition_requires_an_explicit_offset(clock: str) -> None:
+    intent, _ = await parse(propose(("time", clock), ("place", "cafe")))
+    # Moscow does not have a DST transition; Berlin does.
+    assert isinstance(intent, Propose)
+    model = ScriptedLanguageModel(
+        [(lambda data: True, propose(("time", clock), ("place", "cafe")))]
+    )
+    result = await LlmTranslator(model).parse_intent(
+        "встреча в два тридцать", ISSUES, NOW, "Europe/Berlin"
+    )
+    assert result == Unclear(missing=("time",), partial={"place": "cafe"})
+
+
+async def test_conflicting_duration_and_end_require_clarification() -> None:
+    wire = propose(
+        ("time", "2026-12-01T10:00:00+00:00"),
+        ("end", "2026-12-01T11:00:00+00:00"),
+        ("place", "cafe"),
+    ).model_copy(update={"duration_minutes": 30})
+    model = ScriptedLanguageModel([(lambda data: True, wire)])
+    reply = await LlmTranslator(model).translate_reply(
+        "с 10 до 11 на полчаса", (*ISSUES, IssueDescriptor("end", "datetime")), NOW, "UTC"
+    )
+    assert isinstance(reply.intent, Unclear)
+    assert reply.intent.missing == ("end",)
+    assert reply.duration_minutes is None
+    assert reply.intent.partial == {"time": "2026-12-01T10:00:00+00:00", "place": "cafe"}
+
+
+async def test_relative_correction_shifts_complete_interval_without_model() -> None:
+    from envoy.llm.translator import NegotiationContext
+
+    model = ScriptedLanguageModel()
+    context = NegotiationContext(
+        [],
+        None,
+        Offer(values={"time": NOW, "end": NOW + timedelta(hours=1), "place": "cafe"}),
+    )
+    translator = LlmTranslator(model)
+    result = await translator.parse_intent(
+        "на 30 минут позже",
+        (*ISSUES, IssueDescriptor("end", "datetime")),
+        NOW,
+        "UTC",
+        context=context,
+    )
+    assert result == Propose(
+        offer=Offer(
+            values={
+                "time": NOW + timedelta(minutes=30),
+                "end": NOW + timedelta(minutes=90),
+                "place": "cafe",
+            }
+        )
+    )
+    ambiguous = await translator.parse_intent(
+        "на 30 минут позже", ISSUES, NOW, "UTC", previous={"place": "cafe"}
+    )
+    assert ambiguous == Unclear(missing=("time",), partial={"place": "cafe"})
+    assert not model.requests

@@ -2,7 +2,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Literal, Protocol, TypedDict
 from zoneinfo import ZoneInfo
@@ -269,15 +269,25 @@ def _relative_time_slots(text: str, now: datetime, timezone: str) -> list[str]:
     slots = []
     for value in re.findall(_HOUR_MINUTE, match["times"]):
         hour, minute = value.split(":")
-        slot = datetime.combine(day, time(int(hour), int(minute)), zone)
+        slot = _local_datetime(datetime.combine(day, time(int(hour), int(minute))), zone)
         slots.append(slot.isoformat())
     return slots
+
+
+def _local_datetime(value: datetime, zone: ZoneInfo) -> datetime:
+    first = value.replace(tzinfo=zone, fold=0)
+    second = value.replace(tzinfo=zone, fold=1)
+    if first.utcoffset() != second.utcoffset() or (
+        first.astimezone(UTC).astimezone(zone).replace(tzinfo=None) != value
+    ):
+        raise ValueError("Local time is ambiguous or nonexistent; specify an offset")
+    return first
 
 
 def parse_datetime(raw: str, timezone: str) -> datetime:
     value = _DATETIME.validate_python(raw)
     if value.tzinfo is None or value.utcoffset() is None:
-        value = value.replace(tzinfo=ZoneInfo(timezone))
+        value = _local_datetime(value, ZoneInfo(timezone))
     return value
 
 
@@ -301,7 +311,7 @@ def _merge_datetime(raw: str, previous: str, timezone: str) -> tuple[str, dateti
         clock = time.fromisoformat(raw.zfill(5))
         raw = clock.isoformat(timespec="minutes")
     if day is not None and clock is not None:
-        value = datetime.combine(day, clock, ZoneInfo(timezone))
+        value = _local_datetime(datetime.combine(day, clock), ZoneInfo(timezone))
         return value.isoformat(), value
     return raw, None
 
@@ -452,9 +462,56 @@ class LlmTranslator:
             if len(time_issues) == 1 and active_offer is None
             else None
         )
-        slots = _relative_time_slots(text, now, timezone) if len(time_issues) == 1 else []
+        try:
+            slots = _relative_time_slots(text, now, timezone) if len(time_issues) == 1 else []
+        except ValueError:
+            return TranslatedReply(
+                Unclear(
+                    missing=tuple(time_issues),
+                    partial={
+                        issue: value
+                        for issue, value in (previous or {}).items()
+                        if issue not in {*time_issues, "end"}
+                    },
+                ),
+                None,
+                None,
+            )
         normalized = " ".join(text.lower().strip().rstrip(".!").split())
-        if (
+        shift = re.fullmatch(r"на (.+) (позже|раньше)", normalized)
+        shift_minutes = meeting_minutes(shift[1], bare_minutes=False) if shift else None
+        if shift is not None and shift_minutes is not None and time_issues == ["time"]:
+            direction = 1 if shift[2] == "позже" else -1
+            if active_offer is None or not isinstance(active_offer.values.get("time"), datetime):
+                return TranslatedReply(
+                    Unclear(
+                        missing=("time",),
+                        partial={
+                            issue: value
+                            for issue, value in (previous or {}).items()
+                            if issue not in {"time", "end"}
+                        },
+                    ),
+                    None,
+                    None,
+                )
+            wire = IntentWire(
+                kind="propose",
+                base="active_offer",
+                values=[
+                    WireValue(
+                        issue=issue,
+                        value=(
+                            value.astimezone(UTC) + timedelta(minutes=direction * shift_minutes)
+                        ).isoformat(),
+                    )
+                    for issue in ("time", "end")
+                    if isinstance(value := active_offer.values.get(issue), datetime)
+                    and issue in {descriptor.id for descriptor in issues}
+                ],
+            )
+            source = "local"
+        elif (
             active_offer is not None
             and context is not None
             and context.last_question is None
@@ -519,11 +576,11 @@ class LlmTranslator:
         logger.info(
             "intent_translated", message=text, extracted=wire.model_dump(mode="json"), source=source
         )
-        return TranslatedReply(
-            self._intent(wire, issues, timezone, previous or {}, active_offer),
-            meeting_title(wire.meeting_title or ""),
-            wire.duration_minutes,
-        )
+        intent = self._intent(wire, issues, timezone, previous or {}, active_offer)
+        duration = wire.duration_minutes
+        if isinstance(intent, Unclear) and "end" in intent.missing:
+            duration = None
+        return TranslatedReply(intent, meeting_title(wire.meeting_title or ""), duration)
 
     async def choose_counteroffer(
         self,
@@ -659,6 +716,13 @@ class LlmTranslator:
             {issue for issue in wire.missing if issue in known} if wire.kind == "unclear" else set()
         )
         ambiguous |= conflicts & known.keys()
+        start, end = values.get("time"), values.get("end")
+        if isinstance(start, datetime) and isinstance(end, datetime):
+            seconds = end.timestamp() - start.timestamp()
+            if seconds <= 0 or (
+                wire.duration_minutes is not None and seconds != wire.duration_minutes * 60
+            ):
+                ambiguous.add("end")
         for issue in ambiguous:
             if issue in values or issue not in updated or issue in conflicts:
                 partial.pop(issue, None)
@@ -670,7 +734,9 @@ class LlmTranslator:
             if issue in ambiguous or issue not in values and (issue != "end" or issue in updated)
         )
         if wire.kind == "unclear" and not missing and wire.duration_minutes is None:
-            return Unclear(missing=tuple(issue for issue in known if issue != "end"))
+            return Unclear(
+                missing=tuple(issue for issue in known if issue != "end"), partial=partial
+            )
         if missing:
             return Unclear(missing=missing, partial=partial)
         return Propose(offer=Offer(values=values))
@@ -683,7 +749,10 @@ class LlmTranslator:
         *,
         previous: MandateDraftWire | None = None,
     ) -> Mandate:
-        time_slots = _relative_time_slots(text, now, timezone)
+        try:
+            time_slots = _relative_time_slots(text, now, timezone)
+        except ValueError as error:
+            raise TranslationFailed("Meeting time needs an explicit UTC offset") from error
         if time_slots:
             draft = (previous or MandateDraftWire(template="meeting")).model_copy(
                 update={"time_slots": time_slots}
