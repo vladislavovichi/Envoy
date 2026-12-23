@@ -180,7 +180,7 @@ class NegotiationEngine:
             index = grid.index_of(offer)
             if index is not None:
                 available[index] = False
-        for issue, value in (*declined.items(), *refused):
+        for issue, value in set(declined.items()).union(refused):
             available &= ~self._pinned({issue: value})
         candidates = np.flatnonzero(available)
         if not candidates.size:
@@ -208,21 +208,17 @@ class NegotiationEngine:
         place_position = grid.position(places, place) if place is not None else None
         same_place = positions[places] == place_position
         preservation = 2 * same_time + same_place
-        closest = preservation == preservation.max()
-        # If the requested venue cannot be offered, include other feasible times
-        # instead of returning only the places at the requested instant.
-        if not same_place.any() and closest.sum() < limit:
-            closest = np.ones_like(closest)
-        candidates = candidates[closest]
+        eligible = preservation == preservation.max()
+        if not same_place.any() and eligible.sum() < limit:
+            eligible[:] = True
+        candidates = candidates[eligible]
         utilities = own.ravel()[candidates]
-        # Current explicit terms take priority; observed preferences break otherwise
-        # equivalent choices before the owner's utility.
         opponent = self._opponent.utilities(grid, history).ravel()[candidates]
         order = np.lexsort(
-            (candidates, -utilities, -opponent, distance[closest], -preservation[closest])
+            (candidates, -utilities, -opponent, distance[eligible], -preservation[eligible])
         )
         ordered = candidates[order]
-        _, first_at_time = np.unique(positions[starts][closest][order], return_index=True)
+        _, first_at_time = np.unique(positions[starts][eligible][order], return_index=True)
         first = np.zeros(ordered.size, dtype=np.bool_)
         first[first_at_time] = True
         ordered = np.concatenate((ordered[first], ordered[~first]))

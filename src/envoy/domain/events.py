@@ -76,6 +76,8 @@ class IntentParsed(_Event):
     conversation_text: str | None = Field(default=None, exclude_if=lambda value: value is None)
     title: str | None = Field(default=None, exclude_if=lambda value: value is None)
     duration_minutes: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    # An empty offer records a refusal made before any offer was delivered.
+    # None also covers older journals where the reference must be reconstructed.
     declined_offer: Offer | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
