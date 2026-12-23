@@ -120,3 +120,15 @@ def test_toml_rejects_secrets(tmp_path, monkeypatch) -> None:
 
     with pytest.raises(ValueError, match=r"agent_key.*envoy\.toml"):
         Settings(_env_file=None)
+
+
+def test_owner_widgets_enabled_by_default_and_text_mode_remains_configurable(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ENVOY_AGENT_KEY", "11" * 32)
+    monkeypatch.setenv("ENVOY_MASTER_KEY", "22" * 32)
+
+    assert Settings(_env_file=None).owner_view == "widget"
+    (tmp_path / "envoy.toml").write_text('owner_view = "text"\n')
+    assert Settings(_env_file=None).owner_view == "text"

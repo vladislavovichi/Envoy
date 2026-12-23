@@ -139,7 +139,7 @@ class Settings(DatabaseSettings, RedisSettings, MiniAppConfig, CailaConfig, Metr
     agent_name: str = "Envoy"
     inbound_max_text_length: int = Field(default=2000, gt=0)
     inbound_rate_per_minute: int = Field(default=20, gt=0)
-    owner_view: Literal["text", "widget"] = "text"
+    owner_view: Literal["text", "widget"] = "widget"
     widget_topic_links: Literal["direct", "request"] = "request"
     grafana_url: HttpUrl | None = None
     grafana_auth_proxy: bool = False

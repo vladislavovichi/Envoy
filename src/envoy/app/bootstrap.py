@@ -68,7 +68,7 @@ from envoy.payments.stars_api import StarsApi
 from envoy.persistence.dialog_state import RedisDialogState
 from envoy.ports.clock import Clock, FixedClock, SystemClock
 from envoy.ports.ids import IdGenerator, SequentialIdGenerator, UuidV7Generator
-from envoy.ports.registry import Registry
+from envoy.ports.registry import Registry, UnknownImplementation
 from envoy.ports.rng import Rng, SeededRng, SystemRng
 from envoy.protocol.delegation import fingerprint_description
 from envoy.protocol.limits import ProtocolLimits
@@ -515,13 +515,16 @@ def build_application(
         raw_sender, settings.global_rate, settings.per_chat_rate, settings.max_retry_after, clock
     )
     sender = QueuedSender(queue, raw_sender)
-    widgets = (
-        QueuedWidgetTransport(
-            factories.widgets.create(settings.telegram_transport, sender=raw_sender), queue
-        )
-        if settings.owner_view == "widget"
-        else None
-    )
+    widgets = None
+    if settings.owner_view == "widget":
+        try:
+            widget_transport = factories.widgets.create(
+                settings.telegram_transport, sender=raw_sender
+            )
+        except UnknownImplementation:
+            logger.info("owner_widgets_unavailable", transport=settings.telegram_transport)
+        else:
+            widgets = QueuedWidgetTransport(widget_transport, queue)
 
     def author(session: SessionId) -> JournalAuthor:
         return JournalAuthor(
@@ -554,7 +557,7 @@ def build_application(
 
     def owner_view(text: TextOwnerView) -> OwnerView:
         return factories.owner_views.create(
-            settings.owner_view,
+            "widget" if widgets is not None else "text",
             text=text,
             widgets=widgets,
             sessions=storage.sessions,

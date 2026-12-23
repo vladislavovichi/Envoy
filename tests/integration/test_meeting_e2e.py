@@ -137,13 +137,14 @@ def build(model=None, *, start: datetime | None = None, transport=None, **kwargs
     return Driver(app, transport)
 
 
-@pytest.mark.parametrize("owner_view", ["text", "widget"])
+@pytest.mark.parametrize("owner_view", ["text", None], ids=["text", "default-widget"])
 async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_tcp_port) -> None:
     llm = ScriptedLanguageModel()
+    expected_view = owner_view or "widget"
     driver = build(
         start=MEETING_START,
         model=llm,
-        owner_view=owner_view,
+        **({"owner_view": owner_view} if owner_view is not None else {}),
         miniapp_url="https://envoy.example/app/?lang=ru#draft",
         miniapp_port=unused_tcp_port,
         bot_token="123456:TEST",
@@ -194,7 +195,7 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         assert "Окончание — 03.12.2026 12:45" in driver.counterpart_texts()[-1]
         assert "Место — офис" in driver.counterpart_texts()[-1]
         await driver.business(COUNTERPART, "Ладно, согласен на ваш вариант")
-        await driver.approve(owner_view)
+        await driver.approve(expected_view)
         assert driver.counterpart_texts()[-1].startswith("Договорились")
         assert "Обсуждение проекта" in driver.counterpart_texts()[-1]
         assert not driver.transport.checklists
@@ -232,12 +233,12 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
             if r.business_connection_id
         )
         assert all(r.message.chat_id == OWNER for r in driver.transport.widgets.values())
-        assert bool(driver.transport.widgets) is (owner_view == "widget")
+        assert bool(driver.transport.widgets) is (expected_view == "widget")
         confirmation = next(
             item for item in driver.transport.sent if item.message.text.startswith("Договорились")
         )
         assert "Длительность — 45 мин" in confirmation.message.text
-        if owner_view == "widget":
+        if expected_view == "widget":
             button = confirmation.reply_markup.buttons[0][0]
             code = button.url.split("?start=")[1]
             assert code == f"meeting_{record.id.hex}"
@@ -275,7 +276,7 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
         )
         assert "отменена" in cancellation.message.text
         assert cancellation.business_connection_id is None
-        if owner_view == "widget":
+        if expected_view == "widget":
             await driver.feed(
                 MessageUpdate(driver.next_id(), COUNTERPART, COUNTERPART, text=command)
             )

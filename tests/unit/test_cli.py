@@ -118,6 +118,7 @@ def test_init_sets_up_deployment_and_preserves_existing_values(tmp_path):
     assert settings["telegram_transport"] == "aiogram"
     assert settings["owner_ids"] == [123]
     assert settings["miniapp_port"] == 8081
+    assert settings["owner_view"] == "widget"
     assert settings["miniapp_url"] == "https://example.org/app/"
     assert settings["caila_endpoint"] == "https://caila.io/api/openai/v1/chat/completions"
     assert settings["caila_model"] == "custom-model"
