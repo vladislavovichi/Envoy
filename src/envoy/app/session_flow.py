@@ -1,6 +1,7 @@
 import asyncio
 from collections import deque
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from uuid import UUID, uuid5
 
@@ -746,6 +747,11 @@ class SessionFlow:
         else:
             intent = parsed.intent
             minutes = None
+            if isinstance(intent, DeclineOffer) and parsed.declined_offer is not None:
+                reference = parsed.declined_offer
+                conversation = replace(
+                    conversation, active_offer=reference if reference.values else None
+                )
         if (
             isinstance(intent, (Propose, OutsideOptions))
             or conversation.active_offer is not None
@@ -824,7 +830,7 @@ class SessionFlow:
                     declined = {
                         issue: active_offer.values[issue]
                         for issue in issues
-                        if issue in ctx.compiled.grid.ids
+                        if issue in ctx.compiled.grid.ids and issue in active_offer.values
                     }
                 case _:
                     requested = None
@@ -880,16 +886,14 @@ class SessionFlow:
     def _refused_meeting_terms(ctx: SessionContext) -> tuple[tuple[str, IssueValue], ...]:
         """Recover explicit refusals from delivered offers and subsequent replies."""
         rejected: set[tuple[str, IssueValue]] = set()
+        decisions: dict[int, Decided] = {}
         active = None
         for event in ctx.events:
             match event:
-                case Delivered():
-                    decision = ctx.find(Decided, event.cause)
-                    if decision is not None and decision.kind in (
-                        "send_offer",
-                        "ask_clarification",
-                    ):
-                        active = decision.offer
+                case Decided(verdict="allow", kind="send_offer" | "ask_clarification"):
+                    decisions[event.cause] = event
+                case Delivered() if (decision := decisions.get(event.cause)) is not None:
+                    active = decision.offer
                 case IntentParsed(intent=DeclineOffer(issues=issues), declined_offer=reference):
                     refused_offer = reference if reference is not None else active
                     if refused_offer is not None:

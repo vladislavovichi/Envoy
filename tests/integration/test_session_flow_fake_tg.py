@@ -11,6 +11,7 @@ from envoy.domain.events import (
     Decided,
     Delivered,
     Escalated,
+    IntentParsed,
     Outcome,
     OwnerResolved,
 )
@@ -945,7 +946,10 @@ async def test_declined_time_is_not_reintroduced_after_a_place_refusal() -> None
     assert third.values["place"] != second.values["place"]
 
 
-async def test_decline_cannot_target_an_offer_delivered_while_processing_reply(monkeypatch) -> None:
+@pytest.mark.parametrize("replay", [False, True])
+async def test_decline_cannot_target_an_offer_delivered_while_processing_reply(
+    monkeypatch, replay: bool
+) -> None:
     harness = await started(greet=False)
     send = harness.transport.send_message
 
@@ -958,10 +962,24 @@ async def test_decline_cannot_target_an_offer_delivered_while_processing_reply(m
         patch.setattr(harness.transport, "send_message", unavailable)
         await harness.counterpart("за городом", propose(SLOTS[0].isoformat(), "за городом"))
     assert (await harness.view()).undelivered
-    await harness.counterpart(
-        "это место не подходит", IntentWire(kind="decline_offer", declined=["place"])
-    )
-    from envoy.domain.events import IntentParsed
+    text = "это место не подходит"
+    harness.llm.add(message_is(text), IntentWire(kind="decline_offer", declined=["place"]))
+    update = harness.business(COUNTERPART, text)
+    if replay:
+        append = harness.pipeline.steps.append
+
+        async def crash_after_parsing(ctx, event):
+            result = await append(ctx, event)
+            if isinstance(event, IntentParsed):
+                raise RuntimeError("Interrupted after saving the intent")
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(harness.pipeline.steps, "append", crash_after_parsing)
+            with pytest.raises(RuntimeError, match="Interrupted after saving the intent"):
+                await harness.feed(update)
+    await harness.feed(update)
 
     parsed = [event for event in await harness.events() if isinstance(event, IntentParsed)][-1]
     assert parsed.declined_offer == Offer(values={})
+    assert (await harness.view()).last_decision.kind == "ask_clarification"
