@@ -435,12 +435,81 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
         assert "Окончание — 03.12.2026 11:00" in driver.counterpart_texts()[-1]
         assert driver.counterpart_texts()[-1].startswith("Договорились")
 
-        await publish("2026-12-03T10:30:00+00:00/2026-12-03T11:30:00+00:00")
+        await publish("2026-12-03T10:30:00+00:00/2026-12-03T11:00:00+00:00")
         assert await pipeline.session_flow.open(connection, 3, driver.next_id()) is None
         assert "Доступных вариантов времени больше нет" in driver.transport.sent[-1].message.text
 
-        await publish(f"{end}/2026-12-03T11:30:00+00:00")
+        await publish("2026-12-03T10:30:00+00:00/2026-12-03T11:30:00+00:00")
         assert await pipeline.session_flow.open(connection, 3, driver.next_id()) is not None
+    finally:
+        await driver.app.close()
+
+
+@pytest.mark.parametrize("confirm_before_agreeing", [False, True])
+async def test_meetings_reuse_both_sides_of_a_partially_booked_window(
+    confirm_before_agreeing: bool,
+) -> None:
+    llm = ScriptedLanguageModel()
+    driver = build(start=MEETING_START, model=llm)
+    owner = owner_for_user(OWNER)
+    connection = BusinessConnection(CONNECTION, OWNER, OWNER)
+    window_start = datetime.fromisoformat("2026-12-03T10:00:00+00:00")
+    window_end = window_start + timedelta(hours=2)
+    intervals = [(30, 60), (0, 30), (45, 75), (60, 90)]
+    try:
+        stores = driver.app.pipeline.stores
+        mandate = build_meeting_mandate(
+            MandateDraftWire(
+                template="meeting",
+                time_slots=[f"{window_start.isoformat()}/{window_end.isoformat()}"],
+                places=["офис"],
+                confirm_before_agreeing=confirm_before_agreeing,
+            ),
+            "UTC",
+        )
+        draft = await stores.mandates.save_draft(owner, mandate, b"m" * 32)
+        await stores.mandates.activate(draft.id, b"signature")
+        await driver.feed(BusinessConnectionUpdate(driver.next_id(), connection))
+        for chat, (begin, finish) in enumerate(intervals, start=2):
+            start = window_start + timedelta(minutes=begin)
+            end = window_start + timedelta(minutes=finish)
+            message = f"Встреча {begin}–{finish}"
+            llm.add(
+                message_is(message),
+                IntentWire(
+                    kind="propose",
+                    values=[
+                        WireValue(issue="time", value=start.isoformat()),
+                        WireValue(issue="end", value=end.isoformat()),
+                        WireValue(issue="place", value="офис"),
+                    ],
+                ),
+            )
+            for sender, text in ((chat, "Привет"), (OWNER, "/envoy"), (chat, message)):
+                identity = driver.next_id()
+                await driver.feed(
+                    BusinessMessageUpdate(
+                        identity, CONNECTION, chat, sender, message_id=identity, text=text
+                    )
+                )
+            if confirm_before_agreeing and begin != 45:
+                card = next(
+                    item
+                    for item in reversed(driver.transport.widgets.values())
+                    if item.allow_queries
+                )
+                await driver.widget(f"a:{json.loads(card.state)['cause']}", card.message.message_id)
+                assert driver.transport.widget_answers[-1][1] == "ok"
+            booked = await stores.meeting_bookings.busy(owner, (window_start, window_end), None)
+            if begin == 45:
+                assert not driver.counterpart_texts()[-1].startswith("Договорились")
+                assert (start, end) not in booked
+            else:
+                assert driver.counterpart_texts()[-1].startswith("Договорились")
+                assert (start, end) in booked
+        assert not await stores.meeting_bookings.busy(
+            owner, (window_start + timedelta(minutes=90), window_end), None
+        )
     finally:
         await driver.app.close()
 
@@ -461,6 +530,7 @@ async def test_agreed_interval_blocks_overlapping_meetings_in_other_chats() -> N
         "overlapping_windows",
         "model_proposes_inside_window",
         "model_proposes_busy_time",
+        "booked_prefix",
         "private_windows",
         "auto_duration",
         "compromise_duration",
@@ -584,6 +654,7 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
         "overlapping_windows",
         "model_proposes_inside_window",
         "model_proposes_busy_time",
+        "booked_prefix",
         "private_windows",
     }
     try:
@@ -782,12 +853,14 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
         await driver.feed(command)
         assert not driver.counterpart_texts()
 
-        if scenario == "model_proposes_busy_time":
+        if scenario in {"model_proposes_busy_time", "booked_prefix"}:
             assert await stores.meeting_bookings.reserve(
                 owner_for_user(COUNTERPART),
                 session_id_for("other-meeting", COUNTERPART, 1),
                 (
-                    datetime.fromisoformat("2026-12-03T11:15:00+00:00"),
+                    datetime.fromisoformat(
+                        overlap if scenario == "booked_prefix" else "2026-12-03T11:15:00+00:00"
+                    ),
                     datetime.fromisoformat("2026-12-03T12:00:00+00:00"),
                 ),
             )
@@ -871,11 +944,10 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
         elif scenario == "fallback_duration":
             expected_end = "2026-12-03T10:25:00+00:00"
         elif staggered:
-            start = (
-                "2026-12-03T11:15:00+00:00"
-                if scenario == "model_proposes_inside_window"
-                else overlap
-            )
+            start = {
+                "model_proposes_inside_window": "2026-12-03T11:15:00+00:00",
+                "booked_prefix": "2026-12-03T12:00:00+00:00",
+            }.get(scenario, overlap)
             expected_end = (datetime.fromisoformat(start) + timedelta(minutes=30)).isoformat()
         if scenario == "confirm":
             assert first is second is None
