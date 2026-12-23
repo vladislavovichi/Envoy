@@ -170,21 +170,24 @@ def owner_decision_explanation(ctx: SessionContext, decision: Decided | None) ->
         if parsed is not None and isinstance(parsed.intent, (Propose, OutsideOptions))
         else None
     )
-    if requested is not None:
-        kept = [
-            ISSUE_LABELS[issue]
-            for issue in ("time", "place")
-            if offer.values.get(issue) == requested.values.get(issue)
-        ]
-    else:
-        kept = []
-    if requested is not None and decision.kind == "send_offer":
+    if requested is None:
+        return reason
+    if decision.kind == "send_offer":
         if not compiled.constraints.is_feasible(requested):
             reason += " " + tr("renderer.decision_outside")
         elif compiled.utility.value(requested) < compiled.reservation:
             reason += " " + tr("renderer.decision_below")
         else:
             reason += " " + tr("renderer.decision_availability")
+    kept = []
+    if "time" in requested.values and all(
+        offer.values.get(key) == requested.values[key]
+        for key in ("time", "end")
+        if key in requested.values
+    ):
+        kept.append(ISSUE_LABELS["time"])
+    if "place" in requested.values and offer.values.get("place") == requested.values["place"]:
+        kept.append(ISSUE_LABELS["place"])
     if kept:
         reason += " " + tr("renderer.decision_kept", terms=", ".join(kept))
     return reason
