@@ -202,6 +202,9 @@ async def test_meeting_scenario_confirms_without_a_checklist(owner_view, unused_
             r for r in driver.transport.sent if r.message.text.startswith("Встреча согласована")
         )
         assert notice.reply_markup.rich
+        assert "Почему выбран вариант — " in notice.message.text
+        assert "полезности" in notice.message.text
+        assert all("Почему выбран вариант" not in text for text in driver.counterpart_texts())
         assert not notice.reply_markup.allow_fallback
         assert (
             notice.reply_markup.buttons[0][0].web_app_url

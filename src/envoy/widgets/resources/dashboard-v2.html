@@ -16,6 +16,10 @@ body{margin:0;padding:10px 12px;font:var(--tg-text-font-size,14px)/1.35 system-u
 .bar i{display:block;height:100%;background:var(--tg-theme-button-color,#3390ec)}
 .f{margin-top:8px;font-size:.86em;color:var(--tg-theme-hint-color,#707579)}
 [hidden]{display:none}
+.reason{margin:8px 0;padding:8px 10px;border-radius:8px;background:var(--tg-theme-secondary-bg-color,#f1f1f4);color:var(--tg-theme-text-color,#000);font-size:.9em}
+.reason h2{font-size:1em;font-weight:600;margin:0 0 4px}
+.reason p{margin:0}
+[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -23,7 +27,7 @@ body{margin:0;padding:10px 12px;font:var(--tg-text-font-size,14px)/1.35 system-u
 <div class="row hd"><span></span><span>{{html:widget_dashboard.you}}</span><span>{{html:widget_dashboard.peer}}</span></div>
 <div id="issues"></div>
 <div class="f" id="prox" hidden><span id="pt"></span><div class="bar"><i id="pb"></i></div></div>
-<div class="f" id="explanation" hidden></div>
+<section class="reason" id="reason" hidden><h2>{{html:renderer.explanation_heading}}</h2><p id="explanation"></p></section>
 <div class="f" id="ver" hidden></div>
 <script>
 (function(){
@@ -44,7 +48,7 @@ r.appendChild(el("span","n",x.name));r.appendChild(el("span",same?"eq":"",x.ours
 box.appendChild(r)});
 var p=typeof d.proximity==="number";$("prox").hidden=!p;
 if(p){$("pt").textContent={{js:widget_dashboard.proximity}}.replace("{percent}",d.proximity);$("pb").style.width=Math.max(0,Math.min(100,d.proximity))+"%"}
-var e=$("explanation");e.hidden=!d.explanation;e.textContent=d.explanation||"";
+$("reason").hidden=!d.explanation;$("explanation").textContent=d.explanation||"";
 var v=$("ver");v.hidden=typeof d.verified!=="boolean";
 v.textContent=d.verified?{{js:widget_dashboard.journal_verified}}:{{js:widget_dashboard.journal_unverified}};
 }

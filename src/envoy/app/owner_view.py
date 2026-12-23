@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from typing import Protocol
 
 import structlog
@@ -142,6 +142,54 @@ class TextOwnerView:
         await self.deliver(target, self._renderer.owner_summary(day, rows, len(rows)))
 
 
+def owner_decision_explanation(ctx: SessionContext, decision: Decided | None) -> str | None:
+    if (
+        ctx.stored.mandate.template != "meeting"
+        or decision is None
+        or decision.offer is None
+        or decision.verdict == "deny"
+        or decision.kind not in {"send_offer", "accept_offer"}
+    ):
+        return None
+    offer = decision.offer
+    mandate = ctx.stored.mandate
+    minutes = offer_minutes(offer)
+    if minutes is not None:
+        start = offer.values.get("time")
+        starts = (
+            (start,) if ctx.record.shared_with is not None and isinstance(start, datetime) else ()
+        )
+        mandate = with_meeting_duration(mandate, minutes, starts=starts)
+    compiled = compile_mandate(mandate)
+    reason = meeting_decision_explanation(compiled, offer, accepted=decision.kind == "accept_offer")
+    if reason is None:
+        return None
+    parsed = ctx.find(IntentParsed, decision.cause)
+    requested = (
+        parsed.intent.offer
+        if parsed is not None and isinstance(parsed.intent, (Propose, OutsideOptions))
+        else None
+    )
+    if requested is not None:
+        kept = [
+            ISSUE_LABELS[issue]
+            for issue in ("time", "place")
+            if offer.values.get(issue) == requested.values.get(issue)
+        ]
+    else:
+        kept = []
+    if requested is not None and decision.kind == "send_offer":
+        if not compiled.constraints.is_feasible(requested):
+            reason += " " + tr("renderer.decision_outside")
+        elif compiled.utility.value(requested) < compiled.reservation:
+            reason += " " + tr("renderer.decision_below")
+        else:
+            reason += " " + tr("renderer.decision_availability")
+    if kept:
+        reason += " " + tr("renderer.decision_kept", terms=", ".join(kept))
+    return reason
+
+
 class OwnerPresenter:
     def __init__(self, view: OwnerView, renderer: TemplateRenderer) -> None:
         self._view = view
@@ -159,53 +207,7 @@ class OwnerPresenter:
             issues=[issue.id for issue in ctx.compiled.grid.issues],
         )
 
-        return replace(card, explanation=self._explanation(ctx, ctx.view.last_decision))
-
-    @staticmethod
-    def _explanation(ctx: SessionContext, decision: Decided | None) -> str | None:
-        if (
-            ctx.stored.mandate.template != "meeting"
-            or decision is None
-            or decision.offer is None
-            or decision.verdict == "deny"
-            or decision.kind not in {"send_offer", "accept_offer"}
-        ):
-            return None
-        offer = decision.offer
-        mandate = ctx.stored.mandate
-        minutes = offer_minutes(offer)
-        if minutes is not None:
-            mandate = with_meeting_duration(mandate, minutes)
-        compiled = compile_mandate(mandate)
-        reason = meeting_decision_explanation(
-            compiled, offer, accepted=decision.kind == "accept_offer"
-        )
-        if reason is None:
-            return None
-        parsed = ctx.find(IntentParsed, decision.cause)
-        requested = (
-            parsed.intent.offer
-            if parsed is not None and isinstance(parsed.intent, (Propose, OutsideOptions))
-            else None
-        )
-        if requested is not None:
-            kept = [
-                ISSUE_LABELS[issue]
-                for issue in ("time", "place")
-                if offer.values.get(issue) == requested.values.get(issue)
-            ]
-        else:
-            kept = []
-        if requested is not None and decision.kind == "send_offer":
-            if not compiled.constraints.is_feasible(requested):
-                reason += " " + tr("renderer.decision_outside")
-            elif compiled.utility.value(requested) < compiled.reservation:
-                reason += " " + tr("renderer.decision_below")
-            else:
-                reason += " " + tr("renderer.decision_availability")
-        if kept:
-            reason += " " + tr("renderer.decision_kept", terms=", ".join(kept))
-        return reason
+        return replace(card, explanation=owner_decision_explanation(ctx, ctx.view.last_decision))
 
     def escalations(self, ctx: SessionContext) -> list[EscalationCard]:
         cards: list[EscalationCard] = []
@@ -229,7 +231,7 @@ class OwnerPresenter:
                         theirs=theirs,
                         outcome=outcome,
                     ),
-                    explanation=self._explanation(ctx, decided),
+                    explanation=owner_decision_explanation(ctx, decided),
                 )
             )
         return cards

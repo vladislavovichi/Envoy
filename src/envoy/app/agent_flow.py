@@ -598,7 +598,7 @@ class AgentFlow:
         ]
         explanation = meeting_decision_explanation(step.compiled, offer, accepted=True)
         if explanation:
-            lines.append(explanation)
+            lines.append("\n" + tr("renderer.explanation_block", explanation=explanation))
         buttons = []
         data = f"{CALLBACK_PREFIX}{{}}:{step.session.id.hex}:0"
         if step.session.deposit_opened:
@@ -1867,7 +1867,7 @@ class AgentFlow:
                 terms += tr("agent.title", title=step.view.title)
         explanation = meeting_decision_explanation(step.compiled, offer, accepted=True)
         if explanation:
-            terms += "\n" + explanation
+            terms += "\n\n" + tr("renderer.explanation_block", explanation=explanation)
         data = f"{CALLBACK_PREFIX}{{}}:{step.session.id.hex}:{cause}"
         step.notices.append(
             (

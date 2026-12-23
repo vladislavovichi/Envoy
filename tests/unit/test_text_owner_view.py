@@ -120,3 +120,19 @@ def test_split_text_preserves_content() -> None:
     assert split_text("a\nb", 10) == ["a\nb"]
     assert split_text("aaaa\nbbbb", 5) == ["aaaa", "bbbb"]
     assert "".join(split_text("x" * 23, 10)) == "x" * 23
+
+
+async def test_explanation_uses_rich_formatting_with_confirmation_buttons() -> None:
+    from dataclasses import replace
+
+    from envoy.telegram.formatting import heading_entities, rich_card_html
+
+    text, transport, _ = view()
+    explanation = "Предложение соответствует мандату и проходит порог полезности (82%)."
+    await text.escalation(TARGET, SESSION, replace(card(), explanation=explanation))
+    sent = transport.sent[0]
+    assert sent.reply_markup.rich
+    html = rich_card_html(sent.message.text, sent.reply_markup, heading_entities(sent.message.text))
+    assert f"<p><b>Почему выбран вариант — </b>{explanation}</p>" in html
+    assert 'data="approve:42"' in html
+    assert 'data="decline:42"' in html

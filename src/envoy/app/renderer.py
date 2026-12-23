@@ -230,7 +230,7 @@ class TemplateRenderer:
         terms = "\n".join(self._term(row.name, row.ours or "—") for row in card.issues) or "—"
         text = tr("renderer.confirm_heading", terms=terms)
         if card.explanation:
-            text += "\n" + card.explanation
+            text += "\n\n" + tr("renderer.explanation_block", explanation=card.explanation)
         if card.outcome != "pending":
             return RenderedCard(
                 tr("renderer.outcome", text=text, outcome=OUTCOME_TEXT[card.outcome])
@@ -262,7 +262,7 @@ class TemplateRenderer:
                 )
             )
         if card.explanation:
-            lines.append(card.explanation)
+            lines.append(tr("renderer.explanation_block", explanation=card.explanation))
         if card.proximity is not None:
             lines.append(tr("renderer.proximity", proximity=card.proximity))
         if card.verified is not None:

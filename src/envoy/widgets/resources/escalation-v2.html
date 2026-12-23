@@ -15,12 +15,16 @@ button{flex:1;min-height:var(--tg-button-height,40px);border:0;border-radius:var
 button.no{background:var(--tg-theme-secondary-bg-color,#f1f1f4);color:var(--tg-theme-destructive-text-color,#e53935)}
 button:disabled{opacity:var(--tg-button-disabled-opacity,.5)}
 .m{margin-top:8px;min-height:1.35em;font-size:.9em}
+.reason{margin:8px 0;padding:8px 10px;border-radius:8px;background:var(--tg-theme-secondary-bg-color,#f1f1f4);color:var(--tg-theme-text-color,#000);font-size:.9em}
+.reason h2{font-size:1em;font-weight:600;margin:0 0 4px}
+.reason p{margin:0}
+[hidden]{display:none}
 </style>
 </head>
 <body>
 <h1>{{html:widget_escalation.title}}</h1>
 <div id="issues"></div>
-<div class="t" id="explanation" hidden></div>
+<section class="reason" id="reason" hidden><h2>{{html:renderer.explanation_heading}}</h2><p id="explanation"></p></section>
 <div class="t" id="timer"></div>
 <div class="b"><button id="a" type="button">{{html:widget_escalation.confirm}}</button><button id="d" class="no" type="button">{{html:widget_escalation.decline}}</button></div>
 <div class="m" id="msg"></div>
@@ -54,7 +58,7 @@ var box=$("issues");box.textContent="";
 var r=document.createElement("div"),n=document.createElement("span"),v=document.createElement("span");
 r.className="i";n.className="n";n.textContent=String(x.name);v.textContent=x.ours==null?"—":String(x.ours);
 r.appendChild(n);r.appendChild(v);box.appendChild(r)});
-var e=$("explanation");e.hidden=!d.explanation;e.textContent=d.explanation||"";
+$("reason").hidden=!d.explanation;$("explanation").textContent=d.explanation||"";
 if(d.outcome!=="pending"){busy=false;msg("")}
 sync()}
 function send(k){

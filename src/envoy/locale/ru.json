@@ -240,6 +240,8 @@
   "renderer.counter_place": "Предложенное место не подходит.",
   "renderer.counter_time": "Предложенное время не подходит.",
   "renderer.daily_summary": "Встречи за {date}\n\nАктивных встреч — {total}",
+  "renderer.explanation_block": "Почему выбран вариант — {explanation}",
+  "renderer.explanation_heading": "Почему выбран вариант",
   "renderer.decision_accept": "Предложение соответствует мандату и проходит порог полезности ({utility}%).",
   "renderer.decision_counter": "Выбран допустимый вариант с полезностью {utility}% от максимальной шкалы.",
   "renderer.decision_outside": "Исходные условия выходили за рамки мандата.",
