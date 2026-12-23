@@ -9,6 +9,10 @@ export type MeetingPreferences = ReturnType<typeof preferencesResponse>;
 export interface CalendarStatus {
   connected: boolean;
   checked_at?: string | null;
+  configured?: boolean;
+  blocked_slots?: number;
+  busy_intervals?: [string, string][];
+  complete?: boolean;
 }
 
 export interface SummarySettings {
@@ -198,6 +202,12 @@ export class ApiClient {
     return this.request("/miniapp/profile/calendar", {
       method: "PUT",
       body: JSON.stringify({ url, login, password }),
+    });
+  }
+
+  setCalendarEnabled(enabled: boolean): Promise<CalendarStatus> {
+    return this.request("/miniapp/profile/calendar", {
+      method: "PATCH", body: JSON.stringify({ enabled }),
     });
   }
 

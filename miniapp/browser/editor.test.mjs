@@ -63,7 +63,7 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
       const respond = (json, status = 200) => route.fulfill({ json, status });
       switch (path) {
         case "/miniapp/admin/status": return respond({}, 403);
-        case "/miniapp/profile/calendar": return respond({ connected: false });
+        case "/miniapp/profile/calendar": return respond({ connected: true, checked_at: "2026-12-21T06:00:00Z", blocked_slots: 1, complete: true, busy_intervals: [["2026-12-22T07:15:00Z", "2026-12-22T07:45:00Z"]] });
         case "/miniapp/meeting-preferences": return respond(preferences);
         case "/miniapp/mandates/active": return respond({
           enrolled: true, owner_key: vectors.ed25519.public_key, recovery_key: null,
@@ -90,9 +90,17 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
 
     const url = `http://127.0.0.1:${server.httpServer.address().port}/?view=editor`;
     await page.goto(url);
-    const copy = page.getByRole("button", { name: "Скопировать на эту неделю" });
+    const copy = page.getByRole("button", { name: "Перенести на эту неделю" });
     await page.getByText("Нет действующих условий", { exact: true }).waitFor();
+    assert.equal(await copy.isVisible(), false);
+    await page.getByRole("button", { name: "Предыдущая неделя" }).click();
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await page.locator(".availability").screenshot({ path: "/tmp/envoy-previous-week.png" });
+    }
     await copy.click();
+    assert.equal(await copy.isVisible(), false);
+    await page.getByText("Яндекс · занято", { exact: true }).waitFor();
+    await page.getByText("Занято в Яндекс Календаре", { exact: true }).waitFor();
     await page.getByRole("textbox", { name: "Место 1" }).fill("Кафе у метро");
     await page.getByRole("button", { name: "Проверить условия" }).click();
     const confirm = page.getByRole("button", { name: "Подписать и опубликовать" });
@@ -120,6 +128,51 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
       await page.screenshot({ path: process.env.ENVOY_EDITOR_SCREENSHOT });
     }
     assert.deepEqual(unexpected, []);
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+});
+
+
+test("calendar settings synchronize and pause without deleting credentials", { timeout: 30_000 }, async () => {
+  const server = await createServer({ server: { host: "127.0.0.1", port: 0 }, logLevel: "error" });
+  await server.listen();
+  let browser;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 390, height: 700 }, isMobile: true, locale: "ru-RU", timezoneId: "Europe/Moscow" });
+    await page.route("https://telegram.org/**", route => route.fulfill({ body: "" }));
+    await page.addInitScript(() => {
+      window.Telegram = { WebApp: { initData: "calendar-fixture", colorScheme: "light", ready() {}, isVersionAtLeast: () => true } };
+    });
+    let connected = true;
+    let syncs = 0;
+    await page.route("**/miniapp/profile/calendar**", async route => {
+      const request = route.request();
+      if (request.method() === "PATCH") {
+        connected = request.postDataJSON().enabled;
+        return route.fulfill({ json: { connected, configured: true } });
+      }
+      if (request.method() === "POST") {
+        syncs++;
+        return route.fulfill({ json: { connected: true, checked_at: "2026-12-23T12:00:00Z", blocked_slots: 1, complete: true, busy_intervals: [["2026-12-24T10:00:00Z", "2026-12-24T11:00:00Z"]] } });
+      }
+      assert.equal(request.method(), "GET");
+      return route.fulfill({ json: { connected, configured: true } });
+    });
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/#calendar`);
+    await page.getByRole("button", { name: "Синхронизировать" }).click();
+    await page.getByText("Недоступных вариантов времени: 1").waitFor();
+    assert.equal(await page.locator(".calendar-busy-list li").count(), 1);
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) await page.screenshot({ path: "/tmp/envoy-calendar-settings.png" });
+    await page.getByRole("button", { name: "Отключить", exact: true }).click();
+    await page.getByText("Календарь отключён. Данные входа сохранены.").waitFor();
+    assert.equal(await page.locator(".calendar-form").isVisible(), false);
+    assert.equal(await page.locator(".calendar-busy").isVisible(), false);
+    await page.getByRole("button", { name: "Включить календарь" }).click();
+    await page.getByText("Недоступных вариантов времени: 1").waitFor();
+    assert.equal(syncs, 2);
   } finally {
     await browser?.close();
     await server.close();

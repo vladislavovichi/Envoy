@@ -1,5 +1,5 @@
 import { appendMessage, dateLocale, locale, t } from "./locale";
-import { ApiClient, ApiError, type ActiveStatus, type MeetingPreferences } from "./api";
+import { ApiClient, ApiError, type ActiveStatus, type CalendarStatus, type MeetingPreferences } from "./api";
 import { adminConfiguration, adminDeviceReset } from "./admin";
 import { adminAccess } from "./admin-access";
 import { MiniApp, SIGNING_UNAVAILABLE, type PendingConfirmation } from "./app";
@@ -437,8 +437,12 @@ async function showEditor(
   announce(draftProblem, Boolean(draftProblem));
   const preferenceFeedback = element("p", undefined, { class: "feedback", role: "status" });
   let syncingPreferences = false;
+  let calendar: CalendarStatus = { connected: false };
   let editor = createEditor(saved, previous);
-  const calendarSync = calendarSyncControl(api);
+  const calendarSync = calendarSyncControl(api, status => {
+    calendar = status;
+    editor.setCalendar(status);
+  });
 
   function createEditor(mandate: MeetingState | null, history: MeetingState | null) {
     const form = meetingEditor(mandate ?? { ...state, ...preferences }, () => {
@@ -452,6 +456,7 @@ async function showEditor(
         confirmation_timeout_minutes: preferences.confirmation_timeout_minutes,
       }
       : preferences);
+    form.setCalendar(calendar);
     form.node.append(preferenceFeedback);
     return form;
   }

@@ -2,12 +2,58 @@ import { dateLocale, t } from "./locale";
 import type { CalendarStatus } from "./api";
 import { ApiClient, ApiError } from "./api";
 import { button, element, field } from "./editor";
+import { icon } from "./icons";
 
 const errors: Record<string, string> = {
   subscription_required: t("calendar.subscription_required"),
   invalid_calendar: t("calendar.invalid_credentials"),
   calendar_unavailable: t("calendar.unavailable"),
+  calendar_not_connected: t("calendar.removed"),
 };
+
+const changes = new EventTarget();
+function publish(calendar: CalendarStatus): void {
+  changes.dispatchEvent(new CustomEvent("calendar", { detail: calendar }));
+}
+
+function summary(calendar: CalendarStatus): string {
+  if (!calendar.connected) return calendar.configured ? t("calendar.paused") : t("calendar.disconnected");
+  if (!calendar.checked_at) return t("calendar.connected");
+  const time = new Date(calendar.checked_at).toLocaleString(dateLocale, { dateStyle: "short", timeStyle: "short" });
+  return t("calendar.refreshed", { time });
+}
+
+function renderBusy(container: HTMLElement, calendar: CalendarStatus): void {
+  container.replaceChildren();
+  container.hidden = !calendar.connected || !calendar.checked_at;
+  if (container.hidden) return;
+  container.append(element("h3", t("calendar.busy_title")));
+  if (calendar.blocked_slots) {
+    container.append(element("p", t("calendar.blocked_count", { count: calendar.blocked_slots }), { class: "calendar-conflicts" }));
+  }
+  if (!calendar.complete) container.append(element("p", t("calendar.partial"), { class: "muted" }));
+  const intervals = calendar.busy_intervals ?? [];
+  if (!intervals.length) {
+    container.append(element("p", t(calendar.complete ? "calendar.no_busy" : "calendar.no_conflicts"), { class: "muted" }));
+    return;
+  }
+  const format = new Intl.DateTimeFormat(dateLocale, { dateStyle: "medium", timeStyle: "short" });
+  const list = element("ul", undefined, { class: "calendar-busy-list" });
+  for (const [start, end] of intervals) {
+    list.append(element("li", format.formatRange(new Date(start), new Date(end))));
+  }
+  container.append(list);
+}
+
+async function refreshAfterError(api: ApiClient): Promise<void> {
+  try { publish(await api.calendar()); } catch { /* Keep the last known connection state. */ }
+}
+
+function syncButton(): HTMLButtonElement {
+  const sync = button(t("calendar.sync"), "secondary calendar-sync-button");
+  sync.prepend(icon("refresh", 18));
+  return sync;
+}
 
 function input(id: string, type: string, autocomplete: string): HTMLInputElement {
   return element("input", undefined, {
@@ -24,111 +70,118 @@ export async function showCalendar(content: HTMLElement, status: HTMLElement, ap
   const password = input("calendar-password", "password", "off");
   const submit = button(t("calendar.connect"), "primary");
   submit.type = "submit";
-  const disconnect = button(t("calendar.disconnect"));
+  const toggle = button(t("calendar.disconnect"));
+  const sync = syncButton();
+  const forget = button(t("calendar.forget"), "text-button error");
+  const actions = element("div", undefined, { class: "calendar-actions" });
+  actions.append(sync, toggle);
+  const busy = element("div", undefined, { class: "calendar-busy" });
   const retry = button(t("common.retry"));
   const revoke = element("p", t("calendar.revoke_password"), { class: "muted" });
   const help = element("a", t("calendar.password_help"), {
     href: "https://yandex.ru/support/yandex-360/customers/calendar/web/ru/data-exchange/synchronization/sync-desktop",
-    class: "calendar-help",
-    target: "_blank",
-    rel: "noopener noreferrer",
+    class: "calendar-help", target: "_blank", rel: "noopener noreferrer",
   });
-  form.append(
-    field(t("calendar.caldav"), url, t("calendar.caldav_hint")),
-    field(t("calendar.email"), login),
-    field(t("calendar.password"), password),
-    help,
-    submit,
-  );
-  section.append(
-    element("p", t("calendar.privacy")),
-    form, disconnect, revoke, retry,
-  );
+  form.append(field(t("calendar.caldav"), url, t("calendar.caldav_hint")), field(t("calendar.email"), login),
+    field(t("calendar.password"), password), help, submit);
+  section.append(element("p", t("calendar.privacy")), form, actions, busy, forget, revoke, retry);
   content.append(section);
+  let current: CalendarStatus = { connected: false };
+  let running = false;
 
-  function render(connected: boolean): void {
-    status.textContent = connected ? t("calendar.connected") : t("calendar.disconnected");
-    form.hidden = connected;
-    disconnect.hidden = !connected;
-    revoke.hidden = !connected;
+  function render(calendar: CalendarStatus): void {
+    current = calendar;
+    status.textContent = summary(calendar);
+    const configured = calendar.connected || calendar.configured;
+    form.hidden = Boolean(configured);
+    actions.hidden = forget.hidden = revoke.hidden = !configured;
+    sync.hidden = !calendar.connected;
+    toggle.textContent = t(calendar.connected ? "calendar.disconnect" : "calendar.resume");
     retry.hidden = true;
+    renderBusy(busy, calendar);
   }
 
   function showError(error: unknown): void {
     const reason = error instanceof ApiError ? error.reason : "";
-    status.textContent = errors[reason] ?? (
-      error instanceof ApiError && error.status === 401
-        ? t("calendar.reopen")
-        : t("calendar.network_error")
-    );
+    status.textContent = errors[reason] ?? (error instanceof ApiError && error.status === 401
+      ? t("calendar.reopen") : t("calendar.network_error"));
   }
 
+  async function run(action: () => Promise<void>): Promise<void> {
+    if (running) return;
+    running = true;
+    submit.disabled = toggle.disabled = sync.disabled = forget.disabled = retry.disabled = true;
+    try { await action(); } catch (error) { showError(error); }
+    finally {
+      running = false;
+      submit.disabled = toggle.disabled = sync.disabled = forget.disabled = retry.disabled = false;
+    }
+  }
+
+  async function synchronize(): Promise<void> {
+    status.textContent = t("calendar.syncing");
+    busy.hidden = true;
+    try { publish(await api.syncCalendar()); }
+    catch (error) {
+      await refreshAfterError(api);
+      throw error;
+    }
+  }
+
+  changes.addEventListener("calendar", event => render((event as CustomEvent<CalendarStatus>).detail));
   async function load(): Promise<void> {
-    form.hidden = disconnect.hidden = revoke.hidden = retry.hidden = true;
+    form.hidden = actions.hidden = forget.hidden = revoke.hidden = busy.hidden = retry.hidden = true;
     status.textContent = t("common.loading_connection");
-    try {
-      render((await api.calendar()).connected);
-    } catch (error) {
+    try { publish(await api.calendar()); }
+    catch (error) {
       showError(error);
       retry.hidden = error instanceof ApiError && [401, 403].includes(error.status);
     }
   }
-
-  form.onsubmit = async (event) => {
+  form.onsubmit = event => {
     event.preventDefault();
-    submit.disabled = true;
-    status.textContent = t("calendar.connecting");
-    try {
-      render((await api.connectCalendar(url.value, login.value, password.value)).connected);
+    void run(async () => {
+      status.textContent = t("calendar.connecting");
+      publish(await api.connectCalendar(url.value, login.value, password.value));
       form.reset();
-    } catch (error) {
-      showError(error);
-    } finally {
-      submit.disabled = false;
-    }
+      await synchronize();
+    });
   };
-  disconnect.onclick = async () => {
-    disconnect.disabled = true;
-    try {
-      render((await api.disconnectCalendar()).connected);
-    } catch (error) {
-      showError(error);
-    } finally {
-      disconnect.disabled = false;
-    }
-  };
+  toggle.onclick = () => void run(async () => {
+    const enabled = !current.connected;
+    publish(await api.setCalendarEnabled(enabled));
+    if (enabled) await synchronize();
+  });
+  sync.onclick = () => void run(synchronize);
+  forget.onclick = () => void run(async () => {
+    if (window.confirm(t("calendar.forget_confirm"))) publish(await api.disconnectCalendar());
+  });
   retry.onclick = load;
   await load();
 }
 
-export function calendarSyncControl(api: ApiClient): HTMLElement {
+export function calendarSyncControl(api: ApiClient, onChange: (calendar: CalendarStatus) => void): HTMLElement {
   const row = element("div", undefined, { class: "calendar-sync" });
-  const sync = button(t("calendar.sync"), "text-button");
+  const sync = syncButton();
   const status = element("p", undefined, { class: "muted", role: "status" });
   row.hidden = true;
   row.append(status, sync);
-
   function render(calendar: CalendarStatus): void {
     row.hidden = !calendar.connected;
-    const time = calendar.checked_at
-      ? new Date(calendar.checked_at).toLocaleString(dateLocale, { dateStyle: "short", timeStyle: "short" })
-      : null;
-    status.textContent = time ? t("calendar.refreshed", { time }) : t("calendar.synced");
+    status.textContent = summary(calendar);
+    onChange(calendar);
   }
-
+  changes.addEventListener("calendar", event => render((event as CustomEvent<CalendarStatus>).detail));
   void api.calendar().then(render, () => undefined);
   sync.onclick = async () => {
     sync.disabled = true;
     status.textContent = t("calendar.syncing");
-    try {
-      render(await api.syncCalendar());
-    } catch (error) {
+    try { publish(await api.syncCalendar()); }
+    catch (error) {
+      await refreshAfterError(api);
       status.textContent = error instanceof ApiError && error.reason === "calendar_not_connected"
-        ? t("calendar.removed")
-        : t("calendar.sync_error");
-    } finally {
-      sync.disabled = false;
-    }
+        ? t("calendar.removed") : t("calendar.sync_error");
+    } finally { sync.disabled = false; }
   };
   return row;
 }
