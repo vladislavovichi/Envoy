@@ -47,7 +47,7 @@ function dateLabel(start: string, zone: string, now: Date): [string, string] {
 
 function card(
   event: Meeting, zone: string, now: Date, featured: boolean,
-  cancel: () => void, setReminder: (enabled: boolean) => Promise<string | null>,
+  cancel: (opener: HTMLButtonElement) => void, setReminder: (enabled: boolean) => Promise<string | null>,
 ): HTMLElement {
   const item = element("article", undefined, { class: featured ? "hero" : "meeting-card" });
   const title = event.title || event.place || t("meetings.default_title");
@@ -82,7 +82,8 @@ function card(
   bell.setAttribute("aria-label", t("meetings.reminder"));
   const cancelButton = button(t("meetings.cancel"), "secondary error meeting-cancel");
   cancelButton.prepend(icon("calendarCancel", 19));
-  cancelButton.onclick = cancel;
+  cancelButton.setAttribute("aria-haspopup", "dialog");
+  cancelButton.onclick = () => cancel(cancelButton);
 
   const detailId = `meeting-details-${event.id}`;
   const detail = element("div", undefined, { id: detailId, class: "meeting-details", inert: "" });
@@ -185,18 +186,23 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
   actions.append(refresh, add);
   header.append(element("h1", t("meetings.title")), actions, status);
   const body = element("div", undefined, { class: "agenda-layout" });
-  const dialog = element("dialog", undefined, { class: "confirmation meeting-confirmation", "aria-labelledby": "meeting-cancel-title" });
+  const dialog = element("dialog", undefined, {
+    class: "confirmation meeting-confirmation",
+    "aria-labelledby": "meeting-cancel-title",
+    "aria-describedby": "meeting-cancel-details meeting-cancel-body",
+  });
   const dialogContent = element("div", undefined, { class: "dialog-content" });
-  const details = element("p");
+  const details = element("p", undefined, { id: "meeting-cancel-details" });
   const dialogError = element("p", undefined, { class: "feedback error", role: "alert" });
   const dialogActions = element("div", undefined, { class: "actions dialog-actions" });
   const keep = button(t("meetings.keep"));
+  keep.autofocus = true;
   const confirm = button(t("meetings.cancel"), "secondary error");
   dialogActions.append(keep, confirm);
   dialogContent.append(
     element("h2", t("meetings.cancel_title"), { id: "meeting-cancel-title" }),
     details,
-    element("p", t("meetings.cancel_body")),
+    element("p", t("meetings.cancel_body"), { id: "meeting-cancel-body" }),
     dialogError,
     dialogActions,
   );
@@ -208,6 +214,7 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
   let events: Meeting[] = [];
   let zone = "UTC";
   let openingEditor = false;
+  let cancelOpener: HTMLButtonElement | undefined;
 
   function openEditor(): void {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -241,8 +248,14 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
   dialog.oncancel = event => {
     if (confirm.disabled) event.preventDefault();
   };
+  dialog.onclose = () => {
+    if (dialog.open) return;
+    if (cancelOpener?.isConnected) cancelOpener.focus({ preventScroll: true });
+    cancelOpener = undefined;
+  };
 
-  function confirmCancellation(event: Meeting): void {
+  function confirmCancellation(event: Meeting, opener: HTMLButtonElement): void {
+    cancelOpener = opener;
     const name = event.title || event.place || t("meetings.default_title");
     details.replaceChildren(
       element("strong", name),
@@ -264,6 +277,7 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
         message = t("meetings.missing");
       } finally {
         keep.disabled = confirm.disabled = false;
+        if (dialogError.textContent) confirm.focus();
       }
       dialog.close();
       events = events.filter(meeting => meeting.id !== event.id);
@@ -272,7 +286,6 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
       refresh.focus({ preventScroll: true });
     };
     dialog.showModal();
-    keep.focus();
   }
 
   const filters = element("div", undefined, { class: "week-filter", role: "group", "aria-label": t("meetings.period") });
@@ -298,7 +311,7 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
     const [first, ...rest] = filterMeetings(events, zone, week, now);
     const meetingCard = (event: Meeting, featured: boolean) => card(
       event, zone, now, featured,
-      () => confirmCancellation(event),
+      opener => confirmCancellation(event, opener),
       async enabled => (await mutate(() => api.setMeetingReminder(event.id, enabled))).reminder,
     );
     filters.hidden = false;

@@ -4,7 +4,7 @@ import { DEPOSIT_WARNING, formBounds, type MeetingState } from "./mandate";
 import { dayChoices } from "./schedule";
 
 import { availability } from "./availability";
-import { button, disclosure, element, field } from "./dom";
+import { button, disclosure, element, field, revealDisclosure } from "./dom";
 
 export { button, disclosure, element, field } from "./dom";
 
@@ -268,7 +268,7 @@ export function meetingEditor(
       try {
         dayChoices(timezone.value.trim());
       } catch {
-        advanced.open = true;
+        revealDisclosure(advanced);
         timezone.focus();
         throw new Error(t("editor.timezone_error"));
       }
@@ -276,8 +276,8 @@ export function meetingEditor(
       places.check();
       for (const input of [reservation, rounds, deposit]) {
         if (input.value && input.validity.valid) continue;
-        advanced.open = true;
-        (input === deposit ? depositSection : preferences).open = true;
+        revealDisclosure(advanced);
+        revealDisclosure(input === deposit ? depositSection : preferences);
         input.setAttribute("aria-invalid", "true");
         input.focus();
         throw new Error(t("editor.range_error", { min: input.min, max: input.max }));
