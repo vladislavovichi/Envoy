@@ -101,7 +101,7 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     await week.scrollIntoViewIfNeeded();
     const weekBounds = await week.boundingBox();
     const client = await page.context().newCDPSession(page);
-    async function swipe(dx, duringDrag) {
+    async function swipe(dx, duringDrag, release = "touchEnd") {
       const { x: left, y: top, width, height } = await week.boundingBox();
       const x = Math.round(left + width / 2);
       const y = Math.round(top + height / 2);
@@ -112,7 +112,7 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
         });
       }
       await duringDrag?.();
-      await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await client.send("Input.dispatchTouchEvent", { type: release, touchPoints: [] });
     }
 
     assert.equal(await firstDay(), "2026-12-21");
@@ -131,6 +131,13 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     await swipe(14);
     assert.equal(await firstDay(), "2026-12-21");
     assert.equal(await page.locator(".day-sheet").isVisible(), false);
+    await swipe(-80, undefined, "touchCancel");
+    assert.equal(await firstDay(), "2026-12-21");
+    await page.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector(".week-strip")).transform).m41 === 0);
+    await swipe(80, () => nextWeek.press("Enter"));
+    await waitForWeek("2026-12-28");
+    await previousWeek.press("Enter");
+    await waitForWeek("2026-12-21");
     await swipe(80);
     await waitForWeek("2026-12-14");
     if (process.env.ENVOY_EDITOR_SCREENSHOT) {
@@ -149,9 +156,51 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     assert.equal(await copy.isVisible(), false);
     await page.getByText("Яндекс · занято", { exact: true }).waitFor();
     await page.getByText("Занято в Яндекс Календаре", { exact: true }).waitFor();
+    const day = week.locator('[data-day="2026-12-22"]');
+    const daySheet = page.locator(".day-sheet");
+    const closeDay = daySheet.getByRole("button", { name: "Закрыть", exact: true });
+    await day.press("Enter");
+    assert.equal(await daySheet.evaluate(node => node.getAnimations().length), 0);
+    await page.keyboard.press("Tab");
+    assert.equal(await closeDay.evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press("Escape");
+    await daySheet.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-day") === "2026-12-22");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await day.scrollIntoViewIfNeeded();
+    const beforeSheet = await week.boundingBox();
+    await daySheet.evaluate(node => {
+      node.addEventListener("transitionrun", event => {
+        if (event.target === node && event.propertyName === "transform" && !event.pseudoElement) {
+          node.dataset.transitionStarted = "true";
+        }
+      });
+    });
+    await day.tap();
+    await page.locator('.day-sheet[data-transition-started="true"]').waitFor();
+    assert.equal(await daySheet.evaluate(node => node.open && node.contains(document.activeElement)), true);
+    await daySheet.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+    assert.equal(await daySheet.evaluate(node => getComputedStyle(node).transform), "none");
+    assert.deepEqual(await week.boundingBox(), beforeSheet);
+    const mobileSheet = await daySheet.boundingBox();
+    assert.ok(Math.abs(mobileSheet.y + mobileSheet.height - 700) < 1);
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await page.screenshot({ path: "/tmp/envoy-day-sheet-mobile.png" });
+    }
+    await page.setViewportSize({ width: 960, height: 760 });
+    const desktopSheet = await daySheet.boundingBox();
+    assert.ok(desktopSheet.y > 0 && desktopSheet.y + desktopSheet.height < 760);
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await page.screenshot({ path: "/tmp/envoy-day-sheet-desktop.png" });
+    }
+    await page.setViewportSize({ width: 390, height: 700 });
+    await closeDay.tap();
+    await daySheet.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-day") === "2026-12-22");
     const summary = page.locator("summary").filter({ hasText: /^Дополнительно$/ });
     const timezone = page.getByLabel("Часовой пояс", { exact: true });
     const settings = summary.locator("..");
+    await page.emulateMedia({ reducedMotion: "reduce" });
     assert.equal(await timezone.isVisible(), false);
     await summary.press("Enter");
     assert.equal(await timezone.isVisible(), true);
