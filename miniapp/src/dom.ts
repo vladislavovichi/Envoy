@@ -26,8 +26,15 @@ export function field(label: string, control: HTMLInputElement | HTMLTextAreaEle
 
 export function disclosure(title: string): HTMLDetailsElement {
   const node = element("details", undefined, { class: "disclosure" });
-  node.append(element("summary", title));
+  const summary = element("summary", title);
+  summary.onclick = () => node.classList.remove("instant-disclosure");
+  node.append(summary);
   return node;
+}
+
+export function revealDisclosure(node: HTMLDetailsElement): void {
+  node.classList.add("instant-disclosure");
+  node.open = true;
 }
 
 export function playGlint(surface: HTMLElement): void {

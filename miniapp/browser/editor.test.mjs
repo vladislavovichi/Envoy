@@ -93,14 +93,85 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     const copy = page.getByRole("button", { name: "Перенести на эту неделю" });
     await page.getByText("Нет действующих условий", { exact: true }).waitFor();
     assert.equal(await copy.isVisible(), false);
-    await page.getByRole("button", { name: "Предыдущая неделя" }).click();
+    const previousWeek = page.getByRole("button", { name: "Предыдущая неделя" });
+    const nextWeek = page.getByRole("button", { name: "Следующая неделя" });
+    const week = page.locator(".week-viewport");
+    const firstDay = () => week.locator("[data-day]").first().getAttribute("data-day");
+    const waitForWeek = day => week.locator(`[data-day="${day}"]:first-child`).waitFor();
+    await week.scrollIntoViewIfNeeded();
+    const weekBounds = await week.boundingBox();
+    const client = await page.context().newCDPSession(page);
+    async function swipe(dx, duringDrag) {
+      const { x: left, y: top, width, height } = await week.boundingBox();
+      const x = Math.round(left + width / 2);
+      const y = Math.round(top + height / 2);
+      await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (const fraction of [.5, 1]) {
+        await client.send("Input.dispatchTouchEvent", {
+          type: "touchMove", touchPoints: [{ x: x + dx * fraction, y }],
+        });
+      }
+      await duringDrag?.();
+      await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+
+    assert.equal(await firstDay(), "2026-12-21");
+    const strip = week.locator(".week-strip");
+    const translation = () => strip.evaluate(node => new DOMMatrix(getComputedStyle(node).transform).m41);
+    await swipe(-80, async () => {
+      assert.equal(await firstDay(), "2026-12-21");
+      assert.ok(await translation() < 0);
+    });
+    await waitForWeek("2026-12-28");
+    const swipedBounds = await week.boundingBox();
+    assert.ok(Math.abs(swipedBounds.y - weekBounds.y) < 1, JSON.stringify({ weekBounds, swipedBounds }));
+    await previousWeek.press("Enter");
+    assert.equal(await firstDay(), "2026-12-21");
+    assert.equal(await previousWeek.evaluate(node => node === document.activeElement), true);
+    await swipe(14);
+    assert.equal(await firstDay(), "2026-12-21");
+    assert.equal(await page.locator(".day-sheet").isVisible(), false);
+    await swipe(80);
+    await waitForWeek("2026-12-14");
     if (process.env.ENVOY_EDITOR_SCREENSHOT) {
       await page.locator(".availability").screenshot({ path: "/tmp/envoy-previous-week.png" });
     }
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await nextWeek.tap();
+    await waitForWeek("2026-12-21");
+    assert.equal(await week.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+    await swipe(-80, async () => assert.equal(await translation(), 0));
+    await waitForWeek("2026-12-28");
+    await previousWeek.press("Space");
+    await previousWeek.press("Space");
+    assert.equal(await firstDay(), "2026-12-14");
     await copy.click();
     assert.equal(await copy.isVisible(), false);
     await page.getByText("Яндекс · занято", { exact: true }).waitFor();
     await page.getByText("Занято в Яндекс Календаре", { exact: true }).waitFor();
+    const summary = page.locator("summary").filter({ hasText: /^Дополнительно$/ });
+    const timezone = page.getByLabel("Часовой пояс", { exact: true });
+    const settings = summary.locator("..");
+    assert.equal(await timezone.isVisible(), false);
+    await summary.press("Enter");
+    assert.equal(await timezone.isVisible(), true);
+    assert.equal(await settings.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+    assert.equal(await summary.evaluate(node => node === document.activeElement), true);
+    await summary.press("Space");
+    assert.equal(await timezone.isVisible(), false);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await summary.scrollIntoViewIfNeeded();
+    const summaryBounds = await summary.boundingBox();
+    await summary.tap();
+    await settings.evaluate(node => Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)));
+    assert.equal(await timezone.inputValue(), "Europe/Moscow");
+    assert.ok(Math.abs((await summary.boundingBox()).y - summaryBounds.y) < 1);
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await settings.screenshot({ path: "/tmp/envoy-mandate-settings.png" });
+    }
+    await summary.tap();
+    await page.getByRole("button", { name: /Изменить часовой пояс/ }).tap();
+    await page.waitForFunction(() => document.activeElement?.id === "timezone");
     await page.getByRole("textbox", { name: "Место 1" }).fill("Кафе у метро");
     await page.getByRole("button", { name: "Проверить условия" }).click();
     const confirm = page.getByRole("button", { name: "Подписать и опубликовать" });

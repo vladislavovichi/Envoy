@@ -1,5 +1,5 @@
 import { dateLocale, locale, t } from "./locale";
-import { button, disclosure, element, field } from "./dom";
+import { button, disclosure, element, field, revealDisclosure } from "./dom";
 import { zonedIso, type MeetingState } from "./mandate";
 import type { CalendarStatus } from "./api";
 import { icon } from "./icons";
@@ -41,23 +41,82 @@ export function availability(
   const title = element("h2", t("availability.title"), { id: "availability-title" });
   const nav = element("div", undefined, { class: "week-nav" });
   const range = element("p", undefined, { "aria-live": "polite", "aria-atomic": "true" });
+  const viewport = element("div", undefined, { class: "week-viewport" });
+  const strip = element("div", undefined, { class: "week-strip" });
+  viewport.append(strip);
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  let settle: Animation | undefined;
+  let swipe: { id: number; x: number; y: number; start: number; dragging: boolean } | undefined;
+  let suppressTap = false;
+
+  function settleWeek(from: number): void {
+    settle?.cancel();
+    strip.style.removeProperty("--week-drag");
+    if (reducedMotion.matches || !from) return;
+    settle = strip.animate(
+      { transform: [`translateX(${from}px)`, "translateX(0)"] },
+      { duration: 180, easing: "cubic-bezier(.2, .75, .25, 1)" },
+    );
+  }
+
+  function moveWeek(direction: number): void {
+    offset += direction;
+    selected = "";
+    render();
+    settleWeek(direction * 24);
+  }
+
   function weekButton(direction: number, label: string) {
     const control = button("", `week-arrow week-arrow-${direction < 0 ? "prev" : "next"}`);
     control.setAttribute("aria-label", label);
-    control.onclick = () => {
-      offset += direction;
-      selected = "";
-      render();
-    };
+    control.onclick = () => moveWeek(direction);
     return control;
   }
   nav.append(weekButton(-1, t("availability.previous_week")), range, weekButton(1, t("availability.next_week")));
-  const strip = element("div", undefined, { class: "week-strip" });
+  viewport.addEventListener("pointerdown", event => {
+    if (!event.isPrimary) return;
+    suppressTap = false;
+    if (event.pointerType !== "touch" || !strip.childElementCount) return;
+    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, start: event.timeStamp, dragging: false };
+  });
+  viewport.addEventListener("pointermove", event => {
+    if (swipe?.id !== event.pointerId) return;
+    const dx = event.clientX - swipe.x;
+    const dy = event.clientY - swipe.y;
+    if (!swipe.dragging) {
+      if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx)) swipe = undefined;
+      if (!swipe || Math.abs(dx) <= 8) return;
+      swipe.dragging = true;
+      suppressTap = true;
+      settle?.cancel();
+    }
+    strip.style.setProperty("--week-drag", `${Math.max(-24, Math.min(24, dx * .35))}px`);
+  });
+  function finishSwipe(event: PointerEvent): void {
+    if (swipe?.id !== event.pointerId) return;
+    const { dragging, x, start } = swipe;
+    swipe = undefined;
+    if (!dragging) return;
+    const dx = event.clientX - x;
+    const distance = Math.abs(dx);
+    if (event.type === "pointerup" && (distance >= 40 || (distance >= 20 && event.timeStamp - start < 180))) {
+      moveWeek(dx < 0 ? 1 : -1);
+    } else {
+      settleWeek(parseFloat(strip.style.getPropertyValue("--week-drag")) || 0);
+    }
+  }
+  viewport.addEventListener("pointerup", finishSwipe);
+  viewport.addEventListener("pointercancel", finishSwipe);
+  viewport.addEventListener("click", event => {
+    if (!suppressTap || !event.detail) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, { capture: true });
   const listHeader = element("div", undefined, { class: "availability-header" });
   const listTitle = element("h3");
   const zoneLabel = button("", "zone-button");
   zoneLabel.onclick = () => {
-    timezone.closest("details")!.open = true;
+    revealDisclosure(timezone.closest("details")!);
     timezone.focus();
     timezone.select();
   };
@@ -72,7 +131,7 @@ export function availability(
   priorities.append(element("p", t("availability.priority_hint"), { class: "muted" }), rankList);
 
   const dialog = element("dialog", undefined, { class: "day-sheet", "aria-labelledby": "day-sheet-title", "aria-describedby": "day-sheet-zone" });
-  node.append(title, nav, strip, listHeader, list, add, previous, dialog);
+  node.append(title, nav, viewport, listHeader, list, add, previous, dialog);
 
   function render(): void {
     let today: string;
@@ -394,8 +453,8 @@ export function availability(
         render();
         strip.querySelector<HTMLButtonElement>(`[data-day="${day}"]`)?.focus();
       } else {
-        timezone.closest("details")!.open = true;
-        priorities.open = true;
+        revealDisclosure(timezone.closest("details")!);
+        revealDisclosure(priorities);
         rankList.children[issue.index]?.querySelector("input")?.focus();
       }
       throw new Error(issue.message);
