@@ -104,6 +104,10 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     const waitForWeek = day => week.locator(`[data-day="${day}"]:first-child`).waitFor();
     await week.scrollIntoViewIfNeeded();
     const weekBounds = await week.boundingBox();
+    const navigation = page.locator(".week-nav");
+    const navigationBounds = await navigation.boundingBox();
+    const period = navigation.locator("[aria-live]");
+    const initialPeriod = await period.textContent();
     const client = await page.context().newCDPSession(page);
     async function swipe(dx, duringDrag, release = "touchEnd") {
       const { x: left, y: top, width, height } = await week.boundingBox();
@@ -120,15 +124,34 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     }
 
     assert.equal(await firstDay(), "2026-12-21");
-    const strip = week.locator(".week-track");
-    const translation = () => strip.evaluate(node => new DOMMatrix(getComputedStyle(node).transform).m41);
+    const track = week.locator(".week-track");
+    const translation = () => track.evaluate(node => new DOMMatrix(getComputedStyle(node).transform).m41);
+    await track.evaluate(node => {
+      node.addEventListener("transitionrun", () => { node.dataset.settleStarted = "true"; }, { once: true });
+    });
     await swipe(-80, async () => {
+      await page.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector(".week-track")).transform).m41 === -80);
       assert.equal(await firstDay(), "2026-12-21");
-      assert.ok(await translation() < 0);
+      assert.equal(await period.textContent(), initialPeriod);
+      const preview = week.locator('[data-preview="1"]');
+      const previewBounds = await preview.boundingBox();
+      assert.ok(previewBounds.x < weekBounds.x + weekBounds.width - 75);
+      assert.equal(await preview.locator("strong").first().textContent(), "28");
+      assert.equal(await preview.getByRole("button").count(), 0);
+      if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+        await page.locator(".availability").screenshot({ path: "/tmp/envoy-week-drag-mobile.png" });
+      }
     });
     await waitForWeek("2026-12-28");
-    const swipedBounds = await week.boundingBox();
-    assert.ok(Math.abs(swipedBounds.y - weekBounds.y) < 1, JSON.stringify({ weekBounds, swipedBounds }));
+    await week.locator('[data-settle-started="true"]').waitFor();
+    await track.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+    assert.equal(await translation(), 0);
+    assert.deepEqual(await week.boundingBox(), weekBounds);
+    assert.deepEqual(await navigation.boundingBox(), navigationBounds);
+    assert.notEqual(await period.textContent(), initialPeriod);
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await page.locator(".availability").screenshot({ path: "/tmp/envoy-week-settled-mobile.png" });
+    }
     await previousWeek.press("Enter");
     assert.equal(await firstDay(), "2026-12-21");
     assert.equal(await previousWeek.evaluate(node => node === document.activeElement), true);
@@ -147,6 +170,10 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     if (process.env.ENVOY_EDITOR_SCREENSHOT) {
       await page.locator(".availability").screenshot({ path: "/tmp/envoy-previous-week.png" });
     }
+    await swipe(-80);
+    await waitForWeek("2026-12-21");
+    await previousWeek.press("Enter");
+    await waitForWeek("2026-12-14");
     await page.emulateMedia({ reducedMotion: "reduce" });
     await nextWeek.tap();
     await waitForWeek("2026-12-21");
@@ -201,6 +228,14 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     await closeDay.tap();
     await daySheet.waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.getAttribute("data-day") === "2026-12-22");
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await daySheet.evaluate(node => Promise.allSettled(node.getAnimations().map(animation => animation.finished)));
+      for (const width of [320, 960]) {
+        await page.setViewportSize({ width, height: 760 });
+        await page.locator(".availability").screenshot({ path: `/tmp/envoy-week-${width}.png` });
+      }
+      await page.setViewportSize({ width: 390, height: 700 });
+    }
     const summary = page.locator("summary").filter({ hasText: /^Дополнительно$/ });
     const timezone = page.getByLabel("Часовой пояс", { exact: true });
     const settings = summary.locator("..");
