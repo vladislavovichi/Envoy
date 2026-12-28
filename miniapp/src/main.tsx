@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Admin } from "./admin";
 import { ApiClient, ApiError } from "./api";
@@ -96,11 +96,15 @@ function Shell({ api, telegram }: { api: ApiClient; telegram: TelegramWebApp }) 
     if (tab) document.title = `Envoy · ${t(view === "editor" ? "app.editor_title" : tab[1])}`;
   }, [view]);
 
+  const visibleTabs = tabs.filter(([key]) => key !== "admin" || admin);
+  const tabPosition = visibleTabs.findIndex(([key]) => key === view);
+
   return <div className="app-shell" ref={shell}>
     <div className="app-rail">
-      <div className="app-wordmark"><Icon name="route" size={27} />Envoy</div>
-      <nav className="app-tabs" aria-label={t("app.navigation")}>
-        {tabs.filter(([key]) => key !== "admin" || admin).map(([key, label, icon]) =>
+      <div className="app-wordmark"><Icon name="route" size={19} />Envoy</div>
+      <nav className="app-tabs" aria-label={t("app.navigation")} data-selected={tabPosition >= 0}
+        style={{ "--tab-count": visibleTabs.length, "--tab-position": Math.max(0, tabPosition) } as CSSProperties}>
+        {visibleTabs.map(([key, label, icon]) =>
           <Button key={key} className="text-button" aria-pressed={view === key} onClick={() => select(key)}>
             <Icon name={icon} />{t(label)}
           </Button>)}

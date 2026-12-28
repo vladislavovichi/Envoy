@@ -66,14 +66,16 @@ function MeetingCard({ event, zone, now, featured, cancel, reminderStatus, toggl
   return (
     <article className={featured ? "hero" : "meeting-card"}>
       <div className="meeting-row">
-        {featured && <div className="hero-stamp">
-          <div className="hero-date"><span>{dateContext}</span><span>{exactDate}</span></div>
+        {featured ? <div className="hero-stamp">
           {start}
-        </div>}
+          <div className="hero-date"><span>{dateContext}</span><span>{exactDate}</span></div>
+        </div> : <div className="meeting-clock">{start}</div>}
         <div className="meeting-copy">
           <Heading>{title}</Heading>
-          <p className="meeting-meta">{!featured && start}{duration && <span>{duration}</span>}</p>
-          {featured && event.title && event.place && <p className="hero-place"><Icon name="pin" size={15} />{event.place}</p>}
+          <p className="meeting-meta">
+            {duration && <span>{duration}</span>}
+            {event.title && event.place && <span className="meeting-place"><Icon name="pin" size={14} />{event.place}</span>}
+          </p>
         </div>
         <div className="meeting-controls">
           <button type="button" className="meeting-control meeting-bell" disabled={busy || !event.reminder_available}
@@ -83,7 +85,7 @@ function MeetingCard({ event, zone, now, featured, cancel, reminderStatus, toggl
           </button>
           <button type="button" className="meeting-control meeting-expand" aria-controls={detailId}
             aria-label={t("meetings.details", { title })} aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}>
+            onClick={() => setExpanded(value => !value)}>
             <Icon name="chevron" size={20} />
           </button>
         </div>
