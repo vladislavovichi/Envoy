@@ -111,41 +111,44 @@ export function CalendarSettings({ api }: { api: ApiClient }) {
   }
 
   const input = { autoComplete: "off", autoCapitalize: "none", spellCheck: false, required: true };
-  return <>
-    <p role="status" className="notice">{message || (calendar && summary(calendar))}</p>
-    <section className="section calendar-settings">
-      <p>{t("calendar.privacy")}</p>
-      <form className="calendar-form" hidden={!calendar || configured} onSubmit={connect}>
-        <Field id="calendar-url" label={t("calendar.caldav")} hint={t("calendar.caldav_hint")}>
-          <input {...input} id="calendar-url" name="url" type="url" aria-describedby="calendar-url-hint"
-            placeholder="https://caldav.yandex.ru/calendars/…" />
-        </Field>
-        <Field id="calendar-login" label={t("calendar.email")}>
-          <input {...input} id="calendar-login" name="login" type="email" />
-        </Field>
-        <Field id="calendar-password" label={t("calendar.password")}>
-          <input {...input} id="calendar-password" name="password" type="password" />
-        </Field>
-        <a className="calendar-help" target="_blank" rel="noopener noreferrer"
-          href="https://yandex.ru/support/yandex-360/customers/calendar/web/ru/data-exchange/synchronization/sync-desktop">{t("calendar.password_help")}</a>
-        <Button className="primary" type="submit" disabled={running}>{t("calendar.connect")}</Button>
-      </form>
-      <div className="calendar-actions" hidden={!configured}>
-        <SyncButton disabled={running} hidden={!calendar?.connected} onClick={() => void run(sync)} />
-        <Button disabled={running} onClick={() => void run(async () => {
-          const enabled = !calendar?.connected;
-          publish(await api.setCalendarEnabled(enabled));
-          if (enabled) await sync();
-        })}>{t(calendar?.connected ? "calendar.disconnect" : "calendar.resume")}</Button>
+  return <section className="calendar-settings">
+    <div className="calendar-connection">
+      <Icon name="calendar" size={23} />
+      <div>
+        <p role="status">{message || (calendar && summary(calendar))}</p>
+        <p>{t("calendar.privacy")}</p>
       </div>
-      {calendar?.connected && calendar.checked_at && message !== t("calendar.syncing") && <BusyIntervals calendar={calendar} />}
-      <Button className="text-button error" hidden={!configured} disabled={running} onClick={() => void run(async () => {
-        if (window.confirm(t("calendar.forget_confirm"))) publish(await api.disconnectCalendar());
-      })}>{t("calendar.forget")}</Button>
-      <p className="muted" hidden={!configured}>{t("calendar.revoke_password")}</p>
-      <Button hidden={!retry} disabled={running} onClick={() => void load()}>{t("common.retry")}</Button>
-    </section>
-  </>;
+    </div>
+    <form className="calendar-form" hidden={!calendar || configured} onSubmit={connect}>
+      <Field id="calendar-url" label={t("calendar.caldav")} hint={t("calendar.caldav_hint")}>
+        <input {...input} id="calendar-url" name="url" type="url" aria-describedby="calendar-url-hint"
+          placeholder="https://caldav.yandex.ru/calendars/…" />
+      </Field>
+      <Field id="calendar-login" label={t("calendar.email")}>
+        <input {...input} id="calendar-login" name="login" type="email" />
+      </Field>
+      <Field id="calendar-password" label={t("calendar.password")}>
+        <input {...input} id="calendar-password" name="password" type="password" />
+      </Field>
+      <a className="calendar-help" target="_blank" rel="noopener noreferrer"
+        href="https://yandex.ru/support/yandex-360/customers/calendar/web/ru/data-exchange/synchronization/sync-desktop">{t("calendar.password_help")}</a>
+      <Button className="primary" type="submit" disabled={running}>{t("calendar.connect")}</Button>
+    </form>
+    <div className="calendar-actions" hidden={!configured}>
+      <SyncButton disabled={running} hidden={!calendar?.connected} onClick={() => void run(sync)} />
+      <Button disabled={running} onClick={() => void run(async () => {
+        const enabled = !calendar?.connected;
+        publish(await api.setCalendarEnabled(enabled));
+        if (enabled) await sync();
+      })}>{t(calendar?.connected ? "calendar.disconnect" : "calendar.resume")}</Button>
+    </div>
+    {calendar?.connected && calendar.checked_at && message !== t("calendar.syncing") && <BusyIntervals calendar={calendar} />}
+    <Button className="text-button error" hidden={!configured} disabled={running} onClick={() => void run(async () => {
+      if (window.confirm(t("calendar.forget_confirm"))) publish(await api.disconnectCalendar());
+    })}>{t("calendar.forget")}</Button>
+    <p className="muted" hidden={!configured}>{t("calendar.revoke_password")}</p>
+    <Button hidden={!retry} disabled={running} onClick={() => void load()}>{t("common.retry")}</Button>
+  </section>;
 }
 
 export function CalendarSync({ api, onChange }: { api: ApiClient; onChange: (calendar: CalendarStatus) => void }) {

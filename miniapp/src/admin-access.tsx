@@ -3,7 +3,7 @@ import { t } from "./locale";
 import type { AccessRole, ApiClient, DirectoryUser } from "./api";
 import type { AdminActions } from "./admin";
 import { isAccessLost } from "./messages";
-import { Button, Disclosure, Modal } from "./ui";
+import { Button, Disclosure, Icon, Modal } from "./ui";
 
 function Identity({ user }: { user: DirectoryUser }) {
   const title = user.name || (user.username ? `@${user.username}` : t("common.telegram_user"));
@@ -68,7 +68,7 @@ export function AdminAccess({ api, accessLost }: AdminActions) {
     finally { setBusy(false); }
   }
 
-  return <Disclosure title={t("access.heading")}>
+  return <Disclosure title={<><Icon name="shield" />{t("access.heading")}</>}>
     <div className="disclosure-content">
       <label htmlFor="access-role">{t("access.role")}</label>
       <select id="access-role" aria-label={t("access.role")} value={role} onChange={event => {

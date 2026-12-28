@@ -205,80 +205,83 @@ export function MeetingEditor({ ref, initial, preferences, saved, previousSlots,
   return <div className="meeting-editor" ref={editor}>
     <Availability {...{ slots, zone, saved, calendar, previousSlots }} onChange={changeSlots} focus={availabilityFocus}
       onTimezone={() => { revealDisclosure(advanced.current); timezone.current?.focus(); timezone.current?.select(); }} />
-    <div className="ordered-fields">
-      <div className="section-title"><h2>{t("common.where")}</h2>
-        <Button className="text-button add" aria-label={t("editor.add_place")} onClick={() => {
-          const id = sequence.current++;
-          changePlaces([...places, { id, value: "" }]);
-          setPlaceFocus({ id });
-        }}>{t("editor.add")}</Button></div>
-      <ol>{places.map(({ value, id }, index) => <li key={id} data-place={id}>
-        {places.length > 1 && <div className="row-actions">
-          <span className="muted">{t("editor.option_number", { number: index + 1 })}</span>
-          {([[-1, "common.move_up", "↑"], [1, "common.move_down", "↓"]] as const).map(([offset, label, glyph]) =>
-            places[index + offset] && <Button key={offset} className="icon-button"
-              aria-label={t("editor.move_place", { title: t(label), number: index + 1 })} onClick={() => {
-                const next = [...places];
-                const [entry] = next.splice(index, 1);
-                next.splice(index + offset, 0, entry!);
-                changePlaces(next);
-                setPlaceFocus({ id, button: true });
-              }}>{glyph}</Button>)}
-          <Button className="icon-button" aria-label={t("editor.remove_place", { number: index + 1 })} onClick={() => {
-            const next = places.filter(place => place.id !== id);
-            changePlaces(next);
-            setPlaceFocus({ id: (next[index] ?? next[index - 1])?.id ?? -1 });
-          }}>×</Button>
-        </div>}
-        <input type="text" value={value} placeholder={t("editor.place_hint")}
-          aria-label={t("editor.place_number", { number: index + 1 })} aria-invalid={invalid === `place-${id}` ? true : undefined}
-          onChange={event => { const text = event.currentTarget.value; changePlaces(places.map(place => place.id === id ? { id, value: text } : place)); }} />
-      </li>)}</ol>
-      <p className="muted priority-hint" hidden={places.length < 2}>{t("editor.priority_hint")}</p>
-    </div>
-    <div className="rules">
-      <Toggle label={t("editor.confirm")} hint={t(values.confirm_before_agreeing ? "editor.confirm_manual" : "editor.confirm_auto")}
-        checked={values.confirm_before_agreeing} {...{ disabled }} onChange={value => preference("confirm_before_agreeing", value)} />
-      <Toggle label={t("editor.auto_title")} hint={t("editor.auto_title_hint")} checked={autoTitle}
-        {...{ disabled }} onChange={value => preference("auto_meeting_title", value)} />
-      <Toggle label={t("editor.renew_terms")} hint={t(values.keep_across_weeks ? "editor.renew_on" : "editor.renew_off")}
-        checked={Boolean(values.keep_across_weeks)} {...{ disabled }} onChange={value => preference("keep_across_weeks", value)} />
-      {preferenceNumbers.map(([key, id, label, max, hint]) => numberField(key, id, t(label), 1, max, hint ? t(hint) : undefined))}
-      <Disclosure ref={advanced} title={t("editor.advanced")}>
-        <div className="disclosure-content">
-          <Field id="timezone" label={t("common.timezone")}>
-            <input id="timezone" ref={timezone} value={values.timezone} spellCheck={false} autoCapitalize="none" list="timezones"
-              onChange={event => changeValues({ timezone: event.currentTarget.value })} />
-          </Field>
-          <datalist id="timezones">{zones.map(value => <option key={value} value={value} />)}</datalist>
-          <Toggle label={t("editor.private_schedule")} hint={t("editor.private_schedule_hint")} checked={Boolean(values.private_calendar)}
-            {...{ disabled }} onChange={value => preference("private_calendar", value)} />
-          <Priorities details={priorities} {...{ slots, zone, invalidIndex }} onChange={changeSlots} />
-          <Disclosure ref={custom} title={t("editor.preferences")}>
-            <div className="disclosure-content">
-              <Field id="excluded" label={t("common.excluded_places")} hint={t("editor.excluded_hint")}>
-                <textarea id="excluded" rows={2} value={excluded} aria-describedby="excluded-hint"
-                  onChange={event => { setExcluded(event.currentTarget.value); changed(); }} />
-              </Field>
-              <Field id="weight" label={t("common.time_priority")}>
-                <input id="weight" type="range" min={0} max={100} value={values.time_weight}
-                  onChange={event => changeValues({ time_weight: event.currentTarget.valueAsNumber })} />
-              </Field>
-              <output htmlFor="weight" className="weighting">{t("editor.weighting", { time: values.time_weight, place: 100 - values.time_weight })}</output>
-              <div className="field-grid">
-                {numberField("reservation", "reservation", t("editor.score"), bounds.reservation.min, bounds.reservation.max, t("editor.score_hint"), "any")}
-                {numberField("max_rounds", "rounds", t("editor.rounds"), bounds.maxRounds.min, bounds.maxRounds.max, t("editor.rounds_hint"))}
+    <div className="editor-settings">
+      <div className="ordered-fields">
+        <div className="section-title"><h2>{t("common.where")}</h2>
+          <Button className="text-button add" aria-label={t("editor.add_place")} onClick={() => {
+            const id = sequence.current++;
+            changePlaces([...places, { id, value: "" }]);
+            setPlaceFocus({ id });
+          }}>{t("editor.add")}</Button></div>
+        <ol>{places.map(({ value, id }, index) => <li key={id} data-place={id}>
+          {places.length > 1 && <div className="row-actions">
+            <span className="muted">{t("editor.option_number", { number: index + 1 })}</span>
+            {([[-1, "common.move_up", "↑"], [1, "common.move_down", "↓"]] as const).map(([offset, label, glyph]) =>
+              places[index + offset] && <Button key={offset} className="icon-button"
+                aria-label={t("editor.move_place", { title: t(label), number: index + 1 })} onClick={() => {
+                  const next = [...places];
+                  const [entry] = next.splice(index, 1);
+                  next.splice(index + offset, 0, entry!);
+                  changePlaces(next);
+                  setPlaceFocus({ id, button: true });
+                }}>{glyph}</Button>)}
+            <Button className="icon-button" aria-label={t("editor.remove_place", { number: index + 1 })} onClick={() => {
+              const next = places.filter(place => place.id !== id);
+              changePlaces(next);
+              setPlaceFocus({ id: (next[index] ?? next[index - 1])?.id ?? -1 });
+            }}>×</Button>
+          </div>}
+          <input type="text" value={value} placeholder={t("editor.place_hint")}
+            aria-label={t("editor.place_number", { number: index + 1 })} aria-invalid={invalid === `place-${id}` ? true : undefined}
+            onChange={event => { const text = event.currentTarget.value; changePlaces(places.map(place => place.id === id ? { id, value: text } : place)); }} />
+        </li>)}</ol>
+        <p className="muted priority-hint" hidden={places.length < 2}>{t("editor.priority_hint")}</p>
+      </div>
+      <section className="rules" aria-labelledby="editor-rules">
+        <h2 id="editor-rules">{t("editor.rules")}</h2>
+        <Toggle label={t("editor.confirm")} hint={t(values.confirm_before_agreeing ? "editor.confirm_manual" : "editor.confirm_auto")}
+          checked={values.confirm_before_agreeing} {...{ disabled }} onChange={value => preference("confirm_before_agreeing", value)} />
+        <Toggle label={t("editor.auto_title")} hint={t("editor.auto_title_hint")} checked={autoTitle}
+          {...{ disabled }} onChange={value => preference("auto_meeting_title", value)} />
+        <Toggle label={t("editor.renew_terms")} hint={t(values.keep_across_weeks ? "editor.renew_on" : "editor.renew_off")}
+          checked={Boolean(values.keep_across_weeks)} {...{ disabled }} onChange={value => preference("keep_across_weeks", value)} />
+        {preferenceNumbers.map(([key, id, label, max, hint]) => numberField(key, id, t(label), 1, max, hint ? t(hint) : undefined))}
+        <Disclosure ref={advanced} title={t("editor.advanced")}>
+          <div className="disclosure-content">
+            <Field id="timezone" label={t("common.timezone")}>
+              <input id="timezone" ref={timezone} value={values.timezone} spellCheck={false} autoCapitalize="none" list="timezones"
+                onChange={event => changeValues({ timezone: event.currentTarget.value })} />
+            </Field>
+            <datalist id="timezones">{zones.map(value => <option key={value} value={value} />)}</datalist>
+            <Toggle label={t("editor.private_schedule")} hint={t("editor.private_schedule_hint")} checked={Boolean(values.private_calendar)}
+              {...{ disabled }} onChange={value => preference("private_calendar", value)} />
+            <Priorities details={priorities} {...{ slots, zone, invalidIndex }} onChange={changeSlots} />
+            <Disclosure ref={custom} title={t("editor.preferences")}>
+              <div className="disclosure-content">
+                <Field id="excluded" label={t("common.excluded_places")} hint={t("editor.excluded_hint")}>
+                  <textarea id="excluded" rows={2} value={excluded} aria-describedby="excluded-hint"
+                    onChange={event => { setExcluded(event.currentTarget.value); changed(); }} />
+                </Field>
+                <Field id="weight" label={t("common.time_priority")}>
+                  <input id="weight" type="range" min={0} max={100} value={values.time_weight}
+                    onChange={event => changeValues({ time_weight: event.currentTarget.valueAsNumber })} />
+                </Field>
+                <output htmlFor="weight" className="weighting">{t("editor.weighting", { time: values.time_weight, place: 100 - values.time_weight })}</output>
+                <div className="field-grid">
+                  {numberField("reservation", "reservation", t("editor.score"), bounds.reservation.min, bounds.reservation.max, t("editor.score_hint"), "any")}
+                  {numberField("max_rounds", "rounds", t("editor.rounds"), bounds.maxRounds.min, bounds.maxRounds.max, t("editor.rounds_hint"))}
+                </div>
               </div>
-            </div>
-          </Disclosure>
-          <Disclosure ref={depositSection} title={t("common.deposit")}>
-            <div className="disclosure-content">
-              {numberField("deposit_stars", "deposit", t("editor.deposit_amount"), bounds.deposit.min, bounds.deposit.max, t("editor.deposit_hint"))}
-              <p className="notice">{DEPOSIT_WARNING}</p>
-            </div>
-          </Disclosure>
-        </div>
-      </Disclosure>
+            </Disclosure>
+            <Disclosure ref={depositSection} title={t("common.deposit")}>
+              <div className="disclosure-content">
+                {numberField("deposit_stars", "deposit", t("editor.deposit_amount"), bounds.deposit.min, bounds.deposit.max, t("editor.deposit_hint"))}
+                <p className="notice">{DEPOSIT_WARNING}</p>
+              </div>
+            </Disclosure>
+          </div>
+        </Disclosure>
+      </section>
     </div>
     {children}
   </div>;

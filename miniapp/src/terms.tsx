@@ -114,7 +114,7 @@ export function Terms({ api, ownerKey, drafts, draftStorageAvailable, active, fo
   useEffect(() => { void load(); }, [app, api]);
   useLayoutEffect(() => {
     if (active && focusHeading) heading.current?.focus({ preventScroll: true });
-  }, [active, focusHeading]);
+  }, [active, focusHeading, loaded]);
 
   const header = <header className="page-header"><h1 ref={heading} tabIndex={-1}>{t("app.editor_title")}</h1></header>;
   return <div className="app-screen" hidden={!active}>
@@ -353,7 +353,7 @@ function LoadedTerms({ api, ownerKey, app, loaded, draftStorageAvailable, active
   }
 
   return <>
-    <div className="content">
+    <div className="content terms-panel">
       {header}
       <CalendarSync api={api} onChange={setCalendar} />
       <MeetingEditor key={source.mandate?.id ?? "draft"} ref={editor} initial={saved ?? { ...loaded.state, ...preferences }}
@@ -402,11 +402,11 @@ function LoadedTerms({ api, ownerKey, app, loaded, draftStorageAvailable, active
       {!canSign && <p className="notice">{SIGNING_UNAVAILABLE}</p>}
       {!draftStorageAvailable && <p className="notice">{t("app.no_draft_storage")}</p>}
     </div>
-    <footer className="action-bar"><div className="action-content">
+    <footer className="action-bar terms-panel"><div className="action-content">
       <p className={`feedback${feedback.error ? " error" : ""}`} role="status">{feedback.text}</p>
       <div className="actions">
         {draftStorageAvailable && action("save", t("app.save_draft"), saveDraft, "text-button")}
-        {canSign && action("publish", t("app.review_terms"), publish, "primary glass-button")}
+        {canSign && action("publish", t("app.review_terms"), publish, "primary")}
       </div>
     </div></footer>
     <Modal open={Boolean(dialog)} busy={dialogBusy} onClose={closeDialog} className="confirmation" aria-labelledby="dialog-title">

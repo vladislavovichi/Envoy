@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { InvalidApiResponse } from "./api-validation";
 import { t } from "./locale";
 import { ApiError, type ApiClient, type Meeting } from "./api";
@@ -8,10 +8,7 @@ import { Button, Icon, Modal } from "./ui";
 
 export { filterMeetings, meetingTimes } from "./meeting-dates";
 
-export function MeetingQuickAdd({ edit, hidden }: { edit: () => void; hidden: boolean }) {
-  return <Button className="primary glass-button agenda-quick-add" hidden={hidden}
-    aria-label={t("meetings.set_meeting_terms")} onClick={edit}><Icon name="plus" size={28} /></Button>;
-}
+const periods = [["all", "meetings.all"], ["this", "meetings.this_week"], ["next", "meetings.next_week"]] as const;
 
 export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => void; active: boolean }) {
   const [agenda, setAgenda] = useState<{ events: Meeting[]; zone: string }>();
@@ -27,6 +24,9 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
   const refresh = useRef<HTMLButtonElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const periodIndex = periods.findIndex(([key]) => key === week);
+  const previousPeriod = useRef(periodIndex);
   const events = agenda?.events ?? [];
   const zone = agenda?.zone ?? "UTC";
   const now = new Date();
@@ -35,6 +35,17 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
   useLayoutEffect(() => {
     if (cancelOpen && cancelError && !cancelling) confirm.current?.focus({ preventScroll: true });
   }, [cancelOpen, cancelError, cancelling]);
+
+  useLayoutEffect(() => {
+    const direction = Math.sign(periodIndex - previousPeriod.current);
+    previousPeriod.current = periodIndex;
+    if (!direction || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const animation = list.current?.animate([
+      { transform: `translateX(${direction * 12}px)`, opacity: .62 },
+      { transform: "translateX(0)", opacity: 1 },
+    ], { duration: 230, easing: "cubic-bezier(.2, .75, .25, 1)" });
+    return () => animation?.cancel();
+  }, [periodIndex]);
 
   async function load() {
     if (writes || cancelOpen) return;
@@ -124,20 +135,21 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
     <div className="agenda-title">
       <h1>{t("meetings.title")}</h1>
       <div className="agenda-actions">
-        <Button ref={refresh} aria-label={t("meetings.refresh")} disabled={loading || writes > 0} onClick={() => void load()}>
+        <Button ref={refresh} className="agenda-refresh" aria-label={t("meetings.refresh")} disabled={loading || writes > 0} onClick={() => void load()}>
           <Icon name="refresh" size={19} />
         </Button>
-        <Button className="primary glass-button agenda-add" aria-label={t("meetings.set_meeting_terms")} onClick={edit}>
-          {t("meetings.set_terms")}
+        <Button className="primary agenda-add" aria-label={t("meetings.set_meeting_terms")} onClick={edit}>
+          <Icon name="tune" size={19} /><span>{t("meetings.set_terms")}</span>
         </Button>
       </div>
       <p className="muted" role="status">{status}</p>
     </div>
-    <div className="week-filter" role="group" aria-label={t("meetings.period")} hidden={!agenda}>
-      {([["all", "meetings.all"], ["this", "meetings.this_week"], ["next", "meetings.next_week"]] as const).map(([key, label]) =>
+    <div className="week-filter" role="group" aria-label={t("meetings.period")} hidden={!agenda}
+      style={{ "--period-position": periodIndex } as CSSProperties}>
+      {periods.map(([key, label]) =>
         <Button key={key} className="text-button" aria-pressed={week === key} onClick={() => setWeek(key)}>{t(label)}</Button>)}
     </div>
-    <div className="agenda-layout">{agenda && <MeetingAgenda
+    <div className="agenda-layout" ref={list}>{agenda && <MeetingAgenda
       events={filterMeetings(events, zone, week, now)} zone={zone} now={now} setReminder={setReminder}
       cancel={(event, trigger) => { opener.current = trigger; setCancelError(""); setPending(event); setCancelOpen(true); }} />}</div>
     <Modal open={cancelOpen} busy={cancelling} focus="[data-keep]" onClose={() => {
