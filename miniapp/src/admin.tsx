@@ -7,7 +7,7 @@ import { isAccessLost } from "./messages";
 import { webApp } from "./telegram";
 import { AdminAccess } from "./admin-access";
 import { SystemStatusPanel } from "./system-status";
-import { Button, Disclosure, Field, Modal } from "./ui";
+import { Button, Disclosure, Field, Icon, Modal } from "./ui";
 
 export type AdminActions = { api: ApiClient; accessLost: () => void };
 
@@ -48,19 +48,23 @@ export function Admin({ api, accessLost, active, secure, device, drafts }: Admin
 
   return <section className="content admin-panel" hidden={!active}>
     <h1 className="page-header">{t("app.admin_panel")}</h1>
-    <SystemStatusPanel {...{ api, active, accessLost }} />
-    <AdminAccess {...{ api, accessLost }} />
-    {settings ? <>
-      <Disclosure title={t("admin.settings")}>
-        <SummaryForm {...{ api, accessLost }} initial={settings} />
-        {settings.caila && <CailaModelForm {...{ api, accessLost }} initial={settings.caila} />}
-      </Disclosure>
-      <Metrics {...{ api, accessLost }} settings={settings} />
-    </> : <div className="admin-configuration" hidden={!loading && !failed}>
-      <p className="notice" role="status">{t(failed ? "admin.settings_error" : "admin.loading")}</p>
-      <Button hidden={!failed} onClick={() => void load()}>{t("common.retry")}</Button>
-    </div>}
-    <DeviceReset {...{ secure, device, drafts }} />
+    <div className="admin-layout">
+      <SystemStatusPanel {...{ api, active, accessLost }} />
+      <div className="admin-controls">
+        <AdminAccess {...{ api, accessLost }} />
+        {settings ? <>
+          <Disclosure title={<><Icon name="tune" />{t("admin.settings")}</>}>
+            <SummaryForm {...{ api, accessLost }} initial={settings} />
+            {settings.caila && <CailaModelForm {...{ api, accessLost }} initial={settings.caila} />}
+          </Disclosure>
+          <Metrics {...{ api, accessLost }} settings={settings} />
+        </> : <div className="admin-configuration" hidden={!loading && !failed}>
+          <p className="notice" role="status">{t(failed ? "admin.settings_error" : "admin.loading")}</p>
+          <Button hidden={!failed} onClick={() => void load()}>{t("common.retry")}</Button>
+        </div>}
+        <DeviceReset {...{ secure, device, drafts }} />
+      </div>
+    </div>
   </section>;
 }
 
@@ -160,7 +164,7 @@ function Metrics({ api, settings, accessLost }: AdminActions & { settings: Admin
       else setStatus(t("admin.grafana_error"));
     } finally { setLoading(false); }
   }
-  return <Disclosure title={t("admin.metrics")} onToggle={event => {
+  return <Disclosure title={<><Icon name="activity" />{t("admin.metrics")}</>} onToggle={event => {
     if (event.currentTarget.open && proxy && url) void prepare();
   }}>
     {url && proxy ? <>
@@ -206,12 +210,12 @@ function DeviceReset({ secure, device, drafts }: DeviceResetProps) {
     requestAnimationFrame(() => back.current?.focus());
   }
 
-  return <Disclosure title={t("admin.device_storage")}>
+  return <Disclosure title={<><Icon name="device" />{t("admin.device_storage")}</>}>
     <div className="disclosure-content"><Button className="secondary error" onClick={() => setOpen(true)}>
       {t("admin.remove_device_data")}
     </Button></div>
     <Modal open={open} busy={started} focus="[data-reset-back]" onClose={() => setOpen(false)}
-      className="confirmation" aria-labelledby="device-reset-title">
+      className="confirmation device-confirmation" aria-labelledby="device-reset-title">
       <div className="dialog-content">
         <h2 id="device-reset-title">{t("admin.reset_title")}</h2>
         <p>{t("admin.reset_body")}</p>

@@ -128,7 +128,6 @@ button:not(:disabled):active { opacity: .72; }
 .rules > .toggle + .toggle { border-top: 1px solid var(--line); }
 .rules > .field { margin-bottom: 12px; }
 .terms-panel { --width: 1040px; }
-.admin-panel > .disclosure { margin-top: 12px; }
 .terms-panel > .disclosure { border-bottom: 1px solid var(--line); }
 .terms-panel > .disclosure + .disclosure { border-top: 0; }
 .terms-panel > .disclosure > summary { min-height: 54px; }
@@ -235,19 +234,21 @@ textarea { resize: vertical; }
 .disclosure-content > * + * { margin-top: 8px; }
 .disclosure-content .secondary + .secondary { margin-left: 6px; }
 @media (prefers-reduced-motion: no-preference) {
-  .meeting-editor .disclosure:not(.instant-disclosure) > summary::after {
+  :is(.meeting-editor, .admin-panel) .disclosure:not(.instant-disclosure) > summary::after {
     transition: transform var(--interaction-duration) var(--interaction-ease);
   }
   @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
-    .meeting-editor .disclosure:not(.instant-disclosure)::details-content {
+    :is(.meeting-editor, .admin-panel) .disclosure:not(.instant-disclosure)::details-content {
       interpolate-size: allow-keywords;
       block-size: 0;
       overflow: clip;
       transition: block-size var(--interaction-duration) var(--interaction-ease),
         content-visibility var(--interaction-duration) allow-discrete;
     }
-    .meeting-editor .disclosure[open]:not(.instant-disclosure)::details-content { block-size: auto; }
+    :is(.meeting-editor, .admin-panel) .disclosure[open]:not(.instant-disclosure)::details-content { block-size: auto; }
     .meeting-editor .disclosure:not(.instant-disclosure):has(> .disclosure-content:focus-within)::details-content { transition: none; }
+    .admin-panel .disclosure:not([open])::details-content { interactivity: inert; }
+    .admin-panel .disclosure:focus-within:not(:has(> summary:focus))::details-content { transition: none; }
   }
 }
 input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: var(--primary); }
@@ -305,31 +306,31 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
 }
 
 .confirmation::backdrop { background: var(--backdrop); }
-.meeting-confirmation { border-radius: var(--card-radius); }
+:is(.meeting-confirmation, .device-confirmation) { border-radius: var(--card-radius); }
 @media (max-width: 669px) {
-  .meeting-confirmation {
+  :is(.meeting-confirmation, .device-confirmation) {
     inset-block: auto calc(var(--overlay-bottom) + var(--bottom-gap));
     margin: 0 auto;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.meeting-confirmation, .day-sheet) {
+  :is(.meeting-confirmation, .device-confirmation, .day-sheet) {
     opacity: 0;
     transform: translateY(20px);
     transition: opacity var(--interaction-duration), transform var(--interaction-duration) var(--interaction-ease);
     transition: opacity var(--interaction-duration), transform var(--interaction-duration) var(--interaction-ease),
       display var(--interaction-duration) allow-discrete, overlay var(--interaction-duration) allow-discrete;
   }
-  :is(.meeting-confirmation, .day-sheet)[open] { opacity: 1; transform: none; }
-  :is(.meeting-confirmation, .day-sheet)::backdrop {
+  :is(.meeting-confirmation, .device-confirmation, .day-sheet)[open] { opacity: 1; transform: none; }
+  :is(.meeting-confirmation, .device-confirmation, .day-sheet)::backdrop {
     opacity: 0;
     transition: opacity var(--interaction-duration), display var(--interaction-duration) allow-discrete,
       overlay var(--interaction-duration) allow-discrete;
   }
-  :is(.meeting-confirmation, .day-sheet)[open]::backdrop { opacity: 1; }
+  :is(.meeting-confirmation, .device-confirmation, .day-sheet)[open]::backdrop { opacity: 1; }
   @starting-style {
-    :is(.meeting-confirmation, .day-sheet)[open] { opacity: 0; transform: translateY(20px); }
-    :is(.meeting-confirmation, .day-sheet)[open]::backdrop { opacity: 0; }
+    :is(.meeting-confirmation, .device-confirmation, .day-sheet)[open] { opacity: 0; transform: translateY(20px); }
+    :is(.meeting-confirmation, .device-confirmation, .day-sheet)[open]::backdrop { opacity: 0; }
   }
 }
 .dialog-content { max-height: calc(var(--dialog-height) - 2px); overflow: auto; overscroll-behavior: contain; padding: var(--card-padding); }
@@ -512,15 +513,40 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
   .profile-identity { grid-template-columns: minmax(0, 1fr); align-content: start; }
 }
 
-.admin-panel .disclosure > .muted, .admin-panel .admin-grafana { margin-bottom: 12px; }
-.admin-configuration { margin-top: 12px; }
-.admin-configuration .notice { margin-bottom: 8px; }
-.system-status {
-  padding-inline: var(--card-padding);
-  border: 1px solid var(--line);
-  border-radius: var(--card-radius);
-  background: var(--surface);
+.admin-panel { --width: 1040px; }
+.admin-layout {
+  display: grid;
+  align-items: start;
+  gap: clamp(16px, 3cqw, 28px);
 }
+@container (min-width: 720px) {
+  .admin-layout { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+}
+.admin-controls, .system-status { min-width: 0; }
+.system-status { border-block-start: 2px solid var(--focus); border-block-end: 1px solid var(--line); }
+.admin-controls { border-block: 1px solid var(--line); }
+.admin-controls > :first-child { border-block-start: 0; }
+.admin-controls > .disclosure > summary {
+  grid-template-columns: 21px minmax(0, 1fr) 12px;
+  min-height: 56px;
+  padding-inline: 8px;
+  margin-inline: -8px;
+  border-radius: 6px;
+}
+.admin-controls > .disclosure > summary svg { color: var(--muted); }
+.admin-controls > .disclosure[open] > summary { color: var(--focus); }
+.admin-controls > .disclosure[open] > summary svg { color: inherit; }
+.admin-controls > .disclosure[open] > summary::after { border-color: currentColor; }
+@media (hover: hover) {
+  .admin-controls > .disclosure > summary:hover { background: var(--field); }
+}
+.admin-controls > .disclosure > .muted, .admin-grafana,
+.admin-controls > .disclosure > .notice:not(:empty) { margin-bottom: 12px; }
+.admin-controls > .disclosure > :is(.admin-form, .disclosure-content) { padding-top: 8px; }
+.admin-form button { justify-self: start; }
+.admin-configuration { padding-block: 12px; border-block-start: 1px solid var(--line); }
+.admin-configuration .notice { margin-bottom: 8px; }
+.admin-controls .admin-form + .admin-form { padding-top: 12px; border-block-start: 1px solid var(--line); }
 .system-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px 44px;
@@ -555,9 +581,7 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
   align-items: center;
   gap: 6px;
   justify-self: end;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: color-mix(in srgb, currentColor 9%, transparent);
+  padding: 4px 0;
   font-size: .77rem;
   font-weight: 650;
   overflow-wrap: normal;
