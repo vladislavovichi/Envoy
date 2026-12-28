@@ -52,12 +52,13 @@ export function Availability({ slots, zone, onChange, saved, previousSlots, cale
   const [sheetOpen, setSheetOpen] = useState(false);
   const [focusDay, setFocusDay] = useState("");
   const viewport = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const add = useRef<HTMLButtonElement>(null);
   const previousArrow = useRef<HTMLButtonElement>(null);
   const nextArrow = useRef<HTMLButtonElement>(null);
-  const settle = useRef<Animation>(undefined);
+  const pendingSlide = useRef(0);
   const swipe = useRef<{ id: number; x: number; y: number; start: number; origin?: number }>(undefined);
   const suppressTap = useRef(false);
   const applied = useRef(false);
@@ -67,7 +68,6 @@ export function Availability({ slots, zone, onChange, saved, previousSlots, cale
   const previousMonday = today ? calendarDay(monday, -7) : "";
   const history = [...new Map([...previousSlots, ...slots].map(value => [value.split("/")[0], value])).values()]
     .filter(value => dateKey(value) >= previousMonday && dateKey(value) < monday);
-  const visibleSlots = offset === -1 ? history : slots;
   const addDay = days.find(day => day >= today && !slots.some(value => dateKey(value) === day))
     ?? days.find(day => day >= today);
   const last = days[6];
@@ -102,23 +102,40 @@ export function Availability({ slots, zone, onChange, saved, previousSlots, cale
     setFocusDay("");
   }, [focusDay]);
 
-  function settleWeek(from: number) {
-    settle.current?.cancel();
-    strip.current?.style.removeProperty("--week-drag");
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches || !from) return;
-    settle.current = strip.current?.animate(
-      { transform: [`translateX(${from}px)`, "translateX(0)"] },
-      { duration: 180, easing: "cubic-bezier(.2, .75, .25, 1)" },
-    );
+  useLayoutEffect(() => {
+    const week = track.current;
+    if (!week) return;
+    settleWeek(week, pendingSlide.current);
+    pendingSlide.current = 0;
+  }, [displayedWeek, zone]);
+
+  function slidePosition(week: HTMLElement) {
+    const transform = getComputedStyle(week).transform;
+    return transform === "none" ? 0 : new DOMMatrix(transform).m41;
+  }
+  function dragWeek(week: HTMLElement, position: number) {
+    week.classList.remove("week-settling");
+    week.style.setProperty("--week-drag", `${position}px`);
+  }
+  function settleWeek(week: HTMLElement, from: number) {
+    dragWeek(week, from);
+    // Apply the release position before starting the transition to zero.
+    if (from && slidePosition(week)) week.classList.add("week-settling");
+    week.style.removeProperty("--week-drag");
   }
   function moveWeek(direction: number) {
     swipe.current = undefined;
+    const week = track.current;
+    if (week) {
+      const width = week.getBoundingClientRect().width;
+      // Rebase the visible panes around the newly selected week.
+      pendingSlide.current = Math.max(-width, Math.min(width, slidePosition(week) + direction * width));
+    }
     if (strip.current?.contains(document.activeElement)) {
       (direction < 0 ? previousArrow : nextArrow).current?.focus({ preventScroll: true });
     }
     setOffset(value => value + direction);
     setSelected("");
-    settleWeek(direction * 24);
   }
   function pointerDown(event: PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary) return;
@@ -129,20 +146,19 @@ export function Availability({ slots, zone, onChange, saved, previousSlots, cale
   }
   function pointerMove(event: PointerEvent<HTMLDivElement>) {
     const gesture = swipe.current;
-    const week = strip.current;
+    const week = track.current;
     if (gesture?.id !== event.pointerId || !week) return;
     const dx = event.clientX - gesture.x;
     const dy = event.clientY - gesture.y;
     if (gesture.origin === undefined) {
       if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx)) swipe.current = undefined;
       if (!swipe.current || Math.abs(dx) <= 8) return;
-      const transform = getComputedStyle(week).transform;
-      gesture.origin = transform === "none" ? 0 : new DOMMatrix(transform).m41;
+      gesture.origin = slidePosition(week);
       suppressTap.current = true;
       event.currentTarget.setPointerCapture(event.pointerId);
-      settle.current?.cancel();
     }
-    week.style.setProperty("--week-drag", `${Math.max(-24, Math.min(24, gesture.origin + dx * .35))}px`);
+    const width = week.getBoundingClientRect().width;
+    dragWeek(week, Math.max(-width, Math.min(width, gesture.origin + dx)));
   }
   function finishSwipe(event: PointerEvent<HTMLDivElement>) {
     const gesture = swipe.current;
@@ -153,8 +169,8 @@ export function Availability({ slots, zone, onChange, saved, previousSlots, cale
     const distance = Math.abs(dx);
     if (event.type === "pointerup" && (distance >= 40 || (distance >= 20 && event.timeStamp - gesture.start < 180))) {
       moveWeek(dx < 0 ? 1 : -1);
-    } else {
-      settleWeek(parseFloat(strip.current?.style.getPropertyValue("--week-drag") ?? "") || 0);
+    } else if (track.current) {
+      settleWeek(track.current, slidePosition(track.current));
     }
   }
   function open(day: string, trigger: HTMLButtonElement) {
@@ -187,9 +203,33 @@ export function Availability({ slots, zone, onChange, saved, previousSlots, cale
       return [`${from}–${to}`];
     }) ?? [];
   }
-  const schedule = days.map(day => ({
-    day, values: visibleSlots.filter(value => dateKey(value) === day && slotLabel(value)), busy: busyHours(day),
-  }));
+  function weekSchedule(weekOffset: number) {
+    const values = weekOffset === -1 ? history : slots;
+    return days.map((_, index) => {
+      const day = calendarDay(monday, weekOffset * 7 + index);
+      return { day, values: values.filter(value => dateKey(value) === day && slotLabel(value)) };
+    });
+  }
+  const schedule = weekSchedule(offset);
+  function renderWeek(relative: -1 | 0 | 1) {
+    const preview = relative !== 0;
+    const week = offset + relative;
+    return <div key={relative} className="week-strip" ref={preview ? undefined : strip}
+      data-preview={preview ? relative : undefined} aria-hidden={preview || undefined} inert={preview}>
+      {(preview ? weekSchedule(week) : schedule).map(({ day, values }) => {
+        const label = capitalize(fullDay.format(date(day)));
+        const disabled = week < 0 || (day < today && !values.length);
+        return <Button key={day} className="week-day" data-day={preview ? undefined : day}
+          aria-label={values.length ? t("availability.date_options", { date: label, count: values.length }) : label}
+          aria-pressed={!preview && selected === day} aria-current={day === today ? "date" : undefined}
+          disabled={disabled} aria-haspopup={disabled || preview ? undefined : "dialog"}
+          onClick={preview ? undefined : event => open(day, event.currentTarget)}>
+          <span>{capitalize(weekday.format(date(day)))}</span><strong>{date(day).getUTCDate()}</strong>
+          <span className="week-dots" aria-hidden="true">{values.map((_, index) => <span key={index} />)}</span>
+        </Button>;
+      })}
+    </div>;
+  }
 
   return <section className="availability" aria-labelledby="availability-title">
     <h2 id="availability-title">{t("availability.title")}</h2>
@@ -202,17 +242,7 @@ export function Availability({ slots, zone, onChange, saved, previousSlots, cale
       onPointerUp={finishSwipe} onPointerCancel={finishSwipe}
       onLostPointerCapture={event => { if (event.target === viewport.current) finishSwipe(event); }}
       onClickCapture={event => { if (suppressTap.current && event.detail) { event.preventDefault(); event.stopPropagation(); } }}>
-      <div className="week-strip" ref={strip}>{schedule.map(({ day, values }) => {
-        const label = capitalize(fullDay.format(date(day)));
-        const disabled = offset < 0 || (day < today && !values.length);
-        return <Button key={day} className="week-day" data-day={day}
-          aria-label={values.length ? t("availability.date_options", { date: label, count: values.length }) : label}
-          aria-pressed={selected === day} aria-current={day === today ? "date" : undefined}
-          disabled={disabled} aria-haspopup={disabled ? undefined : "dialog"} onClick={event => open(day, event.currentTarget)}>
-          <span>{capitalize(weekday.format(date(day)))}</span><strong>{date(day).getUTCDate()}</strong>
-          <span className="week-dots" aria-hidden="true">{values.map((_, index) => <span key={index} />)}</span>
-        </Button>;
-      })}</div>
+      <div className="week-track" ref={track}>{renderWeek(-1)}{renderWeek(0)}{renderWeek(1)}</div>
     </div>
     <div className="availability-header">
       <h3>{!today ? t("availability.schedule") : offset === 0 ? t("availability.this_week")
@@ -221,7 +251,7 @@ export function Availability({ slots, zone, onChange, saved, previousSlots, cale
         {today ? zoneName(zone) : t("availability.select_timezone")}
       </Button>
     </div>
-    <div className="availability-list" ref={list}>{schedule.map(({ day, values, busy }) => {
+    <div className="availability-list" ref={list}>{schedule.map(({ day, values }) => {
       const label = capitalize(shortDay.format(date(day)));
       const row = <><span>{label}</span><span className="time-chips">{values.map((value, index) => {
         const conflict = blocked(value, day);
@@ -233,7 +263,7 @@ export function Availability({ slots, zone, onChange, saved, previousSlots, cale
         ? <div className="availability-row past">{row}</div>
         : <Button className="availability-row" data-day={day} aria-haspopup="dialog" onClick={event => open(day, event.currentTarget)}>
           {row}<span className="row-chevron" aria-hidden="true" />
-        </Button> : null} busy={busy} label={label} />;
+        </Button> : null} busy={busyHours(day)} label={label} />;
     })}</div>
     <Button ref={add} className="text-button add availability-add" hidden={!addDay}
       onClick={event => { if (addDay) open(addDay, event.currentTarget); }}>{t("availability.add_time")}</Button>
