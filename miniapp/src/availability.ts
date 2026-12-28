@@ -46,7 +46,7 @@ export function availability(
   viewport.append(strip);
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   let settle: Animation | undefined;
-  let swipe: { id: number; x: number; y: number; start: number; dragging: boolean } | undefined;
+  let swipe: { id: number; x: number; y: number; start: number; origin?: number } | undefined;
   let suppressTap = false;
 
   function settleWeek(from: number): void {
@@ -60,10 +60,13 @@ export function availability(
   }
 
   function moveWeek(direction: number): void {
+    swipe = undefined;
+    const restoreFocus = strip.contains(document.activeElement);
     offset += direction;
     selected = "";
     render();
     settleWeek(direction * 24);
+    if (restoreFocus) (direction < 0 ? previousWeek : nextWeek).focus({ preventScroll: true });
   }
 
   function weekButton(direction: number, label: string) {
@@ -72,31 +75,35 @@ export function availability(
     control.onclick = () => moveWeek(direction);
     return control;
   }
-  nav.append(weekButton(-1, t("availability.previous_week")), range, weekButton(1, t("availability.next_week")));
+  const previousWeek = weekButton(-1, t("availability.previous_week"));
+  const nextWeek = weekButton(1, t("availability.next_week"));
+  nav.append(previousWeek, range, nextWeek);
   viewport.addEventListener("pointerdown", event => {
     if (!event.isPrimary) return;
     suppressTap = false;
     if (event.pointerType !== "touch" || !strip.childElementCount) return;
-    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, start: event.timeStamp, dragging: false };
+    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, start: event.timeStamp };
   });
   viewport.addEventListener("pointermove", event => {
     if (swipe?.id !== event.pointerId) return;
     const dx = event.clientX - swipe.x;
     const dy = event.clientY - swipe.y;
-    if (!swipe.dragging) {
+    if (swipe.origin === undefined) {
       if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx)) swipe = undefined;
       if (!swipe || Math.abs(dx) <= 8) return;
-      swipe.dragging = true;
+      const transform = getComputedStyle(strip).transform;
+      swipe.origin = transform === "none" ? 0 : new DOMMatrix(transform).m41;
       suppressTap = true;
+      viewport.setPointerCapture(event.pointerId);
       settle?.cancel();
     }
-    strip.style.setProperty("--week-drag", `${Math.max(-24, Math.min(24, dx * .35))}px`);
+    strip.style.setProperty("--week-drag", `${Math.max(-24, Math.min(24, swipe.origin + dx * .35))}px`);
   });
   function finishSwipe(event: PointerEvent): void {
     if (swipe?.id !== event.pointerId) return;
-    const { dragging, x, start } = swipe;
+    const { origin, x, start } = swipe;
     swipe = undefined;
-    if (!dragging) return;
+    if (origin === undefined) return;
     const dx = event.clientX - x;
     const distance = Math.abs(dx);
     if (event.type === "pointerup" && (distance >= 40 || (distance >= 20 && event.timeStamp - start < 180))) {
@@ -107,6 +114,9 @@ export function availability(
   }
   viewport.addEventListener("pointerup", finishSwipe);
   viewport.addEventListener("pointercancel", finishSwipe);
+  viewport.addEventListener("lostpointercapture", event => {
+    if (event.target === viewport) finishSwipe(event);
+  });
   viewport.addEventListener("click", event => {
     if (!suppressTap || !event.detail) return;
     event.preventDefault();
@@ -402,7 +412,7 @@ export function availability(
       onChange();
     };
 
-    body.append(close, heading, element("p", zoneName(zone), { class: "muted", id: "day-sheet-zone" }), fields, more, error);
+    body.append(heading, close, element("p", zoneName(zone), { class: "muted", id: "day-sheet-zone" }), fields, more, error);
     footer.append(apply);
     form.append(body, footer);
     dialog.replaceChildren(form);
@@ -413,7 +423,7 @@ export function availability(
       (applied ? (target && !target.hidden ? target : cell ?? nav.querySelector("button")) : trigger)?.focus({ preventScroll: true });
     }, { once: true });
     dialog.showModal();
-    heading.focus();
+    heading.focus({ preventScroll: true });
   }
 
   dialog.onclick = event => {

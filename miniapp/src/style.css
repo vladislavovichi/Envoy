@@ -51,7 +51,7 @@ body { overflow-wrap: anywhere; }
 h1 { font-size: clamp(1.85rem, 7.5vw, 3.25rem); line-height: 1.1; letter-spacing: -.045em; font-weight: 750; }
 h2, h3 { font-size: 1.12rem; letter-spacing: -.025em; font-weight: 680; }
 input, textarea, select, button { font: inherit; }
-:where(input, textarea, select, button, summary, a):focus-visible {
+:where(input, textarea, select, button, summary, a, .day-sheet-body h2):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -286,23 +286,23 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .meeting-confirmation {
+  :is(.meeting-confirmation, .day-sheet) {
     opacity: 0;
     transform: translateY(20px);
     transition: opacity var(--interaction-duration), transform var(--interaction-duration) var(--interaction-ease);
     transition: opacity var(--interaction-duration), transform var(--interaction-duration) var(--interaction-ease),
       display var(--interaction-duration) allow-discrete, overlay var(--interaction-duration) allow-discrete;
   }
-  .meeting-confirmation[open] { opacity: 1; transform: none; }
-  .meeting-confirmation::backdrop {
+  :is(.meeting-confirmation, .day-sheet)[open] { opacity: 1; transform: none; }
+  :is(.meeting-confirmation, .day-sheet)::backdrop {
     opacity: 0;
     transition: opacity var(--interaction-duration), display var(--interaction-duration) allow-discrete,
       overlay var(--interaction-duration) allow-discrete;
   }
-  .meeting-confirmation[open]::backdrop { opacity: 1; }
+  :is(.meeting-confirmation, .day-sheet)[open]::backdrop { opacity: 1; }
   @starting-style {
-    .meeting-confirmation[open] { opacity: 0; transform: translateY(20px); }
-    .meeting-confirmation[open]::backdrop { opacity: 0; }
+    :is(.meeting-confirmation, .day-sheet)[open] { opacity: 0; transform: translateY(20px); }
+    :is(.meeting-confirmation, .day-sheet)[open]::backdrop { opacity: 0; }
   }
 }
 .dialog-content { max-height: calc(var(--dialog-height) - 2px); overflow: auto; overscroll-behavior: contain; padding: var(--card-padding); }
@@ -695,7 +695,7 @@ html:has(.day-sheet[open]) { overflow: hidden; }
   border-radius: 4px;
   background: var(--line);
 }
-.day-sheet-body h2 { font-size: clamp(1.19rem, 5.2vw, 1.55rem); padding-right: 36px; font-weight: 750; line-height: 1.2; }
+.day-sheet-body h2 { width: fit-content; max-width: calc(100% - 44px); font-size: clamp(1.19rem, 5.2vw, 1.55rem); font-weight: 750; line-height: 1.2; }
 .day-sheet-body > .muted { margin-top: 4px; }
 .day-close { position: absolute; top: 17px; right: 7px; }
 .day-fields { display: grid; gap: 12px; margin-block: 16px 12px; }
