@@ -1,13 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Admin } from "./admin";
 import { ApiClient, ApiError } from "./api";
 import { CalendarSettings } from "./calendar";
 import { OwnerKey } from "./crypto";
 import { DraftStore } from "./draft";
-import { playGlint } from "./dom";
 import { locale, t } from "./locale";
-import { MeetingQuickAdd, Meetings } from "./meetings";
+import { Meetings } from "./meetings";
 import { Profile } from "./profile";
 import { Terms } from "./terms";
 import { stores, webApp, type TelegramWebApp } from "./telegram";
@@ -51,7 +50,6 @@ function Shell({ api, telegram }: { api: ApiClient; telegram: TelegramWebApp }) 
   const scroll = useRef<Partial<Record<View, number>>>({});
   const shell = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
-  const openingEditor = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   function scroller() {
     return viewport.current && getComputedStyle(viewport.current).overflowY === "auto" ? viewport.current : shell.current;
@@ -88,7 +86,6 @@ function Shell({ api, telegram }: { api: ApiClient; telegram: TelegramWebApp }) 
     document.addEventListener("visibilitychange", visible);
     return () => {
       revision.current++;
-      clearTimeout(openingEditor.current);
       document.removeEventListener("visibilitychange", visible);
     };
   }, [api]);
@@ -99,36 +96,24 @@ function Shell({ api, telegram }: { api: ApiClient; telegram: TelegramWebApp }) 
     if (tab) document.title = `Envoy · ${t(view === "editor" ? "app.editor_title" : tab[1])}`;
   }, [view]);
 
-  function edit() {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) select("editor", true);
-    else if (openingEditor.current === undefined) {
-      openingEditor.current = setTimeout(() => {
-        openingEditor.current = undefined;
-        if (currentView.current === "meetings") select("editor", true);
-      }, 240);
-    }
-  }
-  function glint(event: MouseEvent) {
-    const surface = (event.target as Element).closest<HTMLElement>(".glass-button");
-    if (surface) playGlint(surface);
-  }
-
-  return <div className="app-shell" ref={shell} onClick={glint}>
-    <nav className="app-tabs" aria-label={t("app.navigation")}>
-      {tabs.filter(([key]) => key !== "admin" || admin).map(([key, label, icon]) =>
-        <Button key={key} className="text-button" aria-pressed={view === key} onClick={() => select(key)}>
-          <Icon name={icon} />{t(label)}
-        </Button>)}
-    </nav>
+  return <div className="app-shell" ref={shell}>
+    <div className="app-rail">
+      <div className="app-wordmark"><Icon name="route" size={27} />Envoy</div>
+      <nav className="app-tabs" aria-label={t("app.navigation")}>
+        {tabs.filter(([key]) => key !== "admin" || admin).map(([key, label, icon]) =>
+          <Button key={key} className="text-button" aria-pressed={view === key} onClick={() => select(key)}>
+            <Icon name={icon} />{t(label)}
+          </Button>)}
+      </nav>
+    </div>
     <div className="app-views" ref={viewport}>
-      <Meetings api={api} edit={edit} active={view === "meetings"} />
+      <Meetings api={api} edit={() => select("editor", true)} active={view === "meetings"} />
       {editorOpened && <Terms api={api} ownerKey={session.ownerKey} drafts={session.drafts} draftStorageAvailable={session.device.available}
         active={view === "editor"} focusHeading={focusHeading} />}
       <Profile api={api} user={telegram.initDataUnsafe?.user} active={view === "profile"} />
       {admin && <Admin api={api} active={view === "admin"} accessLost={accessLost}
         secure={session.secure} device={session.device} drafts={session.drafts} />}
     </div>
-    <MeetingQuickAdd edit={edit} hidden={view !== "meetings"} />
   </div>;
 }
 

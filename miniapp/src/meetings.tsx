@@ -8,11 +8,6 @@ import { Button, Icon, Modal } from "./ui";
 
 export { filterMeetings, meetingTimes } from "./meeting-dates";
 
-export function MeetingQuickAdd({ edit, hidden }: { edit: () => void; hidden: boolean }) {
-  return <Button className="primary glass-button agenda-quick-add" hidden={hidden}
-    aria-label={t("meetings.set_meeting_terms")} onClick={edit}><Icon name="plus" size={28} /></Button>;
-}
-
 export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => void; active: boolean }) {
   const [agenda, setAgenda] = useState<{ events: Meeting[]; zone: string }>();
   const [week, setWeek] = useState<Week>("all");
@@ -127,8 +122,8 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
         <Button ref={refresh} aria-label={t("meetings.refresh")} disabled={loading || writes > 0} onClick={() => void load()}>
           <Icon name="refresh" size={19} />
         </Button>
-        <Button className="primary glass-button agenda-add" aria-label={t("meetings.set_meeting_terms")} onClick={edit}>
-          {t("meetings.set_terms")}
+        <Button className="primary agenda-add" aria-label={t("meetings.set_meeting_terms")} onClick={edit}>
+          <Icon name="plus" size={21} /><span>{t("meetings.set_terms")}</span>
         </Button>
       </div>
       <p className="muted" role="status">{status}</p>

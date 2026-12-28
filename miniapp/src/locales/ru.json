@@ -310,6 +310,7 @@
   "editor.required_place": "Укажите место встречи.",
   "editor.rounds": "Лимит раундов",
   "editor.rounds_hint": "Сколько раундов предложений может провести Envoy.",
+  "editor.rules": "Правила согласования",
   "editor.score": "Минимальная оценка",
   "editor.score_hint": "От 0 до 1. Чем выше, тем строже отбор.",
   "editor.timezone_error": "Выберите часовой пояс из списка.",

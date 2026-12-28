@@ -1,6 +1,5 @@
-import { Fragment, useRef, useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import type { Meeting } from "./api";
-import { playGlint } from "./dom";
 import type { iconPaths } from "./icons";
 import { Icon } from "./ui";
 import { t } from "./locale";
@@ -47,10 +46,10 @@ interface MeetingCardProps {
 
 function MeetingCard({ event, zone, now, featured, cancel, reminderStatus, toggleReminder }: MeetingCardProps) {
   const [expanded, setExpanded] = useState(false);
-  const surface = useRef<HTMLElement>(null);
   const title = event.title || event.place || t("meetings.default_title");
   const Heading = featured ? "h2" : "h3";
   const start = <time dateTime={event.start}>{time(event.start, zone)}</time>;
+  const [dateContext, exactDate] = dateLabel(event.start, zone, now);
   const duration = event.end ? t("meetings.duration", {
     minutes: Math.round((Date.parse(event.end) - Date.parse(event.start)) / 60000),
   }) : "";
@@ -65,12 +64,16 @@ function MeetingCard({ event, zone, now, featured, cancel, reminderStatus, toggl
     : t(event.reminder_available ? "meetings.reminder_off" : "meetings.no_reminder");
 
   return (
-    <article ref={surface} className={featured ? "hero" : "meeting-card"}>
+    <article className={featured ? "hero" : "meeting-card"}>
       <div className="meeting-row">
+        {featured && <div className="hero-stamp">
+          <div className="hero-date"><span>{dateContext}</span><span>{exactDate}</span></div>
+          {start}
+        </div>}
         <div className="meeting-copy">
-          {featured && <><p className="hero-date">{dateLabel(event.start, zone, now).join(", ")}</p>{start}</>}
           <Heading>{title}</Heading>
           <p className="meeting-meta">{!featured && start}{duration && <span>{duration}</span>}</p>
+          {featured && event.title && event.place && <p className="hero-place"><Icon name="pin" size={15} />{event.place}</p>}
         </div>
         <div className="meeting-controls">
           <button type="button" className="meeting-control meeting-bell" disabled={busy || !event.reminder_available}
@@ -80,10 +83,7 @@ function MeetingCard({ event, zone, now, featured, cancel, reminderStatus, toggl
           </button>
           <button type="button" className="meeting-control meeting-expand" aria-controls={detailId}
             aria-label={t("meetings.details", { title })} aria-expanded={expanded}
-            onClick={() => {
-              setExpanded(!expanded);
-              if (!expanded && surface.current) playGlint(surface.current);
-            }}>
+            onClick={() => setExpanded(!expanded)}>
             <Icon name="chevron" size={20} />
           </button>
         </div>
@@ -131,7 +131,7 @@ interface MeetingAgendaProps {
 export function MeetingAgenda({ events, zone, now, cancel, setReminder }: MeetingAgendaProps) {
   const [reminders, setReminders] = useState<Map<string, ReminderStatus>>(() => new Map());
   const [first, ...rest] = events;
-  if (!first) return <p className="notice agenda-empty">{t("meetings.empty")}</p>;
+  if (!first) return <p className="agenda-empty"><Icon name="calendar" size={28} />{t("meetings.empty")}</p>;
 
   async function toggleReminder(event: Meeting): Promise<void> {
     setReminders(previous => new Map(previous).set(event.id, "pending"));

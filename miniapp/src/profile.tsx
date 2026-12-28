@@ -35,39 +35,43 @@ export function Profile({ api, user, active }: {
 
   return <section className="content profile-panel" hidden={!active}>
     <h1 className="page-header">{t("app.profile")}</h1>
-    <div className="profile-identity">
-      <span className="profile-avatar" aria-hidden="true">{initials || <Icon name="person" size={24} />}</span>
-      <div><h2>{name || t("common.telegram_user")}</h2>{user?.username && <p className="muted">@{user.username}</p>}</div>
+    <div className="profile-layout">
+      <div className="profile-identity">
+        <span className="profile-avatar" aria-hidden="true">{initials || <Icon name="person" size={24} />}</span>
+        <div><h2>{name || t("common.telegram_user")}</h2>{user?.username && <p className="muted">@{user.username}</p>}</div>
+      </div>
+      <div className="profile-menu">
+        <Disclosure title={<><Icon name="route" />{t("app.business_title")}</>}>
+          <div className="disclosure-content">
+            <p>{t("app.business_setup")}</p>
+            <p>{interpolate("app.business_steps", {
+              manage: <strong>{t("app.business_manage")}</strong>,
+              start: <strong>{t("app.business_start")}</strong>,
+              stop: <strong>{t("app.business_stop")}</strong>,
+            }).map((part, index) => <Fragment key={index}>{part}</Fragment>)}</p>
+            <p>{interpolate("app.quick_commands", { start: <code>/envoy</code>, stop: <code>/stop</code> })
+              .map((part, index) => <Fragment key={index}>{part}</Fragment>)}</p>
+          </div>
+        </Disclosure>
+        <Disclosure title={<><Icon name="shield" />{t("app.subscription")}</>} onToggle={event => {
+          if (!event.currentTarget.open || subscriptionOpened) return;
+          setSubscriptionOpened(true);
+          void loadSubscription();
+        }}>
+          <div className="disclosure-content">
+            <p role="status">{status}</p>
+            {payable && <Button className="primary" disabled={loading} onClick={() => void loadSubscription(true)}>
+              {t("app.test_payment_amount", { price: state.price })}
+            </Button>}
+            <Button hidden={!error || Boolean(payable)} onClick={() => void loadSubscription()}>{t("common.retry")}</Button>
+          </div>
+        </Disclosure>
+        <Disclosure title={<><Icon name="calendar" />{t("common.calendar")}</>} onToggle={event => {
+          if (event.currentTarget.open) setCalendarOpened(true);
+        }}>
+          <div className="disclosure-content">{calendarOpened && <CalendarSettings api={api} />}</div>
+        </Disclosure>
+      </div>
     </div>
-    <Disclosure title={t("app.business_title")}>
-      <div className="disclosure-content">
-        <p>{t("app.business_setup")}</p>
-        <p>{interpolate("app.business_steps", {
-          manage: <strong>{t("app.business_manage")}</strong>,
-          start: <strong>{t("app.business_start")}</strong>,
-          stop: <strong>{t("app.business_stop")}</strong>,
-        }).map((part, index) => <Fragment key={index}>{part}</Fragment>)}</p>
-        <p>{interpolate("app.quick_commands", { start: <code>/envoy</code>, stop: <code>/stop</code> })
-          .map((part, index) => <Fragment key={index}>{part}</Fragment>)}</p>
-      </div>
-    </Disclosure>
-    <Disclosure title={t("app.subscription")} onToggle={event => {
-      if (!event.currentTarget.open || subscriptionOpened) return;
-      setSubscriptionOpened(true);
-      void loadSubscription();
-    }}>
-      <div className="disclosure-content">
-        <p role="status">{status}</p>
-        {payable && <Button className="primary" disabled={loading} onClick={() => void loadSubscription(true)}>
-          {t("app.test_payment_amount", { price: state.price })}
-        </Button>}
-        <Button hidden={!error || Boolean(payable)} onClick={() => void loadSubscription()}>{t("common.retry")}</Button>
-      </div>
-    </Disclosure>
-    <Disclosure title={t("common.calendar")} onToggle={event => {
-      if (event.currentTarget.open) setCalendarOpened(true);
-    }}>
-      <div className="disclosure-content">{calendarOpened && <CalendarSettings api={api} />}</div>
-    </Disclosure>
   </section>;
 }

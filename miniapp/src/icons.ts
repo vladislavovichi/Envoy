@@ -10,4 +10,5 @@ export const iconPaths = {
   shield: 'M12 2l9 4v6q0 6-9 10Q3 18 3 12V6zM8 12l3 3 5-6',
   refresh: 'M20 11a8 8 0 1 0-2 7M20 4v7h-7',
   chevron: 'm6 9 6 6 6-6',
+  route: 'M7 17h5a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h5 M19 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM7 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
 };

@@ -63,6 +63,7 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
       const respond = (json, status = 200) => route.fulfill({ json, status });
       switch (path) {
         case "/miniapp/admin/status": return respond({}, 403);
+        case "/miniapp/meetings": return respond({ timezone: "Europe/Moscow", meetings: [] });
         case "/miniapp/profile/calendar": return respond({ connected: true, checked_at: "2026-12-21T06:00:00Z", blocked_slots: 1, complete: true, busy_intervals: [["2026-12-22T07:15:00Z", "2026-12-22T07:45:00Z"]] });
         case "/miniapp/meeting-preferences": return respond(preferences);
         case "/miniapp/mandates/active": return respond({
@@ -89,9 +90,12 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     });
 
     const url = `http://127.0.0.1:${server.httpServer.address().port}/?view=editor`;
-    await page.goto(url);
+    await page.goto(new URL("/", url).href);
+    await page.getByRole("button", { name: "Задать условия встречи" }).tap();
     const copy = page.getByRole("button", { name: "Перенести на эту неделю" });
     await page.getByText("Нет действующих условий", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("heading", { name: "Условия встречи" })
+      .evaluate(node => node === document.activeElement), true);
     assert.equal(await copy.isVisible(), false);
     const previousWeek = page.getByRole("button", { name: "Предыдущая неделя" });
     const nextWeek = page.getByRole("button", { name: "Следующая неделя" });
@@ -234,7 +238,7 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     assert.deepEqual(publish.params.body.issues[0].ends, ["2026-12-22T11:00:00+03:00", null]);
     assert.equal(signature, vectors.ed25519.signature);
 
-    await page.reload();
+    await page.goto(url);
 
     await page.getByText("Действующие условия", { exact: true }).click();
     await page.locator(".active-details").getByText(/Версия 5/).waitFor();
