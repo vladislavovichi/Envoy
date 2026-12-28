@@ -1,7 +1,8 @@
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import type { Meeting } from "./api";
 import { playGlint } from "./dom";
-import { iconPaths } from "./icons";
+import type { iconPaths } from "./icons";
+import { Icon } from "./ui";
 import { t } from "./locale";
 import { day, dateLabel, meetingTimes, time } from "./meeting-dates";
 import { dayChoices } from "./schedule";
@@ -11,15 +12,6 @@ type IconName = keyof typeof iconPaths;
 type Feedback = { text: string; error: boolean };
 type ReminderStatus = Feedback | "pending";
 type CancelMeeting = (event: Meeting, opener: HTMLButtonElement) => void;
-
-function Icon({ name, size }: { name: IconName; size: number }) {
-  return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
-      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={iconPaths[name]} />
-    </svg>
-  );
-}
 
 function Fact({ label, symbol, children }: { label: string; symbol: IconName; children: ReactNode }) {
   return (
