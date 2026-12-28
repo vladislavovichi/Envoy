@@ -1,155 +1,81 @@
-import { createRoot } from "react-dom/client";
+import { useEffect, useRef, useState } from "react";
 import { InvalidApiResponse } from "./api-validation";
 import { t } from "./locale";
 import { ApiError, type ApiClient, type Meeting } from "./api";
 import { day, filterMeetings, meetingTimes, type Week } from "./meeting-dates";
 import { MeetingAgenda } from "./meeting-agenda";
-import { icon } from "./icons";
-import { button, element } from "./dom";
+import { Button, Icon, Modal } from "./ui";
 
 export { filterMeetings, meetingTimes } from "./meeting-dates";
 
-export function meetingsPanel(api: ApiClient, edit: () => void) {
-  const panel = element("section", undefined, { class: "content meetings-panel" });
-  const refresh = button("", "secondary");
-  refresh.setAttribute("aria-label", t("meetings.refresh"));
-  refresh.append(icon("refresh", 19));
-  const header = element("div", undefined, { class: "agenda-title" });
-  const actions = element("div", undefined, { class: "agenda-actions" });
-  const add = button(t("meetings.set_terms"), "primary glass-button agenda-add");
-  add.setAttribute("aria-label", t("meetings.set_meeting_terms"));
-  add.onclick = openEditor;
-  const quickAdd = button("", "primary glass-button agenda-quick-add");
-  quickAdd.append(icon("plus", 28));
-  quickAdd.setAttribute("aria-label", t("meetings.set_meeting_terms"));
-  quickAdd.onclick = openEditor;
-  const status = element("p", undefined, { class: "muted", role: "status" });
-  actions.append(refresh, add);
-  header.append(element("h1", t("meetings.title")), actions, status);
-  const body = element("div", undefined, { class: "agenda-layout" });
-  const agenda = createRoot(body);
-  const dialog = element("dialog", undefined, {
-    class: "confirmation meeting-confirmation",
-    "aria-labelledby": "meeting-cancel-title",
-    "aria-describedby": "meeting-cancel-details meeting-cancel-body",
-  });
-  const dialogContent = element("div", undefined, { class: "dialog-content" });
-  const details = element("p", undefined, { id: "meeting-cancel-details" });
-  const dialogError = element("p", undefined, { class: "feedback error", role: "alert" });
-  const dialogActions = element("div", undefined, { class: "actions dialog-actions" });
-  const keep = button(t("meetings.keep"));
-  keep.autofocus = true;
-  const confirm = button(t("meetings.cancel"), "secondary error");
-  dialogActions.append(keep, confirm);
-  dialogContent.append(
-    element("h2", t("meetings.cancel_title"), { id: "meeting-cancel-title" }),
-    details,
-    element("p", t("meetings.cancel_body"), { id: "meeting-cancel-body" }),
-    dialogError,
-    dialogActions,
-  );
-  dialog.append(dialogContent);
-  panel.append(header, body, dialog);
-  let revision = 0;
-  let writes = 0;
-  let week: Week = "all";
-  let events: Meeting[] = [];
-  let zone = "UTC";
-  let openingEditor = false;
-  let cancelOpener: HTMLButtonElement | undefined;
+export function MeetingQuickAdd({ edit, hidden }: { edit: () => void; hidden: boolean }) {
+  return <Button className="primary glass-button agenda-quick-add" hidden={hidden}
+    aria-label={t("meetings.set_meeting_terms")} onClick={edit}><Icon name="plus" size={28} /></Button>;
+}
 
-  function openEditor(): void {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      edit();
-    } else if (!openingEditor) {
-      openingEditor = true;
-      window.setTimeout(() => {
-        openingEditor = false;
-        if (!panel.hidden) edit();
-      }, 240);
+export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => void; active: boolean }) {
+  const [agenda, setAgenda] = useState<{ events: Meeting[]; zone: string }>();
+  const [week, setWeek] = useState<Week>("all");
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [writes, setWrites] = useState(0);
+  const [pending, setPending] = useState<Meeting>();
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState("");
+  const revision = useRef(0);
+  const refresh = useRef<HTMLButtonElement>(null);
+  const confirm = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const events = agenda?.events ?? [];
+  const zone = agenda?.zone ?? "UTC";
+  const now = new Date();
+  const status = message || (agenda ? t("meetings.count", { count: events.length, timezone: zone }) : "");
+
+  async function load() {
+    if (writes || cancelOpen) return;
+    const current = ++revision.current;
+    setLoading(true);
+    setMessage(t("meetings.loading"));
+    try {
+      const { meetings, timezone } = await api.meetings();
+      if (current !== revision.current) return;
+      setAgenda({ events: meetings, zone: timezone });
+      setMessage("");
+    } catch (error) {
+      if (current !== revision.current) return;
+      const code = error instanceof ApiError ? error.status : null;
+      if (code === 401 || code === 403) setAgenda(undefined);
+      setMessage(code === 401 ? t("meetings.reopen") : code === 403 ? t("meetings.access_required")
+        : error instanceof InvalidApiResponse ? error.message
+        : agenda ? t("meetings.refresh_error") : t("meetings.load_error"));
+    } finally {
+      if (current === revision.current) setLoading(false);
     }
   }
 
-  function showCount(): void {
-    status.textContent = t("meetings.count", { count: events.length, timezone: zone });
-  }
+  const reload = useRef(load);
+  reload.current = load;
+  useEffect(() => {
+    if (!active) return;
+    void reload.current();
+    const visible = () => { if (!document.hidden) void reload.current(); };
+    document.addEventListener("visibilitychange", visible);
+    return () => document.removeEventListener("visibilitychange", visible);
+  }, [active]);
 
   async function mutate<T>(action: () => Promise<T>): Promise<T> {
-    revision++;
-    writes++;
-    refresh.disabled = true;
-    try {
-      return await action();
-    } finally {
-      showCount();
-      refresh.disabled = --writes > 0;
+    revision.current++;
+    setLoading(false);
+    setWrites(count => count + 1);
+    try { return await action(); }
+    finally {
+      setWrites(count => count - 1);
+      setMessage("");
     }
   }
 
-  keep.onclick = () => dialog.close();
-  dialog.oncancel = event => {
-    if (confirm.disabled) event.preventDefault();
-  };
-  dialog.onclose = () => {
-    if (dialog.open) return;
-    if (cancelOpener?.isConnected) cancelOpener.focus({ preventScroll: true });
-    cancelOpener = undefined;
-  };
-
-  function confirmCancellation(event: Meeting, opener: HTMLButtonElement): void {
-    cancelOpener = opener;
-    const name = event.title || event.place || t("meetings.default_title");
-    details.replaceChildren(
-      element("strong", name),
-      element("br"),
-      `${day(event.start, zone)} · ${meetingTimes(event.start, event.end, zone)}`,
-    );
-    dialogError.textContent = "";
-    confirm.onclick = async () => {
-      keep.disabled = confirm.disabled = true;
-      dialogError.textContent = "";
-      let message = t("meetings.cancelled");
-      try {
-        await mutate(() => api.cancelMeeting(event.id));
-      } catch (error) {
-        if (!(error instanceof ApiError && error.status === 404)) {
-          dialogError.textContent = t("meetings.cancel_error");
-          return;
-        }
-        message = t("meetings.missing");
-      } finally {
-        keep.disabled = confirm.disabled = false;
-        if (dialogError.textContent) confirm.focus();
-      }
-      cancelOpener = undefined;
-      dialog.close();
-      events = events.filter(meeting => meeting.id !== event.id);
-      render();
-      status.textContent = t("meetings.remaining", { message, count: events.length });
-      refresh.focus({ preventScroll: true });
-    };
-    dialog.showModal();
-  }
-
-  const filters = element("div", undefined, { class: "week-filter", role: "group", "aria-label": t("meetings.period") });
-  const filterButtons = new Map<Week, HTMLButtonElement>();
-  for (const [key, label] of [["all", t("meetings.all")], ["this", t("meetings.this_week")], ["next", t("meetings.next_week")]] as const) {
-    const tab = button(label, "text-button");
-    tab.setAttribute("aria-pressed", String(key === week));
-    tab.onclick = () => {
-      if (week === key) return;
-      filterButtons.get(week)?.setAttribute("aria-pressed", "false");
-      week = key;
-      tab.setAttribute("aria-pressed", "true");
-      render();
-    };
-    filterButtons.set(key, tab);
-    filters.append(tab);
-  }
-  filters.hidden = true;
-  header.after(filters);
-
-  async function setReminder(event: Meeting): Promise<{ text: string; error: boolean }> {
+  async function setReminder(event: Meeting) {
     let changes: Partial<Meeting>;
     let feedback: { text: string; error: boolean };
     try {
@@ -163,63 +89,75 @@ export function meetingsPanel(api: ApiClient, edit: () => void) {
       changes = { reminder: null, reminder_available: false };
       feedback = { text: t("meetings.reminder_unavailable"), error: true };
     }
-    events = events.map(meeting => meeting.id === event.id ? { ...meeting, ...changes } : meeting);
-    render();
+    setAgenda(current => current && { ...current, events: current.events.map(meeting =>
+      meeting.id === event.id ? { ...meeting, ...changes } : meeting) });
     return feedback;
   }
 
-  function render(): void {
-    const now = new Date();
-    filters.hidden = false;
-    agenda.render(
-      <MeetingAgenda
-        events={filterMeetings(events, zone, week, now)}
-        zone={zone}
-        now={now}
-        cancel={confirmCancellation}
-        setReminder={setReminder}
-      />,
-    );
-  }
-
-  async function load(): Promise<void> {
-    if (writes || dialog.open) return;
-    const current = ++revision;
-    refresh.disabled = true;
-    status.textContent = t("meetings.loading");
+  async function cancel(event: Meeting) {
+    setCancelling(true);
+    setCancelError("");
+    let result = t("meetings.cancelled");
     try {
-      const { meetings, timezone } = await api.meetings();
-      if (current !== revision) return;
-      events = meetings;
-      zone = timezone;
-      showCount();
-      render();
+      await mutate(() => api.cancelMeeting(event.id));
     } catch (error) {
-      if (current !== revision) return;
-      const statusCode = error instanceof ApiError ? error.status : null;
-      if (statusCode === 401 || statusCode === 403) {
-        filters.hidden = true;
-        agenda.render(null);
+      if (!(error instanceof ApiError && error.status === 404)) {
+        setCancelError(t("meetings.cancel_error"));
+        requestAnimationFrame(() => confirm.current?.focus());
+        return;
       }
-      if (statusCode === 401) {
-        status.textContent = t("meetings.reopen");
-      } else if (statusCode === 403) {
-        status.textContent = t("meetings.access_required");
-      } else if (error instanceof InvalidApiResponse) {
-        status.textContent = error.message;
-      } else {
-        status.textContent = !filters.hidden
-          ? t("meetings.refresh_error")
-          : t("meetings.load_error");
-      }
+      result = t("meetings.missing");
     } finally {
-      if (current === revision) refresh.disabled = false;
+      setCancelling(false);
     }
+    const remaining = events.filter(meeting => meeting.id !== event.id);
+    opener.current = null;
+    setCancelOpen(false);
+    setAgenda(current => current && { ...current, events: current.events.filter(meeting => meeting.id !== event.id) });
+    setMessage(t("meetings.remaining", { message: result, count: remaining.length }));
   }
 
-  refresh.onclick = () => void load();
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && !panel.hidden) void load();
-  });
-  return { panel, quickAdd, load };
+  return <section className="content meetings-panel" hidden={!active}>
+    <div className="agenda-title">
+      <h1>{t("meetings.title")}</h1>
+      <div className="agenda-actions">
+        <Button ref={refresh} aria-label={t("meetings.refresh")} disabled={loading || writes > 0} onClick={() => void load()}>
+          <Icon name="refresh" size={19} />
+        </Button>
+        <Button className="primary glass-button agenda-add" aria-label={t("meetings.set_meeting_terms")} onClick={edit}>
+          {t("meetings.set_terms")}
+        </Button>
+      </div>
+      <p className="muted" role="status">{status}</p>
+    </div>
+    <div className="week-filter" role="group" aria-label={t("meetings.period")} hidden={!agenda}>
+      {([["all", "meetings.all"], ["this", "meetings.this_week"], ["next", "meetings.next_week"]] as const).map(([key, label]) =>
+        <Button key={key} className="text-button" aria-pressed={week === key} onClick={() => setWeek(key)}>{t(label)}</Button>)}
+    </div>
+    <div className="agenda-layout">{agenda && <MeetingAgenda
+      events={filterMeetings(events, zone, week, now)} zone={zone} now={now} setReminder={setReminder}
+      cancel={(event, trigger) => { opener.current = trigger; setCancelError(""); setPending(event); setCancelOpen(true); }} />}</div>
+    <Modal open={cancelOpen} busy={cancelling} focus="[data-keep]" onClose={() => {
+      setCancelOpen(false);
+      (opener.current ?? refresh.current)?.focus({ preventScroll: true });
+      opener.current = null;
+    }} className="confirmation meeting-confirmation" aria-labelledby="meeting-cancel-title"
+      aria-describedby="meeting-cancel-details meeting-cancel-body">
+      <div className="dialog-content">
+        <h2 id="meeting-cancel-title">{t("meetings.cancel_title")}</h2>
+        <p id="meeting-cancel-details">{pending && <>
+          <strong>{pending.title || pending.place || t("meetings.default_title")}</strong><br />
+          {`${day(pending.start, zone)} · ${meetingTimes(pending.start, pending.end, zone)}`}
+        </>}</p>
+        <p id="meeting-cancel-body">{t("meetings.cancel_body")}</p>
+        <p className="feedback error" role="alert">{cancelError}</p>
+        <div className="actions dialog-actions">
+          <Button data-keep disabled={cancelling} onClick={() => setCancelOpen(false)}>{t("meetings.keep")}</Button>
+          <Button ref={confirm} className="secondary error" disabled={cancelling} onClick={() => pending && void cancel(pending)}>
+            {t("meetings.cancel")}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  </section>;
 }

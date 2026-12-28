@@ -11,17 +11,3 @@ export const iconPaths = {
   refresh: 'M20 11a8 8 0 1 0-2 7M20 4v7h-7',
   chevron: 'm6 9 6 6 6-6',
 };
-
-export function icon(name: keyof typeof iconPaths, size = 21): SVGSVGElement {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  const path = document.createElementNS(ns, "path");
-  path.setAttribute("d", iconPaths[name]);
-  for (const [key, value] of Object.entries({
-    viewBox: "0 0 24 24", width: String(size), height: String(size), fill: "none",
-    stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round",
-    "stroke-linejoin": "round", "aria-hidden": "true",
-  })) svg.setAttribute(key, value);
-  svg.append(path);
-  return svg;
-}

@@ -1,0 +1,179 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { dateLocale, t } from "./locale";
+import { ApiError, type ApiClient, type CalendarStatus } from "./api";
+import { Button, Field, Icon } from "./ui";
+
+const errors: Record<string, string> = {
+  subscription_required: t("calendar.subscription_required"),
+  invalid_calendar: t("calendar.invalid_credentials"),
+  calendar_unavailable: t("calendar.unavailable"),
+  calendar_not_connected: t("calendar.removed"),
+};
+
+const changes = new EventTarget();
+function publish(calendar: CalendarStatus): void {
+  changes.dispatchEvent(new CustomEvent("calendar", { detail: calendar }));
+}
+function useCalendar(onPublish: () => void) {
+  const [calendar, setCalendar] = useState<CalendarStatus>();
+  const callback = useRef(onPublish);
+  callback.current = onPublish;
+  useEffect(() => {
+    const receive = (event: Event) => {
+      setCalendar((event as CustomEvent<CalendarStatus>).detail);
+      callback.current();
+    };
+    changes.addEventListener("calendar", receive);
+    return () => changes.removeEventListener("calendar", receive);
+  }, []);
+  return [calendar, setCalendar] as const;
+}
+
+function summary(calendar: CalendarStatus): string {
+  if (!calendar.connected) return calendar.configured ? t("calendar.paused") : t("calendar.disconnected");
+  if (!calendar.checked_at) return t("calendar.connected");
+  const time = new Date(calendar.checked_at).toLocaleString(dateLocale, { dateStyle: "short", timeStyle: "short" });
+  return t("calendar.refreshed", { time });
+}
+
+function BusyIntervals({ calendar }: { calendar: CalendarStatus }) {
+  const intervals = calendar.busy_intervals ?? [];
+  const format = new Intl.DateTimeFormat(dateLocale, { dateStyle: "medium", timeStyle: "short" });
+  return <div className="calendar-busy">
+    <h3>{t("calendar.busy_title")}</h3>
+    {!!calendar.blocked_slots && <p className="calendar-conflicts">{t("calendar.blocked_count", { count: calendar.blocked_slots })}</p>}
+    {!calendar.complete && <p className="muted">{t("calendar.partial")}</p>}
+    {intervals.length ? <ul className="calendar-busy-list">{intervals.map(([start, end], index) =>
+      <li key={index}>{format.formatRange(new Date(start), new Date(end))}</li>)}</ul>
+      : <p className="muted">{t(calendar.complete ? "calendar.no_busy" : "calendar.no_conflicts")}</p>}
+  </div>;
+}
+
+async function synchronize(api: ApiClient): Promise<void> {
+  try { publish(await api.syncCalendar()); }
+  catch (error) {
+    try { publish(await api.calendar()); } catch { /* Keep the last known connection state. */ }
+    throw error;
+  }
+}
+
+function SyncButton({ onClick, disabled, hidden }: { onClick: () => void; disabled: boolean; hidden?: boolean }) {
+  return <Button className="secondary calendar-sync-button" {...{ onClick, disabled, hidden }}>
+    <Icon name="refresh" size={18} />{t("calendar.sync")}
+  </Button>;
+}
+
+export function CalendarSettings({ api }: { api: ApiClient }) {
+  const [message, setMessage] = useState(t("common.loading_connection"));
+  const [running, setRunning] = useState(false);
+  const [retry, setRetry] = useState(false);
+  const [calendar] = useCalendar(() => { setMessage(""); setRetry(false); });
+  const configured = Boolean(calendar?.connected || calendar?.configured);
+
+  function showError(error: unknown) {
+    const reason = error instanceof ApiError ? error.reason : "";
+    setMessage(errors[reason] ?? (error instanceof ApiError && error.status === 401
+      ? t("calendar.reopen") : t("calendar.network_error")));
+  }
+
+  async function load() {
+    setRetry(false);
+    setMessage(t("common.loading_connection"));
+    try { publish(await api.calendar()); }
+    catch (error) {
+      showError(error);
+      setRetry(!(error instanceof ApiError && [401, 403].includes(error.status)));
+    }
+  }
+  useEffect(() => { void load(); }, [api]);
+
+  async function run(action: () => Promise<void>) {
+    if (running) return;
+    setRunning(true);
+    try { await action(); } catch (error) { showError(error); }
+    finally { setRunning(false); }
+  }
+  async function sync() {
+    setMessage(t("calendar.syncing"));
+    await synchronize(api);
+    setMessage("");
+  }
+  function connect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    void run(async () => {
+      setMessage(t("calendar.connecting"));
+      publish(await api.connectCalendar(String(values.get("url")), String(values.get("login")), String(values.get("password"))));
+      form.reset();
+      await sync();
+    });
+  }
+
+  const input = { autoComplete: "off", autoCapitalize: "none", spellCheck: false, required: true };
+  return <>
+    <p role="status" className="notice">{message || (calendar && summary(calendar))}</p>
+    <section className="section calendar-settings">
+      <p>{t("calendar.privacy")}</p>
+      <form className="calendar-form" hidden={!calendar || configured} onSubmit={connect}>
+        <Field id="calendar-url" label={t("calendar.caldav")} hint={t("calendar.caldav_hint")}>
+          <input {...input} id="calendar-url" name="url" type="url" aria-describedby="calendar-url-hint"
+            placeholder="https://caldav.yandex.ru/calendars/…" />
+        </Field>
+        <Field id="calendar-login" label={t("calendar.email")}>
+          <input {...input} id="calendar-login" name="login" type="email" />
+        </Field>
+        <Field id="calendar-password" label={t("calendar.password")}>
+          <input {...input} id="calendar-password" name="password" type="password" />
+        </Field>
+        <a className="calendar-help" target="_blank" rel="noopener noreferrer"
+          href="https://yandex.ru/support/yandex-360/customers/calendar/web/ru/data-exchange/synchronization/sync-desktop">{t("calendar.password_help")}</a>
+        <Button className="primary" type="submit" disabled={running}>{t("calendar.connect")}</Button>
+      </form>
+      <div className="calendar-actions" hidden={!configured}>
+        <SyncButton disabled={running} hidden={!calendar?.connected} onClick={() => void run(sync)} />
+        <Button disabled={running} onClick={() => void run(async () => {
+          const enabled = !calendar?.connected;
+          publish(await api.setCalendarEnabled(enabled));
+          if (enabled) await sync();
+        })}>{t(calendar?.connected ? "calendar.disconnect" : "calendar.resume")}</Button>
+      </div>
+      {calendar?.connected && calendar.checked_at && message !== t("calendar.syncing") && <BusyIntervals calendar={calendar} />}
+      <Button className="text-button error" hidden={!configured} disabled={running} onClick={() => void run(async () => {
+        if (window.confirm(t("calendar.forget_confirm"))) publish(await api.disconnectCalendar());
+      })}>{t("calendar.forget")}</Button>
+      <p className="muted" hidden={!configured}>{t("calendar.revoke_password")}</p>
+      <Button hidden={!retry} disabled={running} onClick={() => void load()}>{t("common.retry")}</Button>
+    </section>
+  </>;
+}
+
+export function CalendarSync({ api, onChange }: { api: ApiClient; onChange: (calendar: CalendarStatus) => void }) {
+  const [message, setMessage] = useState("");
+  const [running, setRunning] = useState(false);
+  const [calendar, setCalendar] = useCalendar(() => setMessage(""));
+  const callback = useRef(onChange);
+  callback.current = onChange;
+  useEffect(() => {
+    let current = true;
+    void api.calendar().then(value => { if (current) setCalendar(previous => previous ?? value); }, () => undefined);
+    return () => { current = false; };
+  }, [api, setCalendar]);
+  useEffect(() => {
+    if (!calendar) return;
+    callback.current(calendar);
+  }, [calendar]);
+  async function sync() {
+    setRunning(true);
+    setMessage(t("calendar.syncing"));
+    try { await synchronize(api); }
+    catch (error) {
+      setMessage(error instanceof ApiError && error.reason === "calendar_not_connected"
+        ? t("calendar.removed") : t("calendar.sync_error"));
+    } finally { setRunning(false); }
+  }
+  return <div className="calendar-sync" hidden={!calendar?.connected}>
+    <p className="muted" role="status">{message || (calendar && summary(calendar))}</p>
+    <SyncButton disabled={running} onClick={() => void sync()} />
+  </div>;
+}
