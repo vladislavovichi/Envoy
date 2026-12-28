@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { InvalidApiResponse } from "./api-validation";
 import { t } from "./locale";
 import { ApiError, type ApiClient, type Meeting } from "./api";
@@ -31,6 +31,10 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
   const zone = agenda?.zone ?? "UTC";
   const now = new Date();
   const status = message || (agenda ? t("meetings.count", { count: events.length, timezone: zone }) : "");
+
+  useLayoutEffect(() => {
+    if (cancelOpen && cancelError && !cancelling) confirm.current?.focus({ preventScroll: true });
+  }, [cancelOpen, cancelError, cancelling]);
 
   async function load() {
     if (writes || cancelOpen) return;
@@ -103,7 +107,6 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 404)) {
         setCancelError(t("meetings.cancel_error"));
-        requestAnimationFrame(() => confirm.current?.focus());
         return;
       }
       result = t("meetings.missing");
