@@ -120,7 +120,7 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     }
 
     assert.equal(await firstDay(), "2026-12-21");
-    const strip = week.locator(".week-strip");
+    const strip = week.locator(".week-track");
     const translation = () => strip.evaluate(node => new DOMMatrix(getComputedStyle(node).transform).m41);
     await swipe(-80, async () => {
       assert.equal(await firstDay(), "2026-12-21");
@@ -137,7 +137,7 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     assert.equal(await page.locator(".day-sheet").isVisible(), false);
     await swipe(-80, undefined, "touchCancel");
     assert.equal(await firstDay(), "2026-12-21");
-    await page.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector(".week-strip")).transform).m41 === 0);
+    await page.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector(".week-track")).transform).m41 === 0);
     await swipe(80, () => nextWeek.press("Enter"));
     await waitForWeek("2026-12-28");
     await previousWeek.press("Enter");
