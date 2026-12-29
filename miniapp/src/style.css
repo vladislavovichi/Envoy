@@ -323,31 +323,31 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
 }
 
 .confirmation::backdrop { background: var(--backdrop); }
-:is(.meeting-confirmation, .device-confirmation) { border-radius: var(--card-radius); }
+:is(.meeting-confirmation, .device-confirmation, .calendar-confirmation) { border-radius: var(--card-radius); }
 @media (max-width: 669px) {
-  :is(.meeting-confirmation, .device-confirmation) {
+  :is(.meeting-confirmation, .device-confirmation, .calendar-confirmation) {
     inset-block: auto calc(var(--overlay-bottom) + var(--bottom-gap));
     margin: 0 auto;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.meeting-confirmation, .device-confirmation, .day-sheet) {
+  :is(.meeting-confirmation, .device-confirmation, .calendar-confirmation, .day-sheet) {
     opacity: 0;
     transform: translateY(20px);
     transition: opacity var(--interaction-duration), transform var(--interaction-duration) var(--interaction-ease);
     transition: opacity var(--interaction-duration), transform var(--interaction-duration) var(--interaction-ease),
       display var(--interaction-duration) allow-discrete, overlay var(--interaction-duration) allow-discrete;
   }
-  :is(.meeting-confirmation, .device-confirmation, .day-sheet)[open] { opacity: 1; transform: none; }
-  :is(.meeting-confirmation, .device-confirmation, .day-sheet)::backdrop {
+  :is(.meeting-confirmation, .device-confirmation, .calendar-confirmation, .day-sheet)[open] { opacity: 1; transform: none; }
+  :is(.meeting-confirmation, .device-confirmation, .calendar-confirmation, .day-sheet)::backdrop {
     opacity: 0;
     transition: opacity var(--interaction-duration), display var(--interaction-duration) allow-discrete,
       overlay var(--interaction-duration) allow-discrete;
   }
-  :is(.meeting-confirmation, .device-confirmation, .day-sheet)[open]::backdrop { opacity: 1; }
+  :is(.meeting-confirmation, .device-confirmation, .calendar-confirmation, .day-sheet)[open]::backdrop { opacity: 1; }
   @starting-style {
-    :is(.meeting-confirmation, .device-confirmation, .day-sheet)[open] { opacity: 0; transform: translateY(20px); }
-    :is(.meeting-confirmation, .device-confirmation, .day-sheet)[open]::backdrop { opacity: 0; }
+    :is(.meeting-confirmation, .device-confirmation, .calendar-confirmation, .day-sheet)[open] { opacity: 0; transform: translateY(20px); }
+    :is(.meeting-confirmation, .device-confirmation, .calendar-confirmation, .day-sheet)[open]::backdrop { opacity: 0; }
   }
 }
 .dialog-content { max-height: calc(var(--dialog-height) - 2px); overflow: auto; overscroll-behavior: contain; padding: var(--card-padding); }

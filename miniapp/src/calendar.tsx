@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { dateLocale, t } from "./locale";
 import { ApiError, type ApiClient, type CalendarStatus } from "./api";
-import { Button, Field, Icon } from "./ui";
+import { Button, Field, Icon, Modal } from "./ui";
 
 const errors: Record<string, string> = {
   subscription_required: t("calendar.subscription_required"),
@@ -9,6 +9,12 @@ const errors: Record<string, string> = {
   calendar_unavailable: t("calendar.unavailable"),
   calendar_not_connected: t("calendar.removed"),
 };
+
+function calendarError(error: unknown): string {
+  const reason = error instanceof ApiError ? error.reason : "";
+  return errors[reason] ?? (error instanceof ApiError && error.status === 401
+    ? t("calendar.reopen") : t("calendar.network_error"));
+}
 
 const changes = new EventTarget();
 function publish(calendar: CalendarStatus): void {
@@ -70,21 +76,21 @@ export function CalendarSettings({ api }: { api: ApiClient }) {
   const [running, setRunning] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [retry, setRetry] = useState(false);
+  const [forgetOpen, setForgetOpen] = useState(false);
+  const [forgetError, setForgetError] = useState("");
+  const forgetTrigger = useRef<HTMLButtonElement>(null);
+  const calendarUrl = useRef<HTMLInputElement>(null);
+  const forgetTitle = useId();
+  const forgetDescription = useId();
   const [calendar] = useCalendar(() => { setMessage(""); setRetry(false); });
   const configured = Boolean(calendar?.connected || calendar?.configured);
-
-  function showError(error: unknown) {
-    const reason = error instanceof ApiError ? error.reason : "";
-    setMessage(errors[reason] ?? (error instanceof ApiError && error.status === 401
-      ? t("calendar.reopen") : t("calendar.network_error")));
-  }
 
   async function load() {
     setRetry(false);
     setMessage(t("common.loading_connection"));
     try { publish(await api.calendar()); }
     catch (error) {
-      showError(error);
+      setMessage(calendarError(error));
       setRetry(!(error instanceof ApiError && [401, 403].includes(error.status)));
     }
   }
@@ -93,7 +99,7 @@ export function CalendarSettings({ api }: { api: ApiClient }) {
   async function run(action: () => Promise<void>) {
     if (running) return;
     setRunning(true);
-    try { await action(); } catch (error) { showError(error); }
+    try { await action(); } catch (error) { setMessage(calendarError(error)); }
     finally { setRunning(false); }
   }
   async function sync() {
@@ -127,7 +133,7 @@ export function CalendarSettings({ api }: { api: ApiClient }) {
     </div>
     <form className="calendar-form" hidden={!calendar || configured} onSubmit={connect}>
       <Field id="calendar-url" label={t("calendar.caldav")} hint={t("calendar.caldav_hint")}>
-        <input {...input} id="calendar-url" name="url" type="url" aria-describedby="calendar-url-hint"
+        <input {...input} ref={calendarUrl} id="calendar-url" name="url" type="url" aria-describedby="calendar-url-hint"
           placeholder="https://caldav.yandex.ru/calendars/…" />
       </Field>
       <Field id="calendar-login" label={t("calendar.email")}>
@@ -149,9 +155,32 @@ export function CalendarSettings({ api }: { api: ApiClient }) {
       })}>{t(calendar?.connected ? "calendar.disconnect" : "calendar.resume")}</Button>
     </div>
     {calendar?.connected && calendar.checked_at && <BusyIntervals calendar={calendar} syncing={syncing} />}
-    <Button className="text-button error" hidden={!configured} disabled={running} onClick={() => void run(async () => {
-      if (window.confirm(t("calendar.forget_confirm"))) publish(await api.disconnectCalendar());
-    })}>{t("calendar.forget")}</Button>
+    <Button ref={forgetTrigger} className="text-button error" aria-haspopup="dialog" hidden={!configured} disabled={running}
+      onClick={() => { setForgetError(""); setForgetOpen(true); }}>{t("calendar.forget")}</Button>
+    <Modal open={forgetOpen} busy={running} focus="[data-keep-calendar]" className="confirmation calendar-confirmation"
+      aria-labelledby={forgetTitle} aria-describedby={forgetDescription} onClose={() => {
+        setForgetOpen(false);
+        if (configured) forgetTrigger.current?.focus({ preventScroll: true });
+        else calendarUrl.current?.focus();
+      }}>
+      <div className="dialog-content">
+        <h2 id={forgetTitle}>{t("calendar.forget_confirm")}</h2>
+        <p id={forgetDescription}>{t("calendar.forget_description")}</p>
+        <p className={forgetError ? "feedback error" : "feedback"} role="status">
+          {running && forgetOpen ? t("calendar.forgetting") : forgetError}
+        </p>
+        <div className="actions dialog-actions">
+          <Button data-keep-calendar disabled={running} onClick={() => setForgetOpen(false)}>{t("common.cancel")}</Button>
+          <Button className="secondary error" aria-disabled={running} onClick={() => void run(async () => {
+            setForgetError("");
+            try {
+              publish(await api.disconnectCalendar());
+              setForgetOpen(false);
+            } catch (error) { setForgetError(calendarError(error)); }
+          })}>{t(forgetError ? "common.retry" : "calendar.forget")}</Button>
+        </div>
+      </div>
+    </Modal>
     <p className="muted" hidden={!configured}>{t("calendar.revoke_password")}</p>
     <Button hidden={!retry} disabled={running} onClick={() => void load()}>{t("common.retry")}</Button>
   </section>;
