@@ -141,15 +141,19 @@ class PgMandateStore:
         signature: bytes,
     ) -> StoredMandate:
         async with self._sessions.begin() as db:
-            return await self.activate_signed_in(db, owner, mandate_id, expected_version, signature)
+            return await self.activate_version_in(
+                db, owner, mandate_id, expected_version, signature
+            )
 
-    async def activate_signed_in(
+    async def activate_version_in(
         self,
         db: AsyncSession,
         owner: OwnerId,
         mandate_id: MandateId,
         expected_version: int | None,
         signature: bytes,
+        *,
+        attestation: Attestation = "owner",
     ) -> StoredMandate:
         await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(str(owner)))))
         row = await db.get(MandateRow, mandate_id, with_for_update=True)
@@ -169,7 +173,7 @@ class PgMandateStore:
             current_row.status = "superseded"
         row.status = "active"
         row.signature = signature
-        row.attestation = "owner"
+        row.attestation = attestation
         row.activated_at = now
         await db.flush()
         return self._record(row)

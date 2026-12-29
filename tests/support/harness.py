@@ -10,6 +10,7 @@ from envoy.app.memory import (
     InMemorySessionRepository,
     InMemoryUpdateLedger,
 )
+from envoy.app.owner_signing import InMemoryOwnerSigningStore
 from envoy.app.personal_calendar import CalendarLinks
 from envoy.app.personal_plan import InMemorySubscriptions
 from envoy.app.pipeline import Pipeline, PipelineConfig, Stores, assemble_pipeline
@@ -199,14 +200,16 @@ def build_harness(
     journal, store, key = build_journal(clock)
     transport = FakeTransport(topics_available=topics)
     llm = ScriptedLanguageModel()
+    mandates = InMemoryMandateStore(SequentialIdGenerator())
     stores = Stores(
         journal=journal,
-        mandates=InMemoryMandateStore(SequentialIdGenerator()),
+        mandates=mandates,
         sessions=InMemorySessionRepository(),
         connections=InMemoryBusinessConnectionRepository(),
         ledger=InMemoryUpdateLedger(),
         scheduler=InMemoryScheduler(),
         usage=InMemoryUsageLedger(),
+        signing=InMemoryOwnerSigningStore(mandates),
         owner_views=InMemoryOwnerViewStore(),
     )
 

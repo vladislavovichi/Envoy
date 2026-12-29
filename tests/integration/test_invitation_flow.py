@@ -45,6 +45,7 @@ async def started():
             ledger=stores.ledger,
             scheduler=stores.scheduler,
             usage=stores.usage,
+            signing=stores.signing,
         ),
         harness.transport,
         harness.transport,

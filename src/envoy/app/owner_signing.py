@@ -6,7 +6,7 @@ from types import MappingProxyType
 from typing import Any, Protocol
 
 from envoy.domain.ids import MandateId, OwnerId
-from envoy.mandate.ports import MandateNotFound, MandateStateError, MandateStore
+from envoy.mandate.ports import MandateNotFound, MandateStateError, MandateStore, StoredMandate
 from envoy.mandate.signatures import Purpose
 from envoy.protocol.delegation import Delegation
 
@@ -52,6 +52,27 @@ class RecoverOwner:
 
 
 @dataclass(frozen=True)
+class MandateKeyPolicy:
+    required: bool = False
+    revision: int = 0
+
+
+@dataclass(frozen=True)
+class SetMandateKeyPolicy:
+    owner: OwnerId
+    current_key: bytes
+    expected_revision: int
+    required: bool
+
+    def update(self, key: bytes | None, policy: MandateKeyPolicy) -> MandateKeyPolicy:
+        if key != self.current_key:
+            raise SigningRejected("stale_key")
+        if policy.revision != self.expected_revision:
+            raise SigningRejected("stale_version")
+        return MandateKeyPolicy(self.required, policy.revision + 1)
+
+
+@dataclass(frozen=True)
 class ActivateMandate:
     owner: OwnerId
     mandate_id: MandateId
@@ -85,6 +106,7 @@ type Mutation = (
     EnrollKey
     | SetRecovery
     | RecoverOwner
+    | SetMandateKeyPolicy
     | ActivateMandate
     | CancelMandate
     | StoreDelegation
@@ -96,6 +118,10 @@ type Mutation = (
 class OwnerSigningStore(Protocol):
     async def owner_key(self, owner: OwnerId) -> bytes | None: ...
     async def recovery_key(self, owner: OwnerId) -> bytes | None: ...
+    async def mandate_key_policy(self, owner: OwnerId) -> MandateKeyPolicy: ...
+    async def publish_platform(
+        self, owner: OwnerId, draft: StoredMandate, expected_version: int | None, signature: bytes
+    ) -> StoredMandate: ...
     async def put_challenge(self, challenge: StoredChallenge) -> None: ...
     async def get_challenge(self, id: str) -> StoredChallenge | None: ...
     async def redeem(
@@ -126,6 +152,7 @@ class InMemoryOwnerSigningStore:
         self._mandates = mandates
         self._recovery: dict[OwnerId, bytes] = {}
         self._keys: dict[OwnerId, bytes] = {}
+        self._policies: dict[OwnerId, MandateKeyPolicy] = {}
         self._challenges: dict[str, StoredChallenge] = {}
         self._delegations: dict[OwnerId, list[tuple[Delegation, bool]]] = {}
         self._lock = asyncio.Lock()
@@ -135,6 +162,23 @@ class InMemoryOwnerSigningStore:
 
     async def recovery_key(self, owner: OwnerId) -> bytes | None:
         return self._recovery.get(owner)
+
+    async def mandate_key_policy(self, owner: OwnerId) -> MandateKeyPolicy:
+        return self._policies.get(owner, MandateKeyPolicy())
+
+    async def publish_platform(
+        self, owner: OwnerId, draft: StoredMandate, expected_version: int | None, signature: bytes
+    ) -> StoredMandate:
+        async with self._lock:
+            if (await self.mandate_key_policy(owner)).required:
+                raise SigningRejected("signing_required")
+            active = await self._mandates.active(owner)
+            if draft.owner != owner or (active.version if active else None) != expected_version:
+                raise SigningRejected("stale_version")
+            try:
+                return await self._mandates.activate(draft.id, signature)
+            except (MandateStateError, MandateNotFound) as error:
+                raise SigningRejected(str(error)) from None
 
     async def put_challenge(self, challenge: StoredChallenge) -> None:
         if challenge.id in self._challenges:
@@ -182,6 +226,10 @@ class InMemoryOwnerSigningStore:
                     )
                 except (MandateStateError, MandateNotFound) as error:
                     raise SigningRejected(str(error)) from None
+            case SetMandateKeyPolicy(owner=owner):
+                self._policies[owner] = mutation.update(
+                    self._keys.get(owner), await self.mandate_key_policy(owner)
+                )
             case CancelMandate(owner=owner, mandate_id=mandate_id):
                 if not await self._mandates.cancel(owner, mandate_id):
                     raise SigningRejected("stale_version")

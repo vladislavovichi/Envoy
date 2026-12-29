@@ -28,6 +28,7 @@ from envoy.app.meeting_input import MeetingInputStore, MemoryMeetingInputStore
 from envoy.app.meeting_preferences import InMemoryMeetingPreferences, MeetingPreferenceStore
 from envoy.app.memory import InMemoryOwnerViewStore
 from envoy.app.owner_flow import OwnerFlow
+from envoy.app.owner_signing import OwnerSigningStore
 from envoy.app.owner_view import OwnerPresenter, OwnerView, TextOwnerView
 from envoy.app.personal_calendar import CalendarLinks
 from envoy.app.personal_plan import FreePersonalPlans, PersonalAccess, PersonalPlans, Subscriptions
@@ -117,6 +118,7 @@ class Stores:
     ledger: UpdateLedger
     scheduler: Scheduler
     usage: UsageLedger
+    signing: OwnerSigningStore
     delivery: DeliveryStore = field(default_factory=MemoryDeliveryStore)
     owner_views: OwnerViewStore = field(default_factory=InMemoryOwnerViewStore)
     invitations: InvitationRepository = field(default_factory=InMemoryInvitationRepository)
@@ -260,6 +262,7 @@ def assemble_pipeline(
         clock,
         config.timezone,
         rng,
+        owner_signing=stores.signing,
         miniapp_url=miniapp_url,
     )
     access = (

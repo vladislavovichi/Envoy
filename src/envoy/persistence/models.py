@@ -293,6 +293,8 @@ class OwnerKeyRow(Base):
     __tablename__ = "owner_keys"
     owner_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     public_key: Mapped[bytes] = mapped_column(LargeBinary)
+    mandate_key_required: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    mandate_key_revision: Mapped[int] = mapped_column(Integer, server_default=text("0"))
 
 
 class SigningChallengeRow(Base):
