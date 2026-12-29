@@ -78,9 +78,10 @@ function MeetingCard({ event, zone, now, featured, cancel, reminderStatus, toggl
           </p>
         </div>
         <div className="meeting-controls">
-          <button type="button" className="meeting-control meeting-bell" disabled={busy || !event.reminder_available}
+          <button type="button" className="meeting-control meeting-bell" disabled={!event.reminder_available}
+            aria-disabled={busy || undefined}
             aria-label={t("meetings.reminder")} aria-pressed={Boolean(event.reminder)} title={reminderTitle}
-            onClick={() => void toggleReminder(event)}>
+            onClick={() => { if (!busy && event.reminder_available) void toggleReminder(event); }}>
             <Icon name="bell" size={20} />
           </button>
           <button type="button" className="meeting-control meeting-expand" aria-controls={detailId}

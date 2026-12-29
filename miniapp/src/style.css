@@ -972,7 +972,10 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 }
 .week-filter [aria-pressed="true"] { color: var(--focus); font-weight: 720; }
 @media (hover: hover) {
-  :is(.agenda-refresh, .meeting-control):not(:disabled):hover { background: var(--tint); color: var(--focus); }
+  :is(.agenda-refresh, .meeting-control):not(:disabled):not(.meeting-bell[aria-pressed="true"]):hover {
+    background: var(--tint);
+    color: var(--focus);
+  }
   .week-filter button:hover { background: transparent; color: var(--focus); }
 }
 .agenda-layout {
@@ -1063,6 +1066,12 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .hero .meeting-expand { background: var(--surface); }
 .meeting-bell[aria-pressed="true"] { color: var(--reminder); background: var(--reminder-bg); }
 .meeting-bell[aria-pressed="true"] svg { fill: currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  .meeting-bell:not(:disabled):not([aria-disabled="true"]) {
+    transition: color var(--interaction-duration) var(--interaction-ease),
+      background-color var(--interaction-duration) var(--interaction-ease);
+  }
+}
 .meeting-row { position: relative; }
 .meeting-expand::before { content: ""; position: absolute; inset: 0; }
 .meeting-bell { position: relative; z-index: 1; }
