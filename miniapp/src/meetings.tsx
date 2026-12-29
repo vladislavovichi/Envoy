@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { InvalidApiResponse } from "./api-validation";
 import { t } from "./locale";
 import { ApiError, type ApiClient, type Meeting } from "./api";
@@ -9,6 +9,23 @@ import { Button, Icon, Modal } from "./ui";
 export { filterMeetings, meetingTimes } from "./meeting-dates";
 
 const periods = [["all", "meetings.all"], ["this", "meetings.this_week"], ["next", "meetings.next_week"]] as const;
+
+function movePeriodFocus(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
+  const index = buttons.findIndex(button => button === event.target);
+  if (index === -1) return;
+  let next: number;
+  switch (event.key) {
+    case "ArrowLeft": next = (index + buttons.length - 1) % buttons.length; break;
+    case "ArrowRight": next = (index + 1) % buttons.length; break;
+    case "Home": next = 0; break;
+    case "End": next = buttons.length - 1; break;
+    default: return;
+  }
+  event.preventDefault();
+  buttons[next]?.focus();
+}
 
 export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => void; active: boolean }) {
   const [agenda, setAgenda] = useState<{ events: Meeting[]; zone: string }>();
@@ -152,7 +169,7 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
       <p className="muted" role="status">{status}</p>
       <span className="visually-hidden" role="status">{agenda && loading && t("meetings.loading")}</span>
     </div>
-    <div className="week-filter" role="group" aria-label={t("meetings.period")} hidden={!agenda}
+    <div className="week-filter" role="group" aria-label={t("meetings.period")} hidden={!agenda} onKeyDown={movePeriodFocus}
       style={{ "--period-position": periodIndex } as CSSProperties}>
       {periods.map(([key, label]) =>
         <Button key={key} className="text-button" aria-controls="meeting-agenda" aria-pressed={week === key}

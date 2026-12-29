@@ -143,6 +143,18 @@ test("keeps a pending reminder across week filters and opens participant links i
     const featured = page.locator(".hero");
     await featured.getByRole("heading", { name: first.title }).waitFor();
     await page.locator(".agenda-list").getByRole("heading", { name: next.title }).waitFor();
+    const allPeriods = page.getByRole("button", { name: "Все", exact: true });
+    const nextPeriod = page.getByRole("button", { name: "Следующая", exact: true });
+    await allPeriods.press("ArrowLeft");
+    assert.equal(await nextPeriod.evaluate(button => button === document.activeElement), true);
+    assert.equal(await allPeriods.getAttribute("aria-pressed"), "true");
+    await page.keyboard.press("Home");
+    assert.equal(await allPeriods.evaluate(button => button === document.activeElement), true);
+    await page.keyboard.press("End");
+    await page.keyboard.press("Space");
+    await featured.getByRole("heading", { name: next.title }).waitFor();
+    assert.equal(await nextPeriod.getAttribute("aria-pressed"), "true");
+    await allPeriods.press("Enter");
     await featured.getByRole("button", { name: /Открыть детали встречи/ }).tap();
     await featured.getByRole("link", { name: "@design_contact" }).tap();
     assert.equal(await page.evaluate(() => window.openedParticipant), "https://t.me/design_contact");
