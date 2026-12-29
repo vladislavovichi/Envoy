@@ -432,7 +432,11 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
   .app-tabs::before, .week-filter::before {
     transition: transform 280ms var(--interaction-ease), opacity 150ms ease;
   }
+  .app-views[data-navigated] > :not([hidden]) {
+    animation: app-view-fade var(--interaction-duration) var(--interaction-ease);
+  }
 }
+@keyframes app-view-fade { from { opacity: .8; } }
 .app-views .content { padding-bottom: clamp(24px, 5vw, 52px); }
 @media (width < 850px) {
   .app-views :is(.content, .action-content) { --width: var(--mobile-width); }
