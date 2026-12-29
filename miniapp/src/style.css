@@ -1300,6 +1300,31 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .calendar-conflict small, .calendar-busy-row small { display: block; font-size: .72rem; }
 .calendar-busy-row { grid-template-columns: minmax(0, 6.1rem) minmax(0, 1fr); }
 .calendar-busy-row small { color: var(--error); }
+.calendar-work-hours { display: grid; gap: 12px; }
+
+.calendar-free-period strong { white-space: nowrap; color: var(--focus); font-variant-numeric: tabular-nums; }
 .previous-schedule { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--field); }
 .previous-schedule p { font-weight: 600; }
 .week-copy { width: 100%; text-align: center; font-size: .9rem; }
+
+
+.calendar-work-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.calendar-work-days label {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 44px;
+  gap: 4px;
+  cursor: pointer;
+}
+.calendar-work-days input { margin: 0; }
+.calendar-free ul { padding-inline-start: 1.25rem; }
+.calendar-free li + li { margin-top: 4px; }

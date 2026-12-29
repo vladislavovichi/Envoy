@@ -1,5 +1,6 @@
 from base64 import b64decode
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import aiohttp
 import pytest
@@ -11,12 +12,16 @@ from envoy.app.personal_calendar import (
     InMemoryCalendarLinks,
     YandexCalendar,
     parse_busy,
+    parse_event_intervals,
+    resolve_calendar_mandate,
     with_calendar,
+    working_intervals,
 )
 from envoy.domain.ids import owner_for_user
 from envoy.llm.translator import MandateDraftWire, build_meeting_mandate
 from envoy.mandate.compiler import compile_mandate
 from envoy.mandate.ports import InMemoryMandateStore
+from envoy.mandate.schema import CalendarSchedule
 from envoy.ports.clock import FixedClock
 from envoy.ports.ids import SequentialIdGenerator
 
@@ -31,6 +36,135 @@ FREEBUSY:20270101T060000Z/PT1H,
 END:VFREEBUSY
 END:VCALENDAR
 """
+
+
+def test_freebusy_rejects_a_report_that_only_covers_part_of_the_query() -> None:
+    start = datetime(2027, 1, 1, tzinfo=UTC)
+    with pytest.raises(CalendarUnavailable):
+        parse_busy(RAW_REPORT, (start, start + timedelta(days=7)))
+
+
+async def test_exact_calendar_sync_reads_only_event_time_properties(mocker) -> None:
+    raw = """<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+    <d:response><d:propstat><d:prop><c:calendar-data>BEGIN:VCALENDAR
+BEGIN:VEVENT
+DTSTART:20270101T080000Z
+DTEND:20270101T090000Z
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;TZID=Europe/Moscow:20270101T130000
+DURATION:PT30M
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20270101T120000Z
+DTEND:20270101T130000Z
+TRANSP:TRANSPARENT
+END:VEVENT
+END:VCALENDAR
+    </c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+    </d:multistatus>"""
+    calendar = YandexCalendar(
+        "https://caldav.yandex.ru/calendars/user%40yandex.ru/events-default/",
+        "user@yandex.ru",
+        "app-password",
+    )
+    reports = mocker.patch.object(YandexCalendar, "_report", side_effect=[(403, ""), (207, raw)])
+    start = datetime(2027, 1, 1, 7, tzinfo=UTC)
+    availability = await calendar.availability({start: start.replace(hour=14)}, exact=True)
+    assert availability.occupied == (
+        (start.replace(hour=8), start.replace(hour=9)),
+        (start.replace(hour=10), start.replace(hour=10, minute=30)),
+    )
+    query = reports.await_args.args[1]
+    assert "calendar-data" in query
+    assert "expand" in query
+    assert "SUMMARY" not in query
+    assert "DESCRIPTION" not in query
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda body: body.replace(
+            "</d:multistatus>",
+            "<d:response><d:status>HTTP/1.1 507 Insufficient Storage</d:status>"
+            "</d:response></d:multistatus>",
+        ),
+        lambda body: body.replace("DTSTART:20270101T080000Z", "DTSTART:20270101T080000"),
+        lambda body: body.replace(
+            "DTSTART:20270101T080000Z", "DTSTART:20270101T080000Z\nRRULE:FREQ=DAILY"
+        ),
+    ],
+    ids=["partial-response", "unknown-event-timezone", "unexpanded-recurrence"],
+)
+def test_event_intervals_reject_incomplete_calendar_data(change) -> None:
+    raw = """<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+    <d:response><d:propstat><d:prop><c:calendar-data>BEGIN:VCALENDAR
+BEGIN:VEVENT
+DTSTART:20270101T080000Z
+DTEND:20270101T090000Z
+END:VEVENT
+END:VCALENDAR
+    </c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+    </d:multistatus>"""
+    start = datetime(2027, 1, 1, tzinfo=UTC)
+    with pytest.raises(CalendarUnavailable):
+        parse_event_intervals(change(raw), (start, start + timedelta(days=1)))
+
+
+@pytest.mark.parametrize(
+    "now", [datetime(2027, 3, 14, tzinfo=UTC), datetime(2027, 11, 7, tzinfo=UTC)]
+)
+def test_working_intervals_skip_ambiguous_wall_clock_endpoints(now: datetime) -> None:
+    timezone = ZoneInfo("America/New_York")
+    schedule = CalendarSchedule(
+        weekdays=(6,), start_minute=120 if now.month == 3 else 60, end_minute=240
+    )
+    assert working_intervals(schedule, timezone, now) == ()
+
+
+async def test_calendar_policy_resolves_fresh_rolling_working_hours(mocker) -> None:
+    now = datetime(2026, 12, 21, 6, tzinfo=UTC)
+    owner = owner_for_user(1)
+    links = InMemoryCalendarLinks()
+    calendar = YandexCalendar(
+        "https://caldav.yandex.ru/calendars/user%40yandex.ru/events-default/",
+        "user@yandex.ru",
+        "app-password",
+    )
+    await links.set(owner, calendar)
+    mandate = build_meeting_mandate(
+        MandateDraftWire(
+            template="meeting", time_slots=["2000-01-03T00:00:00Z"], places=["office"]
+        ),
+        "Europe/Moscow",
+    ).model_copy(
+        update={
+            "calendar_schedule": CalendarSchedule(
+                weekdays=(0, 4), start_minute=540, end_minute=1080
+            ),
+            "meeting_timezone": "Europe/Moscow",
+        }
+    )
+    assert not compile_mandate(mandate).constraints.mask().any()
+    busy = (
+        "BEGIN:VCALENDAR\nBEGIN:VFREEBUSY\n"
+        "FREEBUSY:20261221T090000Z/20261221T100000Z\nEND:VFREEBUSY\nEND:VCALENDAR"
+    )
+    empty = "BEGIN:VCALENDAR\nBEGIN:VFREEBUSY\nEND:VFREEBUSY\nEND:VCALENDAR"
+    mocker.patch.object(YandexCalendar, "_report", side_effect=[(200, busy), (200, empty)])
+    first = await resolve_calendar_mandate(links, owner, mandate, now)
+    second = await resolve_calendar_mandate(links, owner, mandate, now + timedelta(days=7))
+    assert first.calendar_schedule is None
+    assert first.issues[0].end_times() == {
+        now + timedelta(minutes=1): now.replace(hour=9),
+        now.replace(hour=10): now.replace(hour=15),
+        now + timedelta(days=4): now.replace(hour=15) + timedelta(days=4),
+    }
+    assert min(second.issues[0].values()) == now + timedelta(days=7, minutes=1)
+    await links.set_enabled(owner, False)
+    with pytest.raises(CalendarUnavailable):
+        await resolve_calendar_mandate(links, owner, mandate, now)
 
 
 def test_reads_only_busy_intervals() -> None:
@@ -174,8 +308,11 @@ async def test_sync_refreshes_busy_intervals_and_expires_cached_availability(moc
     await mandates.activate(stored.id, b"signature")
     await sync.set(owner, calendar)
     blank = "BEGIN:VCALENDAR\nBEGIN:VFREEBUSY\nEND:VFREEBUSY\nEND:VCALENDAR"
+    weekly_report = RAW_REPORT.replace("DTEND:20270102T000000Z", "DTEND:20270108T040000Z")
     reports = mocker.patch.object(
-        YandexCalendar, "_report", side_effect=[(200, RAW_REPORT), (200, blank), (200, RAW_REPORT)]
+        YandexCalendar,
+        "_report",
+        side_effect=[(200, weekly_report), (200, blank), (200, RAW_REPORT)],
     )
 
     await sync.refresh_all()

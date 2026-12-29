@@ -1,14 +1,14 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, type ActiveStatus, type ApiClient, type CalendarStatus, type MeetingPreferences } from "./api";
 import { MiniApp, SIGNING_UNAVAILABLE, type PendingConfirmation } from "./app";
-import { CalendarSync } from "./calendar";
+import { CalendarFreePeriods, CalendarSync } from "./calendar";
 import { createRecovery, type OwnerKey } from "./crypto";
 import type { DraftStore } from "./draft";
 import { MeetingEditor, type EditorHandle } from "./editor";
 import { dateLocale, t } from "./locale";
 import { buildMandate, readMeetingMandate, type MeetingState } from "./mandate";
 import { explain, formatDate } from "./messages";
-import { dayChoices, isPastWeekSlot, weekStart } from "./schedule";
+import { dayChoices, isPastWeekSlot, minuteLabel, weekdayLabel, weekStart } from "./schedule";
 import { Button, Disclosure, Modal } from "./ui";
 
 function needsStatusRefresh(error: unknown): boolean {
@@ -32,16 +32,20 @@ const DATE = new Intl.DateTimeFormat(dateLocale, { dateStyle: "long", timeStyle:
 const LOCAL_DATE = new Intl.DateTimeFormat(dateLocale, { dateStyle: "long", timeStyle: "short" });
 const DAY = new Intl.DateTimeFormat(dateLocale, { dateStyle: "long" });
 
+function workHours({ weekdays, start_minute, end_minute }: NonNullable<MeetingState["calendar_schedule"]>): string {
+  return `${weekdays.map(weekdayLabel).join(", ")} · ${minuteLabel(start_minute)}–${minuteLabel(end_minute)}`;
+}
+
 function Review({ state }: { state: MeetingState }) {
   const rows: [string, string[]][] = [
-    [t("app.review_when"), state.slots.map(slot => {
+    [t("app.review_when"), state.calendar_schedule ? [t("calendar.source"), workHours(state.calendar_schedule)] : state.slots.map(slot => {
       const [start, end] = slot.split("/");
       return end ? `${formatDate(`${start}Z`, DATE)} — ${end.includes("T") ? formatDate(`${end}Z`, DATE) : end}`
         : formatDate(`${start}Z`, DATE);
     })],
     [t("common.timezone"), [state.timezone]],
     [t("common.where"), state.places],
-    [t("app.validity"), [t(state.keep_across_weeks ? "app.until_replaced" : "app.until_monday")]],
+    [t("app.validity"), [t(state.keep_across_weeks || state.calendar_schedule ? "app.until_replaced" : "app.until_monday")]],
   ];
   if (state.excluded.length) rows.push([t("common.excluded_places"), state.excluded]);
   rows.push(
@@ -61,10 +65,19 @@ function Review({ state }: { state: MeetingState }) {
   </div>;
 }
 
-function ActiveChoices({ mandate }: { mandate: NonNullable<ActiveStatus["mandate"]> }) {
+function ActiveChoices({ mandate, calendar }: {
+  mandate: NonNullable<ActiveStatus["mandate"]>; calendar: CalendarStatus;
+}) {
   const issues = mandate.body.issues;
   if (!Array.isArray(issues)) return null;
+  const state = readMeetingMandate(mandate.body, DEFAULTS.timezone);
   const groups = [["time", t("app.review_when")], ["place", t("common.where")]].flatMap(([id, label]) => {
+    if (id === "time" && state?.calendar_schedule) {
+      return [<div key={id}><strong>{t("calendar.source")}</strong>
+        <p>{workHours(state.calendar_schedule)}</p>
+        <CalendarFreePeriods {...{ calendar }} schedule={state.calendar_schedule} zone={state.timezone} />
+      </div>];
+    }
     const issue = issues.find((entry: unknown) =>
       entry && typeof entry === "object" && "id" in entry && entry.id === id && "choices" in entry);
     if (!Array.isArray(issue?.choices)) return [];
@@ -136,6 +149,7 @@ function LoadedTerms({ api, ownerKey, app, loaded, draftStorageAvailable, active
   const [status, setStatus] = useState(loaded.status);
   const [source, setSource] = useState(loaded.status);
   const [preferences, setPreferences] = useState(loaded.preferences);
+  const [calendarMode, setCalendarMode] = useState(false);
   const [calendar, setCalendar] = useState<CalendarStatus>({ connected: false });
   const [feedback, setFeedback] = useState({ text: loaded.draftProblem, error: Boolean(loaded.draftProblem) });
   const [preferenceFeedback, setPreferenceFeedback] = useState({ text: "", error: false });
@@ -389,10 +403,12 @@ function LoadedTerms({ api, ownerKey, app, loaded, draftStorageAvailable, active
   return <>
     <div className="content terms-panel">
       {header}
-      <CalendarSync api={api} onChange={setCalendar} />
+      <CalendarSync api={api} onChange={setCalendar}
+        autoRefresh={active && (calendarMode || Boolean(mandate?.body.calendar_schedule))} />
       <MeetingEditor key={source.mandate?.id ?? "draft"} ref={editor} initial={saved ?? { ...loaded.state, ...preferences }}
         {...{ saved, preferences, calendar }} previousSlots={previous?.slots ?? []} disabled={syncing}
         onChange={() => { edits.current++; if (feedback.text) announce(""); }}
+        onCalendarModeChange={setCalendarMode}
         onPreferenceChange={changes => void syncPreferences(changes)}>
         <p className={`feedback${preferenceFeedback.error ? " error" : ""}`} role="status">{preferenceFeedback.text}</p>
       </MeetingEditor>
@@ -405,9 +421,9 @@ function LoadedTerms({ api, ownerKey, app, loaded, draftStorageAvailable, active
         {mandate.expires_at && <p className="muted">{t("app.expiry", {
           date: formatDate(mandate.expires_at, new Intl.DateTimeFormat(dateLocale, { dateStyle: "long", timeStyle: "short", timeZone: zone })),
         })}</p>}
-        <ActiveChoices mandate={mandate} />
+        <ActiveChoices {...{ mandate, calendar }} />
         {canSign && action("cancel", t("app.cancel_terms"), () => withKey(async () => {
-          confirm(await app.prepareCancel(mandate), t("app.cancel_terms"), t("app.terms_cancelled"), <ActiveChoices mandate={mandate} />);
+          confirm(await app.prepareCancel(mandate), t("app.cancel_terms"), t("app.terms_cancelled"), <ActiveChoices {...{ mandate, calendar }} />);
         }), "text-button error")}
       </Disclosure>}
       <label className="toggle mandate-key-toggle">
@@ -430,7 +446,7 @@ function LoadedTerms({ api, ownerKey, app, loaded, draftStorageAvailable, active
           <p className="muted">{valid ? t("app.agent_access", { version: access.version, date: formatDate(access.expires_at, DAY) })
             : t(access ? "app.agent_access_expired" : "app.agent_access_missing")}</p>
           {canSign && mandate?.attestation === "platform" && !hasPastWeek && action("copy", t("app.sign_current"), () => withKey(async () => {
-            confirm(await app.prepareCopy(), t("app.publish"), t("app.published_signed"), <ActiveChoices mandate={mandate} />);
+            confirm(await app.prepareCopy(), t("app.publish"), t("app.published_signed"), <ActiveChoices {...{ mandate, calendar }} />);
           }))}
           {canSign && mandate?.attestation === "owner" && !valid && action("grant", t("app.allow_agent"), () => withKey(async () => {
             confirm(await app.prepare("delegate"), t("app.sign_access"), t("app.access_granted"),

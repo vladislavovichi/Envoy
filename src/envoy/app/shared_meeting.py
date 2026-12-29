@@ -1,5 +1,5 @@
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from math import ceil
 from typing import Literal
@@ -25,6 +25,7 @@ from envoy.app.personal_calendar import (
     CalendarLinks,
     CalendarUnavailable,
     calendar_meeting_starts,
+    resolve_calendar_mandate,
     with_calendar,
 )
 from envoy.app.personal_plan import PersonalAccess, PersonalPlans
@@ -499,22 +500,31 @@ class SharedMeetingFlow:
         session: SessionId | None = None,
         *,
         starts: tuple[datetime, ...] = (),
+        calendar_resolved: bool = False,
     ) -> CompiledMandate:
+        calendar_managed = calendar_resolved or stored.mandate.calendar_schedule is not None
+        stored = await self._resolve(stored, now)
         mandate = (
             stored.mandate
             if minutes is None
             else with_meeting_duration(stored.mandate, minutes, starts=starts)
         )
         return await with_calendar(
-            self._calendar_links,
+            None if calendar_managed else self._calendar_links,
             stored.owner,
             mandate,
-            self._steps.compile(stored) if minutes is None else compile_mandate(mandate),
+            compile_mandate(mandate),
             now=now,
             bookings=self._bookings,
             session=session,
             use_snapshot=session is None,
         )
+
+    async def _resolve(self, stored: StoredMandate, now: datetime) -> StoredMandate:
+        mandate = await resolve_calendar_mandate(
+            self._calendar_links, stored.owner, stored.mandate, now
+        )
+        return stored if mandate is stored.mandate else replace(stored, mandate=mandate)
 
     async def _propose_option(
         self,
@@ -524,6 +534,7 @@ class SharedMeetingFlow:
         now: datetime,
         preferred: list[int],
         minimum: int,
+        calendar_managed: tuple[bool, bool],
     ) -> SharedOption | None:
         maximum = max(minimum, *preferred)
         windows = (_time_windows(left), _time_windows(right))
@@ -582,8 +593,12 @@ class SharedMeetingFlow:
         ):
             return None
         own, peer = await asyncio.gather(
-            self._compile(left, now, length, starts=(start,)),
-            self._compile(right, now, length, starts=(start,)),
+            self._compile(
+                left, now, length, starts=(start,), calendar_resolved=calendar_managed[0]
+            ),
+            self._compile(
+                right, now, length, starts=(start,), calendar_resolved=calendar_managed[1]
+            ),
         )
         offer = Offer(values={"time": start, "end": start + duration, "place": own_place})
         peer_offer = _with_place(offer, peer_place)
@@ -619,6 +634,11 @@ class SharedMeetingFlow:
         count: int = 1,
         fresh: bool = False,
     ) -> list[SharedOption]:
+        calendar_managed = (
+            left.mandate.calendar_schedule is not None,
+            right.mandate.calendar_schedule is not None,
+        )
+        left, right = await asyncio.gather(self._resolve(left, now), self._resolve(right, now))
         preferences = [await self._preferences.get(side.owner) for side in (left, right)]
         preferred = [
             item.get("default_duration_minutes", DEFAULT_MEETING_MINUTES) for item in preferences
@@ -659,7 +679,9 @@ class SharedMeetingFlow:
                 for side, prefs in zip((left, right), preferences, strict=True)
             )
         ):
-            option = await self._propose_option(request, left, right, now, preferred, minimum)
+            option = await self._propose_option(
+                request, left, right, now, preferred, minimum, calendar_managed
+            )
             if option is not None:
                 return [
                     SharedOption(
@@ -690,10 +712,18 @@ class SharedMeetingFlow:
             meeting_starts(left.mandate, now, self._bookings, left.owner, own_session),
             meeting_starts(right.mandate, now, self._bookings, right.owner, peer_session),
             calendar_meeting_starts(
-                self._calendar_links, left.owner, windows[0], now, fresh=refresh_calendars
+                None if calendar_managed[0] else self._calendar_links,
+                left.owner,
+                windows[0],
+                now,
+                fresh=refresh_calendars,
             ),
             calendar_meeting_starts(
-                self._calendar_links, right.owner, windows[1], now, fresh=refresh_calendars
+                None if calendar_managed[1] else self._calendar_links,
+                right.owner,
+                windows[1],
+                now,
+                fresh=refresh_calendars,
             ),
         )
         starts = (*starts, *own_free, *peer_free, *(own_calendar or ()), *(peer_calendar or ()))
@@ -710,8 +740,22 @@ class SharedMeetingFlow:
                 else starts
             )
             own, peer = await asyncio.gather(
-                self._compile(left, now, length, own_session, starts=candidates),
-                self._compile(right, now, length, peer_session, starts=candidates),
+                self._compile(
+                    left,
+                    now,
+                    length,
+                    own_session,
+                    starts=candidates,
+                    calendar_resolved=calendar_managed[0],
+                ),
+                self._compile(
+                    right,
+                    now,
+                    length,
+                    peer_session,
+                    starts=candidates,
+                    calendar_resolved=calendar_managed[1],
+                ),
             )
             for option in _common_offer(
                 AuthContext(view, own, request.counterpart, now, True),

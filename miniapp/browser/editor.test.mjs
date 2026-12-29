@@ -56,6 +56,8 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
 
     let active = null;
     let requiresKey = false;
+    let calendarConnected = true;
+    let calendarSyncs = 0;
     let policyChallenge;
     let publish;
     let platformPublish;
@@ -68,7 +70,18 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
       switch (path) {
         case "/miniapp/admin/status": return respond({}, 403);
         case "/miniapp/meetings": return respond({ timezone: "Europe/Moscow", meetings: [] });
-        case "/miniapp/profile/calendar": return respond({ connected: true, checked_at: "2026-12-21T06:00:00Z", blocked_slots: 1, complete: true, busy_intervals: [["2026-12-22T07:15:00Z", "2026-12-22T07:45:00Z"]] });
+        case "/miniapp/profile/calendar/sync":
+          calendarSyncs++;
+          // The sync response uses the same interval window as the calendar status.
+          // falls through
+        case "/miniapp/profile/calendar":
+          return respond(calendarConnected ? {
+            connected: true, checked_at: "2026-12-21T06:00:00Z",
+            checked_from: "2026-12-21T06:00:00Z", checked_until: "2026-12-28T06:00:00Z",
+            blocked_slots: 1, complete: true,
+            busy_intervals: [["2026-12-22T07:15:00Z", "2026-12-22T07:45:00Z"]],
+            reserved_intervals: [["2026-12-22T08:00:00Z", "2026-12-22T08:30:00Z"]],
+          } : { connected: false, configured: true });
         case "/miniapp/meeting-preferences": return respond(preferences);
         case "/miniapp/mandates/active": return respond({
           enrolled: true, owner_key: vectors.ed25519.public_key, recovery_key: null,
@@ -116,6 +129,8 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     assert.equal(await copy.isVisible(), false);
     const keyPolicy = page.getByRole("checkbox", { name: "Подпись условий только с устройства с ключом" });
     assert.equal(await keyPolicy.isChecked(), false);
+    const calendarMode = page.getByRole("switch", { name: /Доступность из Яндекс Календаря/ });
+    await calendarMode.waitFor();
     const previousWeek = page.getByRole("button", { name: "Предыдущая неделя" });
     const nextWeek = page.getByRole("button", { name: "Следующая неделя" });
     const week = page.locator(".week-viewport");
@@ -334,6 +349,38 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     await page.getByRole("button", { name: "Опубликовать", exact: true }).click();
     await page.getByText("Условия опубликованы.", { exact: true }).waitFor();
     assert.equal(platformPublish.expected_mandate_id, "new-mandate");
+    await calendarMode.check();
+    await page.waitForFunction(() => document.querySelector(".calendar-free")?.textContent.includes("11:30"));
+    assert.ok(calendarSyncs > 0);
+    await calendarMode.uncheck();
+    await page.locator(".week-viewport").waitFor();
+    await calendarMode.check();
+    const workingHours = page.locator(".calendar-work-hours");
+    for (const width of [320, 960]) {
+      await page.setViewportSize({ width, height: 800 });
+      await workingHours.scrollIntoViewIfNeeded();
+      assert.equal(await workingHours.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+      if (process.env.ENVOY_CALENDAR_SCREENSHOT) {
+        await workingHours.screenshot({ path: `/tmp/envoy-calendar-driven-${width}.png` });
+      }
+    }
+    await review.click();
+    await page.getByRole("button", { name: "Опубликовать", exact: true }).click();
+    await page.getByText("Условия опубликованы.", { exact: true }).waitFor();
+    assert.deepEqual(platformPublish.body.calendar_schedule, {
+      weekdays: [0, 1, 2, 3, 4], start_minute: 540, end_minute: 1080,
+    });
+    calendarConnected = false;
+    await page.reload();
+    await calendarMode.waitFor();
+    assert.equal(await calendarMode.isChecked(), true);
+    await page.getByText("Действующие условия", { exact: true }).click();
+    const activeChoices = page.locator(".active-choices");
+    await activeChoices.getByText("Свободные периоды на ближайшие 7 дней", { exact: true }).waitFor();
+    assert.doesNotMatch(await activeChoices.textContent(), /2000/);
+    await calendarMode.click();
+    await page.locator(".week-viewport").waitFor();
+    assert.equal(await calendarMode.count(), 0);
     assert.deepEqual(unexpected, []);
   } finally {
     await browser?.close();

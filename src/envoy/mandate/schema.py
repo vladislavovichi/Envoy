@@ -419,6 +419,18 @@ TEMPLATE_ISSUES: Mapping[str, Mapping[str, str]] = MappingProxyType(
 )
 
 
+class CalendarSchedule(FrozenModel):
+    weekdays: tuple[Annotated[int, Field(ge=0, le=6)], ...] = Field(min_length=1, max_length=7)
+    start_minute: int = Field(ge=0, lt=1440)
+    end_minute: int = Field(gt=0, le=1440)
+
+    @model_validator(mode="after")
+    def valid_hours(self) -> Self:
+        if self.start_minute >= self.end_minute or len(set(self.weekdays)) != len(self.weekdays):
+            raise ValueError("Calendar working days must be unique and hours must be ordered")
+        return self
+
+
 class Mandate(FrozenModel):
     version: int = Field(default=1, ge=1)
     template: Literal["meeting", "purchase", "advertisement", "exchange", "join", "freelance"]
@@ -435,6 +447,9 @@ class Mandate(FrozenModel):
 
     meeting_timezone: str | None = Field(default=None, exclude_if=lambda value: value is None)
     keep_across_weeks: bool = Field(default=False, exclude_if=lambda value: not value)
+    calendar_schedule: CalendarSchedule | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @field_validator("meeting_timezone")
     @classmethod
@@ -448,6 +463,10 @@ class Mandate(FrozenModel):
 
     @model_validator(mode="after")
     def check_issues(self) -> Self:
+        if self.calendar_schedule is not None and (
+            self.template != "meeting" or self.meeting_timezone is None
+        ):
+            raise ValueError("Calendar availability requires a meeting and a timezone")
         ids = {issue.id for issue in self.issues}
         if len(ids) != len(self.issues):
             raise ValueError("Duplicate issue ids")
@@ -461,6 +480,10 @@ class Mandate(FrozenModel):
         if required is not None and {issue.id: issue.kind for issue in self.issues} != required:
             listed = ", ".join(f"{name}:{kind}" for name, kind in required.items())
             raise ValueError(f"Template {self.template} requires issues {listed}")
+        if self.calendar_schedule is not None and any(
+            value != 1 for _, value in self.utility.value_functions["time"].points
+        ):
+            raise ValueError("Calendar working periods must have equal time priority")
         if self.template != "meeting" and any(
             isinstance(issue, DatetimeIssue) and issue.ends for issue in self.issues
         ):

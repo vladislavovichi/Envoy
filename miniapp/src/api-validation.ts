@@ -73,6 +73,9 @@ const editableMeeting = shape({
   deposit: optional(nullable(shape({ provider: string, required: string, amount: integer }))),
   meeting_timezone: optional(nullable(timezone)),
   keep_across_weeks: optional(boolean),
+  calendar_schedule: optional(nullable(shape({
+    weekdays: array(integer), start_minute: integer, end_minute: integer,
+  }))),
 });
 
 const mandateBody: Guard<Body> = (value): value is Body => {

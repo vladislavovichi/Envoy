@@ -1,9 +1,10 @@
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type ReactNode } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type ReactNode } from "react";
 import type { MeetingPreferences, CalendarStatus } from "./api";
 import { Availability, normalizeSlots, Priorities, type AvailabilityFocus } from "./availability";
-import { t } from "./locale";
-import { DEPOSIT_WARNING, formBounds, type MeetingState } from "./mandate";
-import { dayChoices, isPastWeekSlot, slotIssue, weekStart } from "./schedule";
+import { CalendarFreePeriods } from "./calendar";
+import { locale, t } from "./locale";
+import { DEFAULT_CALENDAR_SCHEDULE, DEPOSIT_WARNING, formBounds, validCalendarSchedule, type MeetingState } from "./mandate";
+import { dayChoices, isPastWeekSlot, minuteLabel, slotIssue, weekdayLabel, weekStart } from "./schedule";
 import { Button, Disclosure, Field, revealDisclosure } from "./ui";
 
 export type EditorHandle = {
@@ -29,10 +30,14 @@ function Toggle({ label, hint, checked, disabled, onChange }: {
       onChange={event => onChange(event.currentTarget.checked)} /></label>;
 }
 
-export function MeetingEditor({ ref, initial, preferences, saved, previousSlots, calendar, disabled, onChange, onPreferenceChange, children }:
+export function MeetingEditor({ ref, initial, preferences, saved, previousSlots, calendar, disabled, onChange, onCalendarModeChange, onPreferenceChange, children }:
   { ref: Ref<EditorHandle>; initial: MeetingState; preferences: MeetingPreferences; saved: MeetingState | null;
     previousSlots: string[]; calendar: CalendarStatus; disabled: boolean; onChange: () => void;
+    onCalendarModeChange: (enabled: boolean) => void;
     onPreferenceChange: (changes: Partial<MeetingPreferences>) => void; children: ReactNode }) {
+  const [calendarMode, setCalendarMode] = useState(Boolean(initial.calendar_schedule));
+  const [schedule, setSchedule] = useState(initial.calendar_schedule ?? DEFAULT_CALENDAR_SCHEDULE);
+  useEffect(() => onCalendarModeChange(calendarMode), [calendarMode, onCalendarModeChange]);
   const [values, setValues] = useState(initial);
   const [slots, setSlots] = useState(() => normalizeSlots(initial.slots));
   const [places, setPlaces] = useState(() => (initial.places.length ? initial.places : [""]).map((value, id) => ({ value, id })));
@@ -87,7 +92,8 @@ export function MeetingEditor({ ref, initial, preferences, saved, previousSlots,
     let monday = "";
     try { monday = weekStart(dayChoices(zone)[0]); } catch { /* Drafts can contain an unfinished timezone. */ }
     return {
-      slots: includePast ? [...slots] : slots.filter(value => !isPastWeekSlot(value, monday)),
+      slots: calendarMode ? [] : includePast ? [...slots] : slots.filter(value => !isPastWeekSlot(value, monday)),
+      ...(calendarMode ? { calendar_schedule: schedule } : {}),
       timezone: zone,
       places: places.map(({ value }) => value.trim()).filter(Boolean),
       excluded: excluded.split("\n").map(line => line.trim()).filter(Boolean),
@@ -108,23 +114,31 @@ export function MeetingEditor({ ref, initial, preferences, saved, previousSlots,
       timezone.current?.focus();
       throw new Error(t("editor.timezone_error"));
     }
-    const active = current().slots;
-    if (!active.length) {
-      setAvailabilityFocus({ day: "add" });
-      throw new Error(t("common.time_required"));
-    }
-    const issue = slotIssue(active, zone, saved?.timezone === zone ? saved.slots : []);
-    if (issue) {
-      const day = active[issue.index]!.split("T")[0]!;
-      if (/^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day))) {
-        setAvailabilityFocus({ day, today });
-      } else {
-        revealDisclosure(advanced.current);
-        revealDisclosure(priorities.current);
-        setInvalidIndex(issue.index);
-        priorities.current?.querySelectorAll("li")[issue.index]?.querySelector("input")?.focus();
+    if (calendarMode) {
+      if (!calendar.connected) throw new Error(t("calendar.connect_to_publish"));
+      if (!validCalendarSchedule(schedule)) {
+        editor.current?.querySelector<HTMLInputElement>("#calendar-work-hours input")?.focus();
+        throw new Error(t("calendar.work_hours_error"));
       }
-      throw new Error(issue.message);
+    } else {
+      const active = current().slots;
+      if (!active.length) {
+        setAvailabilityFocus({ day: "add" });
+        throw new Error(t("common.time_required"));
+      }
+      const issue = slotIssue(active, zone, saved?.timezone === zone ? saved.slots : []);
+      if (issue) {
+        const day = active[issue.index]!.split("T")[0]!;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day))) {
+          setAvailabilityFocus({ day, today });
+        } else {
+          revealDisclosure(advanced.current);
+          revealDisclosure(priorities.current);
+          setInvalidIndex(issue.index);
+          priorities.current?.querySelectorAll("li")[issue.index]?.querySelector("input")?.focus();
+        }
+        throw new Error(issue.message);
+      }
     }
     const seen = new Set<string>();
     for (const { id, value } of places) {
@@ -202,9 +216,50 @@ export function MeetingEditor({ ref, initial, preferences, saved, previousSlots,
     onPreferenceChange({ [key]: value });
   }
 
+  function openTimezone() {
+    revealDisclosure(advanced.current);
+    timezone.current?.focus();
+    timezone.current?.select();
+  }
+  function changeSchedule(patch: Partial<typeof schedule>) {
+    setSchedule(current => ({ ...current, ...patch }));
+    changed();
+  }
+  function changeHour(key: "start_minute" | "end_minute", value: string) {
+    const [hours, minutes] = value.split(":").map(Number);
+    const minute = value ? hours! * 60 + minutes! : NaN;
+    changeSchedule({ [key]: key === "end_minute" && minute === 0 ? 1440 : minute });
+  }
+
   return <div className="meeting-editor" ref={editor}>
-    <Availability {...{ slots, zone, saved, calendar, previousSlots }} onChange={changeSlots} focus={availabilityFocus}
-      onTimezone={() => { revealDisclosure(advanced.current); timezone.current?.focus(); timezone.current?.select(); }} />
+    {(calendar.connected || calendarMode) && <Toggle label={t("calendar.source")} hint={t("calendar.source_hint")}
+      checked={calendarMode} {...{ disabled }} onChange={enabled => { setCalendarMode(enabled); changed(); }} />}
+    {calendarMode ? <section className="availability calendar-work-hours" aria-labelledby="calendar-work-title">
+      <div className="section-title">
+        <h2 id="calendar-work-title">{t("calendar.work_hours")}</h2>
+        <Button className="text-button" onClick={openTimezone}>{zone || t("common.timezone")}</Button>
+      </div>
+      <fieldset id="calendar-work-hours" className="calendar-work-days" aria-label={t("calendar.work_hours")}>
+        {Array.from({ length: 7 }, (_, index) => <label key={index}>
+          <span>{weekdayLabel(index)}</span>
+          <input type="checkbox" checked={schedule.weekdays.includes(index)} onChange={event => {
+            const weekdays = event.currentTarget.checked
+              ? [...schedule.weekdays, index].sort((a, b) => a - b)
+              : schedule.weekdays.filter(day => day !== index);
+            changeSchedule({ weekdays });
+          }} />
+        </label>)}
+      </fieldset>
+      <div className="field-grid">
+        {([["start_minute", "calendar.work_start"], ["end_minute", "calendar.work_end"]] as const).map(([key, label]) =>
+          <Field key={key} id={key} label={t(label)}>
+            <input id={key} type="time" step="60" lang={locale} value={Number.isFinite(schedule[key]) ? minuteLabel(schedule[key] % 1440) : ""}
+              onChange={event => changeHour(key, event.currentTarget.value)} />
+          </Field>)}
+      </div>
+      <CalendarFreePeriods {...{ calendar, schedule, zone }} />
+    </section> : <Availability {...{ slots, zone, saved, calendar, previousSlots }} onChange={changeSlots}
+      focus={availabilityFocus} onTimezone={openTimezone} />}
     <div className="editor-settings">
       <div className="ordered-fields">
         <div className="section-title"><h2>{t("common.where")}</h2>
@@ -243,8 +298,8 @@ export function MeetingEditor({ ref, initial, preferences, saved, previousSlots,
           checked={values.confirm_before_agreeing} {...{ disabled }} onChange={value => preference("confirm_before_agreeing", value)} />
         <Toggle label={t("editor.auto_title")} hint={t("editor.auto_title_hint")} checked={autoTitle}
           {...{ disabled }} onChange={value => preference("auto_meeting_title", value)} />
-        <Toggle label={t("editor.renew_terms")} hint={t(values.keep_across_weeks ? "editor.renew_on" : "editor.renew_off")}
-          checked={Boolean(values.keep_across_weeks)} {...{ disabled }} onChange={value => preference("keep_across_weeks", value)} />
+        {!calendarMode && <Toggle label={t("editor.renew_terms")} hint={t(values.keep_across_weeks ? "editor.renew_on" : "editor.renew_off")}
+          checked={Boolean(values.keep_across_weeks)} {...{ disabled }} onChange={value => preference("keep_across_weeks", value)} />}
         {preferenceNumbers.map(([key, id, label, max, hint]) => numberField(key, id, t(label), 1, max, hint ? t(hint) : undefined))}
         <Disclosure ref={advanced} title={t("editor.advanced")}>
           <div className="disclosure-content">
@@ -255,7 +310,7 @@ export function MeetingEditor({ ref, initial, preferences, saved, previousSlots,
             <datalist id="timezones">{zones.map(value => <option key={value} value={value} />)}</datalist>
             <Toggle label={t("editor.private_schedule")} hint={t("editor.private_schedule_hint")} checked={Boolean(values.private_calendar)}
               {...{ disabled }} onChange={value => preference("private_calendar", value)} />
-            <Priorities details={priorities} {...{ slots, zone, invalidIndex }} onChange={changeSlots} />
+            {!calendarMode && <Priorities details={priorities} {...{ slots, zone, invalidIndex }} onChange={changeSlots} />}
             <Disclosure ref={custom} title={t("editor.preferences")}>
               <div className="disclosure-content">
                 <Field id="excluded" label={t("common.excluded_places")} hint={t("editor.excluded_hint")}>

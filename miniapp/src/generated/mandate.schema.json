@@ -70,6 +70,41 @@
       "title": "BlindPrice",
       "type": "object"
     },
+    "CalendarSchedule": {
+      "additionalProperties": false,
+      "properties": {
+        "end_minute": {
+          "exclusiveMinimum": 0,
+          "maximum": 1440,
+          "title": "End Minute",
+          "type": "integer"
+        },
+        "start_minute": {
+          "exclusiveMaximum": 1440,
+          "minimum": 0,
+          "title": "Start Minute",
+          "type": "integer"
+        },
+        "weekdays": {
+          "items": {
+            "maximum": 6,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 7,
+          "minItems": 1,
+          "title": "Weekdays",
+          "type": "array"
+        }
+      },
+      "required": [
+        "weekdays",
+        "start_minute",
+        "end_minute"
+      ],
+      "title": "CalendarSchedule",
+      "type": "object"
+    },
     "Cmp": {
       "additionalProperties": false,
       "properties": {
@@ -772,6 +807,17 @@
   },
   "additionalProperties": false,
   "properties": {
+    "calendar_schedule": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CalendarSchedule"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "deposit": {
       "anyOf": [
         {

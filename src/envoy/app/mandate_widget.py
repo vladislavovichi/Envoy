@@ -104,6 +104,9 @@ class MandateWidgetFlow:
         if active is None:
             await self._text(user_id, tr("terms_editor.fallback_prompt"))
             return
+        if active.mandate.calendar_schedule is not None:
+            await self.send_editor(user_id)
+            return
         draft = await self._mandates.save_draft(owner, active.mandate, self._rng.token_bytes(32))
         view = project(draft.mandate, draft.version, self._label)
         encoded = _encode(view)

@@ -10,6 +10,8 @@ from pydantic import ValidationError
 from envoy.domain.offer import Offer
 from envoy.mandate.grid import CandidateGrid
 from envoy.mandate.schema import (
+    Cmp,
+    DatetimeIssue,
     DepositPolicy,
     Escalation,
     Issue,
@@ -172,9 +174,15 @@ class CompiledMandate:
 
 def compile_mandate(mandate: Mandate) -> CompiledMandate:
     grid = CandidateGrid(mandate.issues)
+    predicates = mandate.hard_constraints + mandate.reservation.constraints
+    if mandate.calendar_schedule is not None:
+        time = next(issue for issue in mandate.issues if isinstance(issue, DatetimeIssue))
+        predicates += (
+            Cmp(issue="time", op="not_in", value=[start.isoformat() for start in time.choices]),
+        )
     return CompiledMandate(
         grid=grid,
-        constraints=Constraints(grid, mandate.hard_constraints + mandate.reservation.constraints),
+        constraints=Constraints(grid, predicates),
         utility=Utility(grid, mandate.utility),
         reservation=mandate.reservation.minimum_utility,
         limits=mandate.limits,

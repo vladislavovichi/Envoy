@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { dateLocale, t } from "./locale";
 import { ApiError, type ApiClient, type CalendarStatus } from "./api";
+import { validCalendarSchedule, type CalendarSchedule } from "./mandate";
+import { calendarFreePeriods } from "./schedule";
 import { Button, Field, Icon, Modal } from "./ui";
 
 const errors: Record<string, string> = {
@@ -186,7 +188,36 @@ export function CalendarSettings({ api }: { api: ApiClient }) {
   </section>;
 }
 
-export function CalendarSync({ api, onChange }: { api: ApiClient; onChange: (calendar: CalendarStatus) => void }) {
+export function CalendarFreePeriods({ calendar, schedule, zone }: {
+  calendar: CalendarStatus; schedule: CalendarSchedule; zone: string;
+}) {
+  let periods: [number, number][] | undefined;
+  if (calendar.connected && calendar.complete && calendar.checked_from && calendar.checked_until
+    && validCalendarSchedule(schedule)) {
+    try {
+      const lower = Date.parse(calendar.checked_from);
+      const upper = Date.parse(calendar.checked_until);
+      periods = calendarFreePeriods(schedule, zone, [
+        ...(calendar.busy_intervals ?? []), ...(calendar.reserved_intervals ?? []),
+      ]).map(([start, end]): [number, number] => [Math.max(start, lower), Math.min(end, upper)])
+        .filter(([start, end]) => end > start);
+    } catch { /* The editor may contain an unfinished timezone. */ }
+  }
+  const format = periods?.length
+    ? new Intl.DateTimeFormat(dateLocale, { timeZone: zone, weekday: "short", day: "numeric", month: "short",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    : undefined;
+  return <div className="calendar-free">
+    <strong>{t("calendar.free_next_week")}</strong>
+    {format && periods ? <ul>{periods.map(([start, end]) =>
+      <li key={start}>{format.formatRange(start, end)}</li>)}</ul>
+      : <p className="muted">{t(periods ? "calendar.no_free" : calendar.connected ? "calendar.exact_required" : "calendar.connect_for_availability")}</p>}
+  </div>;
+}
+
+export function CalendarSync({ api, onChange, autoRefresh }: {
+  api: ApiClient; onChange: (calendar: CalendarStatus) => void; autoRefresh: boolean;
+}) {
   const [message, setMessage] = useState("");
   const [running, setRunning] = useState(false);
   const [calendar, setCalendar] = useCalendar(() => setMessage(""));
@@ -201,15 +232,31 @@ export function CalendarSync({ api, onChange }: { api: ApiClient; onChange: (cal
     if (!calendar) return;
     callback.current(calendar);
   }, [calendar]);
+  const pending = useRef(false);
   async function sync() {
+    if (pending.current) return;
+    pending.current = true;
     setRunning(true);
     setMessage(t("calendar.syncing"));
     try { await synchronize(api); }
     catch (error) {
       setMessage(error instanceof ApiError && error.reason === "calendar_not_connected"
         ? t("calendar.removed") : t("calendar.sync_error"));
-    } finally { setRunning(false); }
+    } finally { pending.current = false; setRunning(false); }
   }
+  useEffect(() => {
+    if (!autoRefresh || !calendar?.connected) return;
+    function refreshVisible() {
+      if (document.visibilityState === "visible") void sync();
+    }
+    refreshVisible();
+    const timer = window.setInterval(refreshVisible, 60_000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
+  }, [api, autoRefresh, calendar?.connected]);
   return <div className="calendar-sync" hidden={!calendar?.connected}>
     <p className="muted" role="status">{message || (calendar && summary(calendar))}</p>
     <SyncButton disabled={running} syncing={running} onClick={() => void sync()} />
