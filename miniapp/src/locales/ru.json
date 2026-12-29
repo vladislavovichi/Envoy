@@ -196,6 +196,7 @@
   "app.terms_cancelled": "Условия отменены.",
   "app.test_payment": "Тестовая оплата",
   "app.test_payment_amount": "Тестовая оплата · {price} ₽",
+  "app.processing_payment": "Обрабатываем тестовую оплату…",
   "app.unavailable": "Envoy временно недоступен. Попробуйте ещё раз.",
   "app.until_monday": "До понедельника, 00:00 по часовому поясу встречи",
   "app.until_replaced": "До отмены или публикации новых условий",

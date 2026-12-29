@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import type { ApiClient } from "./api";
 import { CalendarSettings } from "./calendar";
 import { dateLocale, interpolate, t } from "./locale";
@@ -17,20 +17,36 @@ export function Profile({ api, user, active }: {
   const [subscriptionOpened, setSubscriptionOpened] = useState(false);
   const [subscription, setSubscription] = useState<Awaited<ReturnType<ApiClient["subscription"]>>>();
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState<"check" | "payment">();
+  const inFlight = useRef(false);
+  const restoreFocus = useRef(false);
+  const subscriptionSection = useRef<HTMLDetailsElement>(null);
+  const payButton = useRef<HTMLButtonElement>(null);
   const state = subscription;
   const payable = state && !state.included && !state.active;
-  const status = error || (!state ? t("app.checking_subscription") : state.included
+  const status = !state ? (loading || !error ? t("app.checking_subscription") : "") : state.included || (state.active && !state.expires_at)
     ? t("app.access_active") : state.active && state.expires_at
       ? t("app.subscription_active", { date: formatDate(state.expires_at, DAY) })
-      : t("app.subscription_price", { price: state.price }));
+      : t("app.subscription_price", { price: state.price });
+
+  useLayoutEffect(() => {
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
+    subscriptionSection.current?.querySelector("summary")?.focus({ preventScroll: true });
+  }, [subscription]);
 
   async function loadSubscription(activate = false) {
-    setLoading(true);
-    setError("");
-    try { setSubscription(await (activate ? api.paySubscription() : api.subscription())); }
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setLoading(activate ? "payment" : "check");
+    try {
+      const result = await (activate ? api.paySubscription() : api.subscription());
+      restoreFocus.current = activate && (result.included || result.active) && document.activeElement === payButton.current;
+      setSubscription(result);
+      setError("");
+    }
     catch (failure) { setError(explain(failure)); }
-    finally { setLoading(false); }
+    finally { inFlight.current = false; setLoading(undefined); }
   }
 
   return <section className="content profile-panel" hidden={!active}>
@@ -53,17 +69,21 @@ export function Profile({ api, user, active }: {
               .map((part, index) => <Fragment key={index}>{part}</Fragment>)}</p>
           </div>
         </Disclosure>
-        <Disclosure title={<><Icon name="shield" />{t("app.subscription")}</>} onToggle={event => {
+        <Disclosure ref={subscriptionSection} title={<><Icon name="shield" />{t("app.subscription")}</>} onToggle={event => {
           if (!event.currentTarget.open || subscriptionOpened) return;
           setSubscriptionOpened(true);
           void loadSubscription();
         }}>
           <div className="disclosure-content">
-            <p role="status">{status}</p>
-            {payable && <Button className="primary" disabled={loading} onClick={() => void loadSubscription(true)}>
+            <p role="status" hidden={!status}>{status}</p>
+            {payable && <Button ref={payButton} className="primary" aria-disabled={Boolean(loading)} onClick={() => void loadSubscription(true)}>
               {t("app.test_payment_amount", { price: state.price })}
             </Button>}
-            <Button hidden={!error || Boolean(payable)} onClick={() => void loadSubscription()}>{t("common.retry")}</Button>
+            <p className={loading === "payment" ? "feedback" : !loading && error ? "feedback error" : "visually-hidden"} role="status">
+              {loading === "payment" ? t("app.processing_payment") : !loading ? error : ""}
+            </p>
+            <Button hidden={!error || Boolean(payable)} aria-disabled={Boolean(loading)}
+              onClick={() => void loadSubscription()}>{t("common.retry")}</Button>
           </div>
         </Disclosure>
         <Disclosure title={<><Icon name="calendar" />{t("common.calendar")}</>} onToggle={event => {
