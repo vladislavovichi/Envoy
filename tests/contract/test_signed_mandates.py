@@ -10,6 +10,7 @@ from envoy.app.owner_signing import InMemoryOwnerSigningStore, SigningRejected
 from envoy.crypto.aead import ContentCipher
 from envoy.crypto.keys import SigningKey
 from envoy.domain.ids import AgentId, OfferHash, SessionId, owner_for_user
+from envoy.mandate.commitment import attestation_bytes
 from envoy.mandate.ports import InMemoryMandateStore
 from envoy.persistence.owner_signing import PgOwnerSigningStore
 from envoy.persistence.state_stores import PgMandateStore
@@ -70,6 +71,7 @@ def parts(backend, request):
         agent_key=AGENT.public().to_bytes(),
         agent_id=AgentId(UUID(int=9)),
         bot_id=501,
+        platform_signer=AGENT,
         escalations=gateway,
     )
     return api, store, mandates, clock, gateway
@@ -138,6 +140,65 @@ async def test_signed_activation_replay_and_tampering(parts) -> None:
         await api.confirm(OWNER, other.id, signature)
     with pytest.raises(SigningRejected, match="unknown_challenge"):
         await api.confirm(owner_for_user(STRANGER), challenge.id, signature)
+
+
+async def test_mandate_key_policy_controls_platform_publication(parts, aiohttp_server) -> None:
+    import aiohttp
+
+    api, store, mandates, *_ = parts
+    server = await aiohttp_server(api.app())
+    init = sign_init_data({"auth_date": str(int(T0.timestamp())), "user": '{"id": 1}'}, TOKEN)
+    headers = {"Authorization": f"tma {init}"}
+    endpoint = server + "/miniapp/mandates/publish"
+    params = {"body": meeting_data(), "expected_mandate_id": None}
+
+    assert (await api.active(OWNER))["mandate_key_required"] is False
+    with pytest.raises(SigningRejected, match="not_enrolled"):
+        await sign(api, "mandate_policy", {"required": True})
+
+    async with aiohttp.ClientSession() as client:
+        async with client.post(endpoint, json=params) as response:
+            assert response.status == 401
+        async with client.post(endpoint, headers=headers, json=params) as response:
+            assert response.status == 200
+            params["expected_mandate_id"] = (await response.json())["mandate_id"]
+        platform = await mandates.active(OWNER)
+        assert platform.attestation == "platform"
+        assert AGENT.public().verify(attestation_bytes(platform.mandate), platform.signature)
+
+        await enroll(api)
+        enable, proof = await sign(api, "mandate_policy", {"required": True})
+        await api.confirm(OWNER, enable.id, proof)
+        assert (await api.active(OWNER))["mandate_key_required"] is True
+        assert (await api.active(owner_for_user(STRANGER)))["mandate_key_required"] is False
+        assert await mandates.active(OWNER) == platform
+        async with client.post(endpoint, headers=headers, json=params) as response:
+            assert response.status == 409
+            assert await response.json() == {"error": "signing_required"}
+        draft = await mandates.save_draft(OWNER, meeting_mandate(), b"b" * 32)
+        with pytest.raises(SigningRejected, match="signing_required"):
+            await store.publish_platform(OWNER, draft, platform.version, b"s" * 64)
+
+        await activate(api)
+        signed = await mandates.active(OWNER)
+        assert signed.attestation == "owner"
+        disable, proof = await sign(api, "mandate_policy", {"required": False})
+        stale, stale_proof = await sign(api, "mandate_policy", {"required": False})
+        with pytest.raises(SigningRejected, match="bad_signature"):
+            await api.confirm(OWNER, disable.id, AGENT.sign(disable.bytes_to_sign))
+        assert (await api.active(OWNER))["mandate_key_required"] is True
+        await api.confirm(OWNER, disable.id, proof)
+
+        async with client.post(endpoint, headers=headers, json=params) as response:
+            assert await response.json() == {"error": "stale_version"}
+        params["expected_mandate_id"] = str(signed.id)
+        async with client.post(endpoint, headers=headers, json=params) as response:
+            assert response.status == 200
+        enable, proof = await sign(api, "mandate_policy", {"required": True})
+        await api.confirm(OWNER, enable.id, proof)
+        with pytest.raises(SigningRejected, match="stale_version"):
+            await api.confirm(OWNER, stale.id, stale_proof)
+        assert (await api.active(OWNER))["mandate_key_required"] is True
 
 
 async def test_stale_version_and_concurrent_confirmations_activate_once(parts) -> None:

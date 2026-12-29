@@ -27,6 +27,7 @@ export function explain(error: unknown): string {
       invalid_mandate: t("app.invalid_terms"),
       challenge_expired: t("app.expired_signature"),
       stale_version: t("app.stale_terms"),
+      signing_required: t("app.mandate_key_changed"),
     };
     return messages[error.reason] ?? t("app.action_error");
   }

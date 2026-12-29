@@ -22,7 +22,9 @@ const preferences = {
 
 describe("Mini App API response validation", () => {
   it("accepts nullable and optional fields and a previous-week meeting mandate", async () => {
-    await expect(client(status).active()).resolves.toEqual(status);
+    await expect(client(status).active()).resolves.toEqual({ ...status, mandate_key_required: false });
+    await expect(client({ ...status, mandate_key_required: true }).active())
+      .resolves.toMatchObject({ mandate_key_required: true });
     await expect(client({ ...status, previous_schedule: null }).active()).resolves.toMatchObject(status);
     await expect(client({ ...status, previous_schedule: mandate }).active())
       .resolves.toMatchObject({ previous_schedule: mandate });
@@ -33,6 +35,8 @@ describe("Mini App API response validation", () => {
 
   it("reports missing and invalid fields at the API boundary", async () => {
     await expect(client({ enrolled: true }).active()).rejects.toThrow(InvalidApiResponse);
+    await expect(client({ ...status, mandate_key_required: "true" }).active())
+      .rejects.toThrow("mandates/active.mandate_key_required");
     await expect(client({ ...status, previous_schedule: { ...mandate, issues: [] } }).active())
       .rejects.toThrow("mandates/active.previous_schedule");
     await expect(client({ meetings: [{ ...meeting, start: 17 }], timezone: "UTC" }).meetings())

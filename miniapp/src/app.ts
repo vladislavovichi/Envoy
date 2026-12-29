@@ -26,6 +26,7 @@ const TITLES: Record<SigningChallenge["purpose"], string> = {
   set_recovery: t("common.recovery_code"),
   recover_owner: t("signing.revoke_key_title"),
   mandate: t("signing.publish_title"),
+  mandate_policy: t("app.mandate_key_policy"),
   cancel_mandate: t("signing.cancel_title"),
   delegate: t("signing.delegate_title"),
   escalation: t("signing.confirm_title"),
@@ -96,6 +97,16 @@ export class MiniApp {
         t("signing.cancel_republish"),
         t("signing.cancel_existing"),
       ],
+    };
+  }
+
+  async prepareMandatePolicy(required: boolean): Promise<PendingConfirmation> {
+    this.requireSigning();
+    const challenge = await this.api.challenge("mandate_policy", { required });
+    return {
+      challenge,
+      title: TITLES.mandate_policy,
+      details: [t(required ? "app.enable_mandate_key_hint" : "app.disable_mandate_key_hint")],
     };
   }
 

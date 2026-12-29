@@ -146,6 +146,7 @@ button:not(:disabled):active { opacity: .72; }
 }
 .terms-panel > .disclosure + .disclosure { margin-top: 8px; }
 .terms-panel > .disclosure > summary { min-height: 54px; }
+.terms-panel > .mandate-key-toggle { margin-block: 8px; padding-inline: var(--card-padding); }
 .meeting-editor + .disclosure { margin-top: 22px; }
 .section-title, .row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
 .row-actions span { margin-right: auto; }

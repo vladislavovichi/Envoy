@@ -11,10 +11,12 @@ from envoy.app.owner_signing import (
     ActivateMandate,
     CancelMandate,
     EnrollKey,
+    MandateKeyPolicy,
     Mutation,
     NoMutation,
     RecoverOwner,
     RevokeDelegations,
+    SetMandateKeyPolicy,
     SetRecovery,
     SigningRejected,
     StoredChallenge,
@@ -23,7 +25,7 @@ from envoy.app.owner_signing import (
 )
 from envoy.domain.canonical import decode, encode
 from envoy.domain.ids import OwnerId
-from envoy.mandate.ports import MandateNotFound, MandateStateError
+from envoy.mandate.ports import MandateNotFound, MandateStateError, StoredMandate
 from envoy.mandate.signatures import Purpose
 from envoy.persistence.models import OwnerDelegationRow, OwnerKeyRow, SigningChallengeRow
 from envoy.persistence.state_stores import PgMandateStore
@@ -60,6 +62,30 @@ class PgOwnerSigningStore:
         async with self._sessions() as db:
             row = await db.get(OwnerKeyRow, owner)
             return None if row is None else row.recovery_key
+
+    async def mandate_key_policy(self, owner: OwnerId) -> MandateKeyPolicy:
+        async with self._sessions() as db:
+            row = await db.get(OwnerKeyRow, owner)
+            return (
+                MandateKeyPolicy()
+                if row is None
+                else MandateKeyPolicy(row.mandate_key_required, row.mandate_key_revision)
+            )
+
+    async def publish_platform(
+        self, owner: OwnerId, draft: StoredMandate, expected_version: int | None, signature: bytes
+    ) -> StoredMandate:
+        async with self._sessions.begin() as db:
+            await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(str(owner)))))
+            row = await db.get(OwnerKeyRow, owner)
+            if row is not None and row.mandate_key_required:
+                raise SigningRejected("signing_required")
+            try:
+                return await self._mandates.activate_version_in(
+                    db, owner, draft.id, expected_version, signature, attestation="platform"
+                )
+            except (MandateStateError, MandateNotFound) as error:
+                raise SigningRejected(str(error)) from None
 
     async def put_challenge(self, challenge: StoredChallenge) -> None:
         async with self._sessions.begin() as db:
@@ -114,9 +140,19 @@ class PgOwnerSigningStore:
                         .where(OwnerDelegationRow.owner_id == mutation.owner)
                         .values(revoked=True)
                     )
+            case SetMandateKeyPolicy(owner=owner):
+                row = await db.get(OwnerKeyRow, owner, with_for_update=True)
+                if row is None:
+                    raise SigningRejected("stale_key")
+                policy = mutation.update(
+                    row.public_key,
+                    MandateKeyPolicy(row.mandate_key_required, row.mandate_key_revision),
+                )
+                row.mandate_key_required = policy.required
+                row.mandate_key_revision = policy.revision
             case ActivateMandate():
                 try:
-                    await self._mandates.activate_signed_in(
+                    await self._mandates.activate_version_in(
                         db,
                         mutation.owner,
                         mutation.mandate_id,

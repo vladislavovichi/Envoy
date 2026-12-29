@@ -223,6 +223,13 @@ export class ApiClient {
     return activeResponse(await this.response("/miniapp/mandates/active", { cache: "no-store" }));
   }
 
+  publishMandate(body: Record<string, unknown>, expectedMandateId: string | null): Promise<{ mandate_id: string }> {
+    return this.request("/miniapp/mandates/publish", {
+      method: "POST",
+      body: JSON.stringify({ body, expected_mandate_id: expectedMandateId }),
+    });
+  }
+
   challenge(purpose: SigningChallenge["purpose"], params: Record<string, unknown>): Promise<SigningChallenge> {
     return this.request("/miniapp/challenges", {
       method: "POST",

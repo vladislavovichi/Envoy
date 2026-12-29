@@ -44,17 +44,21 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
         };
       };
       const secure = storage();
-      secure.setItem("envoy_owner_seed", seed);
+      const keyStorage = localStorage.getItem("test-no-owner-key");
+      if (!keyStorage) secure.setItem("envoy_owner_seed", seed);
       window.Telegram = { WebApp: {
         initData: "browser-fixture", version: "9.0", colorScheme: "light",
         initDataUnsafe: { user: { first_name: "Анна" } },
         ready() {}, isVersionAtLeast: () => true,
-        SecureStorage: secure, DeviceStorage: storage(),
+        SecureStorage: keyStorage === "unsupported" ? undefined : secure, DeviceStorage: storage(),
       } };
     }, vectors.ed25519.seed);
 
     let active = null;
+    let requiresKey = false;
+    let policyChallenge;
     let publish;
+    let platformPublish;
     let signature;
     await page.route("**/miniapp/**", async route => {
       const request = route.request();
@@ -68,20 +72,33 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
         case "/miniapp/meeting-preferences": return respond(preferences);
         case "/miniapp/mandates/active": return respond({
           enrolled: true, owner_key: vectors.ed25519.public_key, recovery_key: null,
+          mandate_key_required: requiresKey,
           mandate: active, previous_schedule: previous, delegation: null,
         });
-        case "/miniapp/challenges":
-          publish = request.postDataJSON();
+        case "/miniapp/challenges": {
+          const challenge = request.postDataJSON();
+          if (challenge.purpose === "mandate_policy") policyChallenge = challenge.params.required;
+          else publish = challenge;
           return respond({
-            id: "publish", purpose: "mandate", bytes_to_sign: vectors.ed25519.message,
+            id: challenge.purpose, purpose: challenge.purpose, bytes_to_sign: vectors.ed25519.message,
             expires_at: "2026-12-21T06:10:00Z",
           });
-        case "/miniapp/challenges/publish/signature":
+        }
+        case "/miniapp/challenges/mandate_policy/signature":
+          assert.equal(request.postDataJSON().signature, vectors.ed25519.signature);
+          requiresKey = policyChallenge;
+          return respond({ mandate_key_required: requiresKey });
+        case "/miniapp/challenges/mandate/signature":
           signature = request.postDataJSON().signature;
           active = {
             id: "new-mandate", version: 5, attestation: "owner", body: publish.params.body,
             expires_at: "2026-12-27T21:00:00Z",
           };
+          return respond({ mandate_id: active.id });
+        case "/miniapp/mandates/publish":
+          assert.equal(requiresKey, false);
+          platformPublish = request.postDataJSON();
+          active = { ...active, id: "platform-mandate", version: 6, attestation: "platform", body: platformPublish.body };
           return respond({ mandate_id: active.id });
         default:
           unexpected.push(`${request.method()} ${path}`);
@@ -97,6 +114,8 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     assert.equal(await page.getByRole("heading", { name: "Условия встречи" })
       .evaluate(node => node === document.activeElement), true);
     assert.equal(await copy.isVisible(), false);
+    const keyPolicy = page.getByRole("checkbox", { name: "Подпись условий только с устройства с ключом" });
+    assert.equal(await keyPolicy.isChecked(), false);
     const previousWeek = page.getByRole("button", { name: "Предыдущая неделя" });
     const nextWeek = page.getByRole("button", { name: "Следующая неделя" });
     const week = page.locator(".week-viewport");
@@ -261,6 +280,10 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     await page.getByRole("button", { name: /Изменить часовой пояс/ }).tap();
     await page.waitForFunction(() => document.activeElement?.id === "timezone");
     await page.getByRole("textbox", { name: "Место 1" }).fill("Кафе у метро");
+    await keyPolicy.click();
+    await page.getByRole("button", { name: "Включить", exact: true }).click();
+    await page.getByText("Подпись ключом владельца обязательна.").waitFor();
+    assert.equal(await keyPolicy.isChecked(), true);
     await page.getByRole("button", { name: "Проверить условия" }).click();
     const confirm = page.getByRole("button", { name: "Подписать и опубликовать" });
     await confirm.click();
@@ -286,6 +309,31 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     if (process.env.ENVOY_EDITOR_SCREENSHOT) {
       await page.screenshot({ path: process.env.ENVOY_EDITOR_SCREENSHOT });
     }
+
+    await page.evaluate(() => localStorage.setItem("test-no-owner-key", "1"));
+    await page.reload();
+    await keyPolicy.waitFor();
+    assert.equal(await keyPolicy.isChecked(), true);
+    await keyPolicy.click();
+    await page.getByText("Для подписи используйте устройство, на котором создан ключ владельца.").waitFor();
+    assert.equal(requiresKey, true);
+    assert.equal(await keyPolicy.isChecked(), true);
+
+    await page.evaluate(() => localStorage.removeItem("test-no-owner-key"));
+    await page.reload();
+    await keyPolicy.click();
+    await page.getByRole("button", { name: "Выключить", exact: true }).click();
+    await page.getByText("Публикация с подписью Envoy доступна.").waitFor();
+    assert.equal(await keyPolicy.isChecked(), false);
+
+    await page.evaluate(() => localStorage.setItem("test-no-owner-key", "unsupported"));
+    await page.reload();
+    await keyPolicy.waitFor();
+    assert.equal(await keyPolicy.isDisabled(), true);
+    await review.click();
+    await page.getByRole("button", { name: "Опубликовать", exact: true }).click();
+    await page.getByText("Условия опубликованы.", { exact: true }).waitFor();
+    assert.equal(platformPublish.expected_mandate_id, "new-mandate");
     assert.deepEqual(unexpected, []);
   } finally {
     await browser?.close();

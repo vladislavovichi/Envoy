@@ -11,6 +11,10 @@ import { explain, formatDate } from "./messages";
 import { dayChoices, isPastWeekSlot, weekStart } from "./schedule";
 import { Button, Disclosure, Modal } from "./ui";
 
+function needsStatusRefresh(error: unknown): boolean {
+  return error instanceof ApiError && ["stale_version", "signing_required", "stale_key"].includes(error.reason);
+}
+
 const DEFAULTS: MeetingState = {
   slots: [],
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
@@ -191,7 +195,7 @@ function LoadedTerms({ api, ownerKey, app, loaded, draftStorageAvailable, active
     setDialogError("");
     try { await dialog.run(); }
     catch (error) {
-      if (error instanceof ApiError && error.reason === "stale_version") {
+      if (needsStatusRefresh(error)) {
         closeDialog();
         markStale(explain(error));
       } else {
@@ -226,7 +230,7 @@ function LoadedTerms({ api, ownerKey, app, loaded, draftStorageAvailable, active
     setOperations(current => [...current, name]);
     try { await run(); }
     catch (error) {
-      if (error instanceof ApiError && error.reason === "stale_version") markStale(explain(error));
+      if (needsStatusRefresh(error)) markStale(explain(error));
       else announce(explain(error), true);
     } finally { setOperations(current => current.filter(value => value !== name)); }
   }
@@ -333,18 +337,48 @@ function LoadedTerms({ api, ownerKey, app, loaded, draftStorageAvailable, active
     editor.current!.check();
     const draft = editor.current!.current();
     let current = mandate;
-    buildMandate(draft, current?.body, DEFAULTS.timezone);
+    let required = status.mandate_key_required;
+    if (current?.expires_at && Date.parse(current.expires_at) <= Date.now()) {
+      const updated = await app.init();
+      if (updated.mandate?.id !== current.id && updated.mandate) throw new ApiError(409, "stale_version");
+      renderStatus(updated);
+      current = updated.mandate;
+      required = updated.mandate_key_required;
+    }
+    const body = buildMandate(draft, current?.body, DEFAULTS.timezone);
+    if (!required) {
+      showDialog(t("app.review_title"), <Review state={draft} />, t("app.publish_without_key"), async () => {
+        try {
+          await api.publishMandate(body, current?.id ?? null);
+        } catch (error) {
+          if (error instanceof ApiError && error.status < 500) throw error;
+          closeDialog();
+          markStale(t("app.publish_uncertain"));
+          return;
+        }
+        closeDialog();
+        try {
+          renderStatus(await app.init());
+          announce(t("app.published"));
+        } catch {
+          markStale(t("app.published_refresh"));
+        }
+      });
+      return;
+    }
     const signDraft = async () => {
-      if (current?.expires_at && Date.parse(current.expires_at) <= Date.now()) {
-        const updated = await app.init();
-        if (updated.mandate?.id !== current.id && updated.mandate) throw new ApiError(409, "stale_version");
-        renderStatus(updated);
-        current = updated.mandate;
-      }
       confirm(await app.preparePublish(draft, current, DEFAULTS.timezone), t("app.publish"), t("app.published"), <Review state={draft} />);
     };
     if (app.status?.enrolled) await withKey(signDraft);
     else showDialog(t("app.review_title"), <Review state={draft} />, t("app.create_key_continue"), () => withKey(signDraft));
+  }
+
+  async function changeMandatePolicy(required: boolean) {
+    await withKey(async () => {
+      confirm(await app.prepareMandatePolicy(required),
+        t(required ? "app.enable_mandate_key" : "app.disable_mandate_key"),
+        t(required ? "app.mandate_key_enabled" : "app.mandate_key_disabled"));
+    });
   }
 
   function action(key: string, label: string, run: () => Promise<void>, className?: string) {
@@ -376,6 +410,15 @@ function LoadedTerms({ api, ownerKey, app, loaded, draftStorageAvailable, active
           confirm(await app.prepareCancel(mandate), t("app.cancel_terms"), t("app.terms_cancelled"), <ActiveChoices mandate={mandate} />);
         }), "text-button error")}
       </Disclosure>}
+      <label className="toggle mandate-key-toggle">
+        <strong>{t("app.mandate_key_policy")}</strong>
+        <input type="checkbox" checked={status.mandate_key_required}
+          disabled={!canSign || stale || operations.includes("mandate-policy")}
+          onChange={event => {
+            const required = event.currentTarget.checked;
+            void operation("mandate-policy", () => changeMandatePolicy(required));
+          }} />
+      </label>
       <Disclosure ref={security} title={t("common.owner_key")} hidden={!status.enrolled || !canSign}>
         <div className="disclosure-content">{status.recovery_key ? <>
           <p className="muted">{t("app.recovery_active")}</p>
@@ -406,7 +449,7 @@ function LoadedTerms({ api, ownerKey, app, loaded, draftStorageAvailable, active
       <p className={`feedback${feedback.error ? " error" : ""}`} role="status">{feedback.text}</p>
       <div className="actions">
         {draftStorageAvailable && action("save", t("app.save_draft"), saveDraft, "text-button")}
-        {canSign && action("publish", t("app.review_terms"), publish, "primary")}
+        {(canSign || !status.mandate_key_required) && action("publish", t("app.review_terms"), publish, "primary")}
       </div>
     </div></footer>
     <Modal open={Boolean(dialog)} busy={dialogBusy} onClose={closeDialog} className="confirmation" aria-labelledby="dialog-title">
