@@ -52,11 +52,11 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
   }, [periodIndex]);
 
   async function load() {
-    if (writes || cancelOpen) return;
+    if (loading || writes || cancelOpen) return;
     const current = ++revision.current;
     setLoading(true);
     setCancellation("");
-    setMessage(t("meetings.loading"));
+    setMessage(agenda ? "" : t("meetings.loading"));
     try {
       const { meetings, timezone } = await api.meetings();
       if (current !== revision.current) return;
@@ -141,7 +141,8 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
     <div className="agenda-title">
       <h1>{t("meetings.title")}</h1>
       <div className="agenda-actions">
-        <Button ref={refresh} className="agenda-refresh" aria-label={t("meetings.refresh")} disabled={loading || writes > 0} onClick={() => void load()}>
+        <Button ref={refresh} className="agenda-refresh" aria-label={t("meetings.refresh")}
+          aria-disabled={loading || writes > 0} data-refreshing={loading} onClick={() => void load()}>
           <Icon name="refresh" size={19} />
         </Button>
         <Button className="primary agenda-add" aria-label={t("meetings.set_meeting_terms")} onClick={edit}>
@@ -149,6 +150,7 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
         </Button>
       </div>
       <p className="muted" role="status">{status}</p>
+      <span className="visually-hidden" role="status">{agenda && loading && t("meetings.loading")}</span>
     </div>
     <div className="week-filter" role="group" aria-label={t("meetings.period")} hidden={!agenda}
       style={{ "--period-position": periodIndex } as CSSProperties}>
