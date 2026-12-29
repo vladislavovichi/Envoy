@@ -244,6 +244,8 @@
   "calendar.resume": "Включить календарь",
   "calendar.forget": "Удалить подключение",
   "calendar.forget_confirm": "Удалить сохранённые данные входа в Яндекс Календарь?",
+  "calendar.forget_description": "Envoy перестанет учитывать занятость из календаря. Для повторного подключения нужно заново ввести данные входа.",
+  "calendar.forgetting": "Удаляем подключение…",
   "calendar.conflict": "Занято в Яндекс Календаре",
   "calendar.caldav": "Ссылка CalDAV",
   "calendar.caldav_hint": "Откройте настройки нужного календаря → Экспорт → CalDAV.",
