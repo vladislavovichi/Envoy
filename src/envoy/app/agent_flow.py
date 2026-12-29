@@ -1109,12 +1109,13 @@ class AgentFlow:
         await self._persist(step, base, inbound)
 
     async def _refresh_calendar(self, step: Step, offer: Offer | None = None) -> None:
+        calendar_managed = step.stored.mandate.calendar_schedule is not None
         mandate = await resolve_calendar_mandate(
             self._calendar_links, step.session.owner_id, step.stored.mandate, step.now
         )
         reference = offer or (step.view.pending.offer if step.view.pending else None)
         minutes = (offer_minutes(reference) if reference else None) or step.view.duration_minutes
-        if minutes is None and step.stored.mandate.calendar_schedule is not None:
+        if minutes is None and calendar_managed:
             minutes = DEFAULT_MEETING_MINUTES
         if mandate.template == "meeting" and minutes is not None:
             starts = await meeting_starts(
@@ -1126,7 +1127,7 @@ class AgentFlow:
                 starts = (*starts, start)
             mandate = with_meeting_duration(mandate, minutes, starts=starts)
         step.compiled = await with_calendar(
-            self._calendar_links,
+            None if calendar_managed else self._calendar_links,
             step.session.owner_id,
             mandate,
             self._compile(step.stored, mandate),

@@ -44,17 +44,23 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
         };
       };
       const secure = storage();
-      secure.setItem("envoy_owner_seed", seed);
+      const keyStorage = localStorage.getItem("test-no-owner-key");
+      if (!keyStorage) secure.setItem("envoy_owner_seed", seed);
       window.Telegram = { WebApp: {
         initData: "browser-fixture", version: "9.0", colorScheme: "light",
         initDataUnsafe: { user: { first_name: "Анна" } },
         ready() {}, isVersionAtLeast: () => true,
-        SecureStorage: secure, DeviceStorage: storage(),
+        SecureStorage: keyStorage === "unsupported" ? undefined : secure, DeviceStorage: storage(),
       } };
     }, vectors.ed25519.seed);
 
     let active = null;
+    let requiresKey = false;
+    let calendarConnected = true;
+    let calendarSyncs = 0;
+    let policyChallenge;
     let publish;
+    let platformPublish;
     let signature;
     await page.route("**/miniapp/**", async route => {
       const request = route.request();
@@ -63,26 +69,49 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
       const respond = (json, status = 200) => route.fulfill({ json, status });
       switch (path) {
         case "/miniapp/admin/status": return respond({}, 403);
-        case "/miniapp/profile/calendar":
+        case "/miniapp/meetings": return respond({ timezone: "Europe/Moscow", meetings: [] });
         case "/miniapp/profile/calendar/sync":
-          return respond({ connected: true, checked_at: "2026-12-21T06:00:00Z", blocked_slots: 1, complete: true, busy_intervals: [["2026-12-22T07:15:00Z", "2026-12-22T07:45:00Z"]] });
+          calendarSyncs++;
+          // The sync response uses the same interval window as the calendar status.
+          // falls through
+        case "/miniapp/profile/calendar":
+          return respond(calendarConnected ? {
+            connected: true, checked_at: "2026-12-21T06:00:00Z",
+            checked_from: "2026-12-21T06:00:00Z", checked_until: "2026-12-28T06:00:00Z",
+            blocked_slots: 1, complete: true,
+            busy_intervals: [["2026-12-22T07:15:00Z", "2026-12-22T07:45:00Z"]],
+            reserved_intervals: [["2026-12-22T08:00:00Z", "2026-12-22T08:30:00Z"]],
+          } : { connected: false, configured: true });
         case "/miniapp/meeting-preferences": return respond(preferences);
         case "/miniapp/mandates/active": return respond({
           enrolled: true, owner_key: vectors.ed25519.public_key, recovery_key: null,
+          mandate_key_required: requiresKey,
           mandate: active, previous_schedule: previous, delegation: null,
         });
-        case "/miniapp/challenges":
-          publish = request.postDataJSON();
+        case "/miniapp/challenges": {
+          const challenge = request.postDataJSON();
+          if (challenge.purpose === "mandate_policy") policyChallenge = challenge.params.required;
+          else publish = challenge;
           return respond({
-            id: "publish", purpose: "mandate", bytes_to_sign: vectors.ed25519.message,
+            id: challenge.purpose, purpose: challenge.purpose, bytes_to_sign: vectors.ed25519.message,
             expires_at: "2026-12-21T06:10:00Z",
           });
-        case "/miniapp/challenges/publish/signature":
+        }
+        case "/miniapp/challenges/mandate_policy/signature":
+          assert.equal(request.postDataJSON().signature, vectors.ed25519.signature);
+          requiresKey = policyChallenge;
+          return respond({ mandate_key_required: requiresKey });
+        case "/miniapp/challenges/mandate/signature":
           signature = request.postDataJSON().signature;
           active = {
             id: "new-mandate", version: 5, attestation: "owner", body: publish.params.body,
             expires_at: "2026-12-27T21:00:00Z",
           };
+          return respond({ mandate_id: active.id });
+        case "/miniapp/mandates/publish":
+          assert.equal(requiresKey, false);
+          platformPublish = request.postDataJSON();
+          active = { ...active, id: "platform-mandate", version: 6, attestation: "platform", body: platformPublish.body };
           return respond({ mandate_id: active.id });
         default:
           unexpected.push(`${request.method()} ${path}`);
@@ -91,19 +120,185 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     });
 
     const url = `http://127.0.0.1:${server.httpServer.address().port}/?view=editor`;
-    await page.goto(url);
+    await page.goto(new URL("/", url).href);
+    await page.getByRole("button", { name: "Задать условия встречи" }).tap();
     const copy = page.getByRole("button", { name: "Перенести на эту неделю" });
     await page.getByText("Нет действующих условий", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("heading", { name: "Условия встречи" })
+      .evaluate(node => node === document.activeElement), true);
     assert.equal(await copy.isVisible(), false);
-    await page.getByRole("button", { name: "Предыдущая неделя" }).click();
-    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
-      await page.locator(".availability:visible").screenshot({ path: "/tmp/envoy-previous-week.png" });
+    const keyPolicy = page.getByRole("checkbox", { name: "Подпись условий только с устройства с ключом" });
+    assert.equal(await keyPolicy.isChecked(), false);
+    const calendarMode = page.getByRole("switch", { name: /Доступность из Яндекс Календаря/ });
+    await calendarMode.waitFor();
+    const previousWeek = page.getByRole("button", { name: "Предыдущая неделя" });
+    const nextWeek = page.getByRole("button", { name: "Следующая неделя" });
+    const week = page.locator(".week-viewport");
+    const firstDay = () => week.locator("[data-day]").first().getAttribute("data-day");
+    const waitForWeek = day => week.locator(`[data-day="${day}"]:first-child`).waitFor();
+    await week.scrollIntoViewIfNeeded();
+    const weekBounds = await week.boundingBox();
+    const navigation = page.locator(".week-nav");
+    const navigationBounds = await navigation.boundingBox();
+    const period = navigation.locator("[aria-live]");
+    const initialPeriod = await period.textContent();
+    const client = await page.context().newCDPSession(page);
+    async function swipe(dx, duringDrag, release = "touchEnd") {
+      const { x: left, y: top, width, height } = await week.boundingBox();
+      const x = Math.round(left + width / 2);
+      const y = Math.round(top + height / 2);
+      await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (const fraction of [.5, 1]) {
+        await client.send("Input.dispatchTouchEvent", {
+          type: "touchMove", touchPoints: [{ x: x + dx * fraction, y }],
+        });
+      }
+      await duringDrag?.();
+      await client.send("Input.dispatchTouchEvent", { type: release, touchPoints: [] });
     }
+
+    assert.equal(await firstDay(), "2026-12-21");
+    const track = week.locator(".week-track");
+    const translation = () => track.evaluate(node => new DOMMatrix(getComputedStyle(node).transform).m41);
+    await track.evaluate(node => {
+      node.addEventListener("transitionrun", () => { node.dataset.settleStarted = "true"; }, { once: true });
+    });
+    await swipe(-80, async () => {
+      await page.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector(".week-track")).transform).m41 === -80);
+      assert.equal(await firstDay(), "2026-12-21");
+      assert.equal(await period.textContent(), initialPeriod);
+      const preview = week.locator('[data-preview="1"]');
+      const previewBounds = await preview.boundingBox();
+      assert.ok(previewBounds.x < weekBounds.x + weekBounds.width - 75);
+      assert.equal(await preview.locator("strong").first().textContent(), "28");
+      assert.equal(await preview.getByRole("button").count(), 0);
+      if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+        await page.locator(".availability").screenshot({ path: "/tmp/envoy-week-drag-mobile.png" });
+      }
+    });
+    await waitForWeek("2026-12-28");
+    await week.locator('[data-settle-started="true"]').waitFor();
+    await track.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+    assert.equal(await translation(), 0);
+    assert.deepEqual(await week.boundingBox(), weekBounds);
+    assert.deepEqual(await navigation.boundingBox(), navigationBounds);
+    assert.notEqual(await period.textContent(), initialPeriod);
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await page.locator(".availability").screenshot({ path: "/tmp/envoy-week-settled-mobile.png" });
+    }
+    await previousWeek.press("Enter");
+    assert.equal(await firstDay(), "2026-12-21");
+    assert.equal(await previousWeek.evaluate(node => node === document.activeElement), true);
+    await swipe(14);
+    assert.equal(await firstDay(), "2026-12-21");
+    assert.equal(await page.locator(".day-sheet").isVisible(), false);
+    await swipe(-80, undefined, "touchCancel");
+    assert.equal(await firstDay(), "2026-12-21");
+    await page.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector(".week-track")).transform).m41 === 0);
+    await swipe(80, () => nextWeek.press("Enter"));
+    await waitForWeek("2026-12-28");
+    await previousWeek.press("Enter");
+    await waitForWeek("2026-12-21");
+    await swipe(80);
+    await waitForWeek("2026-12-14");
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await page.locator(".availability").screenshot({ path: "/tmp/envoy-previous-week.png" });
+    }
+    await swipe(-80);
+    await waitForWeek("2026-12-21");
+    await previousWeek.press("Enter");
+    await waitForWeek("2026-12-14");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await nextWeek.tap();
+    await waitForWeek("2026-12-21");
+    assert.equal(await week.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+    await swipe(-80, async () => assert.equal(await translation(), 0));
+    await waitForWeek("2026-12-28");
+    await previousWeek.press("Space");
+    await previousWeek.press("Space");
+    assert.equal(await firstDay(), "2026-12-14");
     await copy.click();
     assert.equal(await copy.isVisible(), false);
     await page.getByText("Яндекс · занято", { exact: true }).waitFor();
     await page.getByText("Занято в Яндекс Календаре", { exact: true }).waitFor();
+    const day = week.locator('[data-day="2026-12-22"]');
+    const daySheet = page.locator(".day-sheet");
+    const closeDay = daySheet.getByRole("button", { name: "Закрыть", exact: true });
+    await day.press("Enter");
+    assert.equal(await daySheet.evaluate(node => node.getAnimations().length), 0);
+    await page.keyboard.press("Tab");
+    assert.equal(await closeDay.evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press("Escape");
+    await daySheet.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-day") === "2026-12-22");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await day.scrollIntoViewIfNeeded();
+    const beforeSheet = await week.boundingBox();
+    await daySheet.evaluate(node => {
+      node.addEventListener("transitionrun", event => {
+        if (event.target === node && event.propertyName === "transform" && !event.pseudoElement) {
+          node.dataset.transitionStarted = "true";
+        }
+      });
+    });
+    await day.tap();
+    await page.locator('.day-sheet[data-transition-started="true"]').waitFor();
+    assert.equal(await daySheet.evaluate(node => node.open && node.contains(document.activeElement)), true);
+    await daySheet.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+    assert.equal(await daySheet.evaluate(node => getComputedStyle(node).transform), "none");
+    assert.deepEqual(await week.boundingBox(), beforeSheet);
+    const mobileSheet = await daySheet.boundingBox();
+    assert.ok(Math.abs(mobileSheet.y + mobileSheet.height - 700) < 1);
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await page.screenshot({ path: "/tmp/envoy-day-sheet-mobile.png" });
+    }
+    await page.setViewportSize({ width: 960, height: 760 });
+    const desktopSheet = await daySheet.boundingBox();
+    assert.ok(desktopSheet.y > 0 && desktopSheet.y + desktopSheet.height < 760);
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await page.screenshot({ path: "/tmp/envoy-day-sheet-desktop.png" });
+    }
+    await page.setViewportSize({ width: 390, height: 700 });
+    await closeDay.tap();
+    await daySheet.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-day") === "2026-12-22");
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await daySheet.evaluate(node => Promise.allSettled(node.getAnimations().map(animation => animation.finished)));
+      for (const width of [320, 960]) {
+        await page.setViewportSize({ width, height: 760 });
+        await page.locator(".availability").screenshot({ path: `/tmp/envoy-week-${width}.png` });
+      }
+      await page.setViewportSize({ width: 390, height: 700 });
+    }
+    const summary = page.locator("summary").filter({ hasText: /^Дополнительно$/ });
+    const timezone = page.getByLabel("Часовой пояс", { exact: true });
+    const settings = summary.locator("..");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await timezone.isVisible(), false);
+    await summary.press("Enter");
+    assert.equal(await timezone.isVisible(), true);
+    assert.equal(await settings.evaluate(node => node.getAnimations({ subtree: true }).length), 0);
+    assert.equal(await summary.evaluate(node => node === document.activeElement), true);
+    await summary.press("Space");
+    assert.equal(await timezone.isVisible(), false);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await summary.scrollIntoViewIfNeeded();
+    const summaryBounds = await summary.boundingBox();
+    await summary.tap();
+    await settings.evaluate(node => Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)));
+    assert.equal(await timezone.inputValue(), "Europe/Moscow");
+    assert.ok(Math.abs((await summary.boundingBox()).y - summaryBounds.y) < 1);
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await settings.screenshot({ path: "/tmp/envoy-mandate-settings.png" });
+    }
+    await summary.tap();
+    await page.getByRole("button", { name: /Изменить часовой пояс/ }).tap();
+    await page.waitForFunction(() => document.activeElement?.id === "timezone");
     await page.getByRole("textbox", { name: "Место 1" }).fill("Кафе у метро");
+    await keyPolicy.click();
+    await page.getByRole("button", { name: "Включить", exact: true }).click();
+    await page.getByText("Подпись ключом владельца обязательна.").waitFor();
+    assert.equal(await keyPolicy.isChecked(), true);
     await page.getByRole("button", { name: "Проверить условия" }).click();
     const confirm = page.getByRole("button", { name: "Подписать и опубликовать" });
     await confirm.click();
@@ -116,7 +311,7 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     assert.deepEqual(publish.params.body.issues[0].ends, ["2026-12-22T11:00:00+03:00", null]);
     assert.equal(signature, vectors.ed25519.signature);
 
-    await page.reload();
+    await page.goto(url);
 
     await page.getByText("Действующие условия", { exact: true }).click();
     await page.locator(".active-details").getByText(/Версия 5/).waitFor();
@@ -129,24 +324,63 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     if (process.env.ENVOY_EDITOR_SCREENSHOT) {
       await page.screenshot({ path: process.env.ENVOY_EDITOR_SCREENSHOT });
     }
-    await page.getByRole("switch", { name: /Доступность из Яндекс Календаря/ }).check();
-    await page.getByText("Свободные периоды на ближайшие 7 дней", { exact: true }).waitFor();
-    await page.getByText(/10:45.*18:00/).waitFor();
-    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
-      await page.locator(".availability:visible").screenshot({ path: "/tmp/envoy-calendar-driven.png" });
+
+    await page.evaluate(() => localStorage.setItem("test-no-owner-key", "1"));
+    await page.reload();
+    await keyPolicy.waitFor();
+    assert.equal(await keyPolicy.isChecked(), true);
+    await keyPolicy.click();
+    await page.getByText("Для подписи используйте устройство, на котором создан ключ владельца.").waitFor();
+    assert.equal(requiresKey, true);
+    assert.equal(await keyPolicy.isChecked(), true);
+
+    await page.evaluate(() => localStorage.removeItem("test-no-owner-key"));
+    await page.reload();
+    await keyPolicy.click();
+    await page.getByRole("button", { name: "Выключить", exact: true }).click();
+    await page.getByText("Публикация с подписью Envoy доступна.").waitFor();
+    assert.equal(await keyPolicy.isChecked(), false);
+
+    await page.evaluate(() => localStorage.setItem("test-no-owner-key", "unsupported"));
+    await page.reload();
+    await keyPolicy.waitFor();
+    assert.equal(await keyPolicy.isDisabled(), true);
+    await review.click();
+    await page.getByRole("button", { name: "Опубликовать", exact: true }).click();
+    await page.getByText("Условия опубликованы.", { exact: true }).waitFor();
+    assert.equal(platformPublish.expected_mandate_id, "new-mandate");
+    await calendarMode.check();
+    await page.waitForFunction(() => document.querySelector(".calendar-free")?.textContent.includes("11:30"));
+    assert.ok(calendarSyncs > 0);
+    await calendarMode.uncheck();
+    await page.locator(".week-viewport").waitFor();
+    await calendarMode.check();
+    const workingHours = page.locator(".calendar-work-hours");
+    for (const width of [320, 960]) {
+      await page.setViewportSize({ width, height: 800 });
+      await workingHours.scrollIntoViewIfNeeded();
+      assert.equal(await workingHours.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+      if (process.env.ENVOY_CALENDAR_SCREENSHOT) {
+        await workingHours.screenshot({ path: `/tmp/envoy-calendar-driven-${width}.png` });
+      }
     }
     await review.click();
-    await confirm.click();
+    await page.getByRole("button", { name: "Опубликовать", exact: true }).click();
     await page.getByText("Условия опубликованы.", { exact: true }).waitFor();
-    assert.deepEqual(publish.params.body.calendar_schedule, {
+    assert.deepEqual(platformPublish.body.calendar_schedule, {
       weekdays: [0, 1, 2, 3, 4], start_minute: 540, end_minute: 1080,
     });
+    calendarConnected = false;
     await page.reload();
-    await page.getByRole("switch", { name: /Доступность из Яндекс Календаря/ }).waitFor();
-    assert.equal(await page.getByRole("switch", { name: /Доступность из Яндекс Календаря/ }).isChecked(), true);
+    await calendarMode.waitFor();
+    assert.equal(await calendarMode.isChecked(), true);
     await page.getByText("Действующие условия", { exact: true }).click();
-    await page.locator(".active-choices").getByText("Свободные периоды на ближайшие 7 дней", { exact: true }).waitFor();
-    assert.equal(await page.locator(".active-choices").getByText(/2000/).count(), 0);
+    const activeChoices = page.locator(".active-choices");
+    await activeChoices.getByText("Свободные периоды на ближайшие 7 дней", { exact: true }).waitFor();
+    assert.doesNotMatch(await activeChoices.textContent(), /2000/);
+    await calendarMode.click();
+    await page.locator(".week-viewport").waitFor();
+    assert.equal(await calendarMode.count(), 0);
     assert.deepEqual(unexpected, []);
   } finally {
     await browser?.close();

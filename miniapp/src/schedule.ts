@@ -1,4 +1,4 @@
-import { t } from "./locale";
+import { dateLocale, t } from "./locale";
 import { zonedIso, type CalendarSchedule } from "./mandate";
 
 export function dayChoices(timezone: string, now = new Date()): [string, string] {
@@ -18,6 +18,11 @@ export function minuteLabel(minute: number): string {
   return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
 }
 
+const weekdayFormat = new Intl.DateTimeFormat(dateLocale, { weekday: "short", timeZone: "UTC" });
+export function weekdayLabel(index: number): string {
+  return weekdayFormat.format(Date.UTC(2026, 11, 21 + index));
+}
+
 export function calendarFreePeriods(
   schedule: CalendarSchedule,
   timezone: string,
@@ -31,14 +36,16 @@ export function calendarFreePeriods(
     .sort(([left], [right]) => left - right);
   const free: [number, number][] = [];
   function at(day: string, minute: number): number {
-    return Date.parse(zonedIso(`${minute === 1440 ? calendarDay(day, 1) : day}T${minuteLabel(minute % 1440)}`, timezone));
+    try {
+      return Date.parse(zonedIso(`${minute === 1440 ? calendarDay(day, 1) : day}T${minuteLabel(minute % 1440)}`, timezone, true));
+    } catch { return NaN; }
   }
   for (let offset = 0; offset < 7; offset++) {
     const day = calendarDay(today, offset);
     if (!schedule.weekdays.includes((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7)) continue;
     let cursor = Math.max(earliest, at(day, schedule.start_minute));
     const end = at(day, schedule.end_minute);
-    if (cursor >= end) continue;
+    if (!(cursor < end)) continue;
     for (const [begins, finishes] of busy) {
       if (finishes <= cursor) continue;
       if (begins >= end) break;

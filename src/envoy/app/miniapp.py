@@ -34,6 +34,7 @@ from envoy.app.owner_signing import (
     OwnerSigningStore,
     RecoverOwner,
     RevokeDelegations,
+    SetMandateKeyPolicy,
     SetRecovery,
     SigningRejected,
     StoredChallenge,
@@ -49,11 +50,11 @@ from envoy.app.personal_calendar import (
 from envoy.app.personal_plan import SUBSCRIPTION_PRICE, PersonalAccess
 from envoy.app.summary_settings import SummaryOverrides, SummarySettings
 from envoy.app.system_status import SystemStatus
-from envoy.crypto.keys import PublicKey
+from envoy.crypto.keys import PublicKey, SigningKey
 from envoy.domain.ids import AgentId, MandateId, OfferHash, OwnerId, SessionId, owner_for_user
 from envoy.domain.meeting import DEFAULT_MEETING_MINUTES
 from envoy.locale import tr
-from envoy.mandate.commitment import commitment_digest
+from envoy.mandate.commitment import attestation_bytes, commitment_digest
 from envoy.mandate.ports import MandateNotFound, MandateStore, StoredMandate
 from envoy.mandate.schema import Mandate
 from envoy.mandate.signatures import (
@@ -64,6 +65,7 @@ from envoy.mandate.signatures import (
     enroll_bytes,
     escalation_bytes,
     mandate_bytes,
+    mandate_policy_bytes,
     recovery_bytes,
     revoke_key_bytes,
 )
@@ -189,6 +191,7 @@ class OwnerApi:
         agent_key: bytes,
         agent_id: AgentId,
         bot_id: int,
+        platform_signer: SigningKey | None = None,
         meetings: Callable[[OwnerId], Awaitable[list[dict[str, object]]]] | None = None,
         cancel_meeting: Callable[[OwnerId, SessionId], Awaitable[bool]] | None = None,
         set_meeting_reminder: (
@@ -217,6 +220,7 @@ class OwnerApi:
         self._agent_key = agent_key
         self._agent_id = agent_id
         self._bot_id = bot_id
+        self._platform_signer = platform_signer
         self._meetings = meetings
         self._cancel_meeting = cancel_meeting
         self._set_meeting_reminder = set_meeting_reminder
@@ -253,8 +257,10 @@ class OwnerApi:
         key = await self._store.owner_key(owner)
         delegation = await self._store.current(owner)
         recovery = await self._store.recovery_key(owner)
+        policy = await self._store.mandate_key_policy(owner)
         return {
             "enrolled": key is not None,
+            "mandate_key_required": policy.required,
             "owner_key": b64(key) if key else None,
             "recovery_key": b64(recovery) if recovery else None,
             "previous_schedule": (
@@ -383,6 +389,19 @@ class OwnerApi:
                     owner, draft.id, draft.version, draft.mandate, challenge, nonce
                 )
                 return payload, {"mandate_id": draft.id, "expected_version": expected}
+            case "mandate_policy":
+                required = params.get("required")
+                if not isinstance(required, bool):
+                    raise SigningRejected("invalid_policy")
+                current_key = await self._store.owner_key(owner)
+                if current_key is None:
+                    raise SigningRejected("not_enrolled")
+                policy = await self._store.mandate_key_policy(owner)
+                return mandate_policy_bytes(owner, required, policy.revision, challenge, nonce), {
+                    "required": required,
+                    "revision": policy.revision,
+                    "key": current_key,
+                }
             case "cancel_mandate":
                 active = await self._active_for_preview(owner, params)
                 if active is None or "expected_mandate_id" not in params:
@@ -505,6 +524,11 @@ class OwnerApi:
                     ActivateMandate(owner, mandate_id, context["expected_version"], signature),
                     {"mandate_id": str(mandate_id)},
                 )
+            case "mandate_policy":
+                required = context["required"]
+                return SetMandateKeyPolicy(owner, context["key"], context["revision"], required), {
+                    "mandate_key_required": required
+                }
             case "cancel_mandate":
                 mandate_id = MandateId(context["mandate_id"])
                 return CancelMandate(owner, mandate_id), {"cancelled": str(mandate_id)}
@@ -591,6 +615,8 @@ class OwnerApi:
             app.router.add_patch("/miniapp/meeting-preferences", self._http_meeting_preferences)
         app.router.add_get("/miniapp/mandates/schema", self._http_schema)
         app.router.add_get("/miniapp/mandates/active", self._http_active)
+        if self._platform_signer is not None:
+            app.router.add_post("/miniapp/mandates/publish", self._http_publish)
         app.router.add_post("/miniapp/challenges", self._http_challenge)
         app.router.add_post("/miniapp/challenges/{id}/signature", self._http_signature)
         return app
@@ -1011,6 +1037,25 @@ class OwnerApi:
     async def _http_active(self, request: web.Request) -> web.Response:
         owner = await self._owner(request)
         return web.json_response(await self.active(owner))
+
+    async def _http_publish(self, request: web.Request) -> web.Response:
+        owner = await self._owner(request)
+        params = await self._json(request)
+        assert self._platform_signer is not None
+        try:
+            if (await self._store.mandate_key_policy(owner)).required:
+                raise SigningRejected("signing_required")
+            if "body" not in params or "expected_mandate_id" not in params:
+                raise SigningRejected("invalid_mandate")
+            active = await self._active_for_preview(owner, params)
+            draft = await self._draft(owner, {"body": params["body"]}, active)
+            signature = self._platform_signer.sign(attestation_bytes(draft.mandate))
+            published = await self._store.publish_platform(
+                owner, draft, active.version if active else None, signature
+            )
+        except SigningRejected as error:
+            return web.json_response({"error": error.reason}, status=409)
+        return web.json_response({"mandate_id": str(published.id)})
 
     @staticmethod
     async def _json(request: web.Request) -> dict[str, Any]:

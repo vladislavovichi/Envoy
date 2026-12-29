@@ -27,18 +27,10 @@ export function t(key: MessageKey, values: Values = {}): string {
   });
 }
 
-export function appendMessage(
-  parent: HTMLElement, key: MessageKey, values: Readonly<Record<string, Node>>,
-): void {
-  for (const [index, part] of message(key).split(placeholder).entries()) {
-    if (index % 2 === 0) {
-      parent.append(part);
-    } else {
-      const node = values[part];
-      if (!Object.hasOwn(values, part) || !node) {
-        throw new Error(`Missing node ${part} for message ${key}`);
-      }
-      parent.append(node.cloneNode(true));
-    }
-  }
+export function interpolate<T>(key: MessageKey, values: Readonly<Record<string, T>>): (string | T)[] {
+  return message(key).split(placeholder).map((part, index) => {
+    if (index % 2 === 0) return part;
+    if (!Object.hasOwn(values, part)) throw new Error(`Missing value ${part} for message ${key}`);
+    return values[part]!;
+  });
 }

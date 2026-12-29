@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from envoy.app.journal import SessionJournal
+from envoy.app.owner_signing import OwnerSigningStore, SigningRejected
 from envoy.app.personal_cabinet import personal_card
 from envoy.app.personal_plan import PersonalPlan, Subscription
 from envoy.app.renderer import CardRenderer
@@ -48,6 +49,7 @@ class OwnerFlow:
         timezone: str,
         rng: Rng,
         *,
+        owner_signing: OwnerSigningStore,
         miniapp_url: str | None = None,
     ) -> None:
         self._translator = translator
@@ -56,6 +58,7 @@ class OwnerFlow:
         self._answerer = answerer
         self._journal = journal
         self._signing_key = signing_key
+        self._owner_signing = owner_signing
         self._renderer = renderer
         self._clock = clock
         self._timezone = timezone
@@ -251,9 +254,17 @@ class OwnerFlow:
                 )
                 return
             signature = self._signing_key.sign(attestation_bytes(draft.mandate))
-            active = await self._mandates.activate(draft.id, signature)
-        except MandateStateError:
-            await self._answerer.answer_callback(callback.callback_id, tr("owner.draft_processed"))
+            current = await self._mandates.active(owner)
+            active = await self._owner_signing.publish_platform(
+                owner, draft, current.version if current else None, signature
+            )
+        except (MandateStateError, SigningRejected) as error:
+            message = (
+                "owner.mandate_key_required"
+                if isinstance(error, SigningRejected) and error.reason == "signing_required"
+                else "owner.draft_processed"
+            )
+            await self._answerer.answer_callback(callback.callback_id, tr(message))
             return
         await self._journal.append(
             owner_stream(owner),

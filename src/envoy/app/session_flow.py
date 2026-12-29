@@ -231,7 +231,7 @@ class SessionFlow:
                     mandate = with_meeting_duration(mandate, 1, starts=starts)
                     compiled = compile_mandate(mandate)
                 calendar_mandate = await with_calendar(
-                    self._calendar_links,
+                    self._calendar_links if stored.mandate.calendar_schedule is None else None,
                     owner,
                     mandate,
                     compiled,
@@ -334,6 +334,12 @@ class SessionFlow:
             or (offer_minutes(reference) if reference else None)
             or ctx.view.duration_minutes
         )
+        calendar_managed = mandate.calendar_schedule is not None
+        if calendar_managed:
+            active = await self._steps.mandates.active(ctx.record.owner_id)
+            if active is None or active.id != ctx.stored.id:
+                await self._steps.close(ctx, Outcome.expired, "mandate_changed")
+                return False
         try:
             mandate = await resolve_calendar_mandate(
                 self._calendar_links, ctx.record.owner_id, mandate, now
@@ -359,7 +365,7 @@ class SessionFlow:
         )
         try:
             ctx.compiled = await with_calendar(
-                self._calendar_links,
+                None if calendar_managed else self._calendar_links,
                 ctx.record.owner_id,
                 mandate,
                 compiled,

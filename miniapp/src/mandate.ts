@@ -163,11 +163,11 @@ function offsetMinutes(instant: number, formatter: Intl.DateTimeFormat): number 
   return Math.round((wall - instant) / 60000);
 }
 
-export function zonedIso(local: string, timezone: string): string {
-  return formatSlot(local, zoneFormatter(timezone));
+export function zonedIso(local: string, timezone: string, rejectAmbiguous = false): string {
+  return formatSlot(local, zoneFormatter(timezone), rejectAmbiguous);
 }
 
-function formatSlot(local: string, formatter: Intl.DateTimeFormat): string {
+function formatSlot(local: string, formatter: Intl.DateTimeFormat, rejectAmbiguous = false): string {
   const wall = Date.parse(`${local}Z`);
   if (!Number.isFinite(wall) || new Date(wall).toISOString().slice(0, 16) !== local) {
     throw new Error(t("mandate.date_time", { local }));
@@ -176,6 +176,15 @@ function formatSlot(local: string, formatter: Intl.DateTimeFormat): string {
   offset = offsetMinutes(wall - offset * 60000, formatter);
   if (offsetMinutes(wall - offset * 60000, formatter) !== offset) {
     throw new Error(t("mandate.nonexistent_time", { time: local.replace("T", " ") }));
+  }
+  if (rejectAmbiguous) {
+    const instant = wall - offset * 60000;
+    for (const days of [-1, 1]) {
+      const other = offsetMinutes(instant + days * 86_400_000, formatter);
+      if (other !== offset && offsetMinutes(wall - other * 60000, formatter) === other) {
+        throw new Error(t("mandate.nonexistent_time", { time: local.replace("T", " ") }));
+      }
+    }
   }
   const sign = offset >= 0 ? "+" : "-";
   const absolute = Math.abs(offset);
@@ -194,18 +203,19 @@ function points(entries: Array<[number, number]>): Array<[number, number]> {
   return sorted;
 }
 
+export function validCalendarSchedule({ weekdays, start_minute, end_minute }: CalendarSchedule): boolean {
+  return weekdays.length > 0 && new Set(weekdays).size === weekdays.length
+    && weekdays.every(day => Number.isInteger(day) && day >= 0 && day <= 6)
+    && Number.isInteger(start_minute) && Number.isInteger(end_minute)
+    && start_minute >= 0 && end_minute <= 1440 && start_minute < end_minute;
+}
+
 export function validate(state: MeetingState, savedRounds?: number): string[] {
   const errors: string[] = [];
   const bounds = formBounds(savedRounds);
   if (!state.calendar_schedule && state.slots.length === 0) errors.push(t("common.time_required"));
-  if (state.calendar_schedule) {
-    const { weekdays, start_minute, end_minute } = state.calendar_schedule;
-    if (!weekdays.length || new Set(weekdays).size !== weekdays.length
-      || weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)
-      || !Number.isInteger(start_minute) || !Number.isInteger(end_minute)
-      || start_minute < 0 || end_minute > 1440 || start_minute >= end_minute) {
-      errors.push(t("calendar.work_hours_error"));
-    }
+  if (state.calendar_schedule && !validCalendarSchedule(state.calendar_schedule)) {
+    errors.push(t("calendar.work_hours_error"));
   }
   if (new Set(state.slots.map(slot => slot.split("/")[0])).size !== state.slots.length) errors.push(t("mandate.duplicate_times"));
   if (state.places.length === 0) errors.push(t("common.place_required"));

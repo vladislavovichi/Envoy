@@ -104,8 +104,9 @@ function response<T extends Body>(name: string, fields: { [K in keyof T]: Guard<
   };
 }
 
-export const activeResponse = response("mandates/active", {
+const parseActive = response("mandates/active", {
   enrolled: boolean,
+  mandate_key_required: optional(boolean),
   owner_key: optional(nullable(string)),
   recovery_key: optional(nullable(string)),
   mandate: nullable(shape({
@@ -114,6 +115,11 @@ export const activeResponse = response("mandates/active", {
   previous_schedule: optional(nullable(mandateBody)),
   delegation: nullable(shape({ mandate_id: string, version: integer, expires_at: date })),
 });
+
+export function activeResponse(value: unknown) {
+  const active = parseActive(value);
+  return { ...active, mandate_key_required: active.mandate_key_required ?? false };
+}
 
 export const meetingsResponse = response("meetings", { meetings: array(meeting), timezone });
 

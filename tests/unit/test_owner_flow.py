@@ -4,6 +4,7 @@ from uuid import UUID
 import pytest
 
 from envoy.app.owner_flow import NOT_PARSED, UNSUPPORTED, OwnerFlow
+from envoy.app.owner_signing import InMemoryOwnerSigningStore
 from envoy.app.renderer import TemplateRenderer
 from envoy.domain.events import MandateAttested
 from envoy.domain.ids import OwnerId, owner_stream
@@ -50,6 +51,7 @@ def parts(mocker):
         clock,
         "Europe/Moscow",
         SeededRng(1),
+        owner_signing=InMemoryOwnerSigningStore(mandates),
     )
     return flow, translator, transport, mandates, journal, store, key
 

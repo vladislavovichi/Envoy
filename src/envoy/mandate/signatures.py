@@ -10,6 +10,7 @@ type Purpose = Literal[
     "set_recovery",
     "recover_owner",
     "mandate",
+    "mandate_policy",
     "cancel_mandate",
     "delegate",
     "escalation",
@@ -22,6 +23,7 @@ PURPOSES: tuple[Purpose, ...] = (
     "set_recovery",
     "recover_owner",
     "mandate",
+    "mandate_policy",
     "cancel_mandate",
     "delegate",
     "escalation",
@@ -76,6 +78,21 @@ def cancel_mandate_bytes(
             "owner_id": owner,
             "mandate_id": mandate_id,
             "version": version,
+            "challenge": challenge,
+            "nonce": nonce,
+        }
+    )
+
+
+def mandate_policy_bytes(
+    owner: OwnerId, required: bool, revision: int, challenge: str, nonce: bytes
+) -> bytes:
+    return encode(
+        {
+            "ctx": "envoy/mandate-policy/v1",
+            "owner_id": owner,
+            "required": required,
+            "revision": revision,
             "challenge": challenge,
             "nonce": nonce,
         }

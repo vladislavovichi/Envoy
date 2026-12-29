@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chromium } from "playwright";
+import { createServer } from "vite";
+
+test("keeps meeting cancellation anchored and restores focus on dismissal", { timeout: 30_000 }, async () => {
+  const server = await createServer({ server: { host: "127.0.0.1", port: 0 }, logLevel: "error" });
+  await server.listen();
+  let browser;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 700 }, isMobile: true, hasTouch: true, locale: "ru-RU",
+    });
+    page.setDefaultTimeout(4_000);
+    await page.clock.setFixedTime(new Date("2026-12-21T06:00:00Z"));
+    await page.route("https://telegram.org/**", route => route.fulfill({ body: "" }));
+    await page.addInitScript(() => {
+      window.Telegram = { WebApp: { initData: "meetings-fixture", colorScheme: "light", ready() {}, isVersionAtLeast: () => true } };
+    });
+    let cancellations = 0;
+    await page.route("**/miniapp/**", async route => {
+      const request = route.request();
+      switch (new URL(request.url()).pathname) {
+        case "/miniapp/admin/status": return route.fulfill({ status: 403, json: {} });
+        case "/miniapp/meetings": return route.fulfill({ json: {
+          timezone: "Europe/Moscow",
+          meetings: [{
+            id: "design-review", title: "Обсуждение макетов", place: "Кафе у метро",
+            start: "2026-12-22T07:00:00Z", end: "2026-12-22T08:00:00Z",
+            chat_id: 42, first_name: "Анна", reminder: null, reminder_available: true,
+          }],
+        } });
+        case "/miniapp/meetings/design-review":
+          assert.equal(request.method(), "DELETE");
+          return ++cancellations === 1
+            ? route.fulfill({ status: 500, json: { error: "unavailable" } })
+            : route.fulfill({ json: { canceled: true } });
+        default: return route.fulfill({ status: 404, json: {} });
+      }
+    });
+
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+    await page.getByRole("button", { name: "Открыть детали встречи · Обсуждение макетов" }).tap();
+    const opener = page.locator(".meeting-cancel");
+    const meeting = page.locator(".hero");
+    const dialog = page.getByRole("dialog", { name: "Отменить встречу?" });
+    const keep = dialog.getByRole("button", { name: "Оставить встречу" });
+    const confirm = dialog.getByRole("button", { name: "Отменить встречу" });
+    await meeting.evaluate(node => Promise.all(node.getAnimations({ subtree: true }).map(animation => animation.finished)));
+    await opener.tap({ trial: true });
+    const anchor = await meeting.boundingBox();
+    await opener.tap();
+    await keep.waitFor();
+    assert.equal(await keep.evaluate(node => node === document.activeElement), true);
+    assert.equal(await dialog.getByText("Обсуждение макетов").isVisible(), true);
+    await dialog.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)));
+    const anchoredMeeting = await meeting.boundingBox();
+    assert.ok(Math.abs(anchoredMeeting.y - anchor.y) < 1, JSON.stringify({ anchor, anchoredMeeting }));
+    const mobileBounds = await dialog.boundingBox();
+    assert.ok(mobileBounds.y + mobileBounds.height > 650 && mobileBounds.y + mobileBounds.height <= 700);
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await page.screenshot({ path: "/tmp/envoy-cancellation-mobile.png" });
+    }
+    await keep.tap();
+    await dialog.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.matches(".meeting-cancel"));
+    assert.equal(cancellations, 0);
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 960, height: 760 });
+    await opener.press("Enter");
+    assert.equal(await dialog.evaluate(node => node.getAnimations().length), 0);
+    const desktopBounds = await dialog.boundingBox();
+    assert.ok(Math.abs(desktopBounds.y + desktopBounds.height / 2 - 380) < 2);
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await page.screenshot({ path: "/tmp/envoy-cancellation-desktop.png" });
+    }
+    await page.keyboard.press("Tab");
+    assert.equal(await confirm.evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.matches(".meeting-cancel"));
+    assert.equal(cancellations, 0);
+
+    await opener.press("Space");
+    await confirm.press("Enter");
+    await dialog.getByText(/Не удалось отменить встречу/).waitFor();
+    assert.equal(await confirm.evaluate(node => node === document.activeElement), true);
+    assert.equal(cancellations, 1);
+    await confirm.press("Enter");
+    await page.getByText("Встреч на этот период нет.", { exact: true }).waitFor();
+    assert.equal(await dialog.isVisible(), false);
+    assert.equal(await page.getByRole("button", { name: "Обновить встречи" }).evaluate(node => node === document.activeElement), true);
+    assert.equal(cancellations, 2);
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+});
+
+test("keeps a pending reminder across week filters and opens participant links in Telegram", { timeout: 30_000 }, async () => {
+  const server = await createServer({ server: { host: "127.0.0.1", port: 0 }, logLevel: "error" });
+  await server.listen();
+  let browser;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 390, height: 700 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(4_000);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.clock.setFixedTime(new Date("2026-12-21T06:00:00Z"));
+    await page.route("https://telegram.org/**", route => route.fulfill({ body: "" }));
+    await page.addInitScript(() => {
+      window.Telegram = { WebApp: {
+        initData: "meetings-fixture", ready() {}, isVersionAtLeast: () => true,
+        openTelegramLink(url) { window.openedParticipant = url; },
+      } };
+    });
+    const first = {
+      id: "design", title: "Обсуждение макетов", place: "Кафе у метро",
+      start: "2026-12-22T07:00:00Z", end: "2026-12-22T08:00:00Z",
+      chat_id: 42, first_name: "Анна", username: "design_contact", reminder: null, reminder_available: true,
+    };
+    const next = {
+      ...first, id: "review", title: "Проверка прототипа", start: "2026-12-29T07:00:00Z", end: null,
+    };
+    const update = Promise.withResolvers();
+    await page.route("**/miniapp/**", async route => {
+      const request = route.request();
+      switch (new URL(request.url()).pathname) {
+        case "/miniapp/admin/status": return route.fulfill({ status: 403, json: {} });
+        case "/miniapp/meetings": return route.fulfill({ json: { timezone: "Europe/Moscow", meetings: [first, next] } });
+        case "/miniapp/meetings/design/reminder":
+          assert.equal(request.method(), "PATCH");
+          assert.deepEqual(request.postDataJSON(), { enabled: true });
+          await update.promise;
+          return route.fulfill({ json: { reminder: "2026-12-22T06:30:00Z" } });
+        default: return route.fulfill({ status: 404, json: {} });
+      }
+    });
+
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+    const featured = page.locator(".hero");
+    await featured.getByRole("heading", { name: first.title }).waitFor();
+    await page.locator(".agenda-list").getByRole("heading", { name: next.title }).waitFor();
+    const allPeriods = page.getByRole("button", { name: "Все", exact: true });
+    const nextPeriod = page.getByRole("button", { name: "Следующая", exact: true });
+    await allPeriods.press("ArrowLeft");
+    assert.equal(await nextPeriod.evaluate(button => button === document.activeElement), true);
+    assert.equal(await allPeriods.getAttribute("aria-pressed"), "true");
+    await page.keyboard.press("Home");
+    assert.equal(await allPeriods.evaluate(button => button === document.activeElement), true);
+    await page.keyboard.press("End");
+    await page.keyboard.press("Space");
+    await featured.getByRole("heading", { name: next.title }).waitFor();
+    assert.equal(await nextPeriod.getAttribute("aria-pressed"), "true");
+    await allPeriods.press("Enter");
+    await featured.getByRole("button", { name: /Открыть детали встречи/ }).tap();
+    await featured.getByRole("link", { name: "@design_contact" }).tap();
+    assert.equal(await page.evaluate(() => window.openedParticipant), "https://t.me/design_contact");
+
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+      await page.screenshot({ path: "/tmp/envoy-react-agenda-mobile.png" });
+      await page.setViewportSize({ width: 960, height: 760 });
+      await page.screenshot({ path: "/tmp/envoy-react-agenda-desktop.png" });
+    }
+
+    const bell = featured.getByRole("button", { name: "Напоминание о встрече" });
+    await bell.click();
+    try {
+      assert.equal(await bell.isDisabled(), true);
+      await page.getByRole("button", { name: "Следующая", exact: true }).click();
+      await featured.getByRole("heading", { name: next.title }).waitFor();
+      await page.getByRole("button", { name: "Все", exact: true }).click();
+      await featured.getByRole("heading", { name: first.title }).waitFor();
+      assert.equal(await bell.isDisabled(), true);
+    } finally {
+      update.resolve();
+    }
+    await featured.getByText("Напоминание включено", { exact: true }).waitFor();
+    assert.equal(await bell.getAttribute("aria-pressed"), "true");
+    assert.equal(await bell.isEnabled(), true);
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+});
