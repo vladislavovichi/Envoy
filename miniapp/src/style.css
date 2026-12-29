@@ -1257,6 +1257,12 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .calendar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .calendar-sync-button, .week-copy { display: inline-flex; align-items: center; justify-content: center; gap: 8px; color: var(--focus); background: var(--tint); }
 .calendar-sync-button svg, .week-copy svg { flex: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .calendar-sync-button[data-syncing="true"] svg {
+    animation: calendar-sync-rotate calc(var(--interaction-duration) * 4) linear infinite;
+  }
+}
+@keyframes calendar-sync-rotate { to { transform: rotate(360deg); } }
 .calendar-busy { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
 .calendar-busy-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; max-height: 260px; overflow: auto; }
 .calendar-busy-list li { border-top: 1px solid var(--line); padding-block: 8px; font-size: .9rem; font-variant-numeric: tabular-nums; }
