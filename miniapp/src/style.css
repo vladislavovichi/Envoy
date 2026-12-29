@@ -250,21 +250,21 @@ textarea { resize: vertical; }
 .disclosure-content > * + * { margin-top: 8px; }
 .disclosure-content .secondary + .secondary { margin-left: 6px; }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.meeting-editor, .admin-panel) .disclosure:not(.instant-disclosure) > summary::after {
+  :is(.meeting-editor .disclosure, .admin-panel .disclosure, .profile-menu > .disclosure):not(.instant-disclosure) > summary::after {
     transition: transform var(--interaction-duration) var(--interaction-ease);
   }
   @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
-    :is(.meeting-editor, .admin-panel) .disclosure:not(.instant-disclosure)::details-content {
+    :is(.meeting-editor .disclosure, .admin-panel .disclosure, .profile-menu > .disclosure):not(.instant-disclosure)::details-content {
       interpolate-size: allow-keywords;
       block-size: 0;
       overflow: clip;
       transition: block-size var(--interaction-duration) var(--interaction-ease),
         content-visibility var(--interaction-duration) allow-discrete;
     }
-    :is(.meeting-editor, .admin-panel) .disclosure[open]:not(.instant-disclosure)::details-content { block-size: auto; }
+    :is(.meeting-editor .disclosure, .admin-panel .disclosure, .profile-menu > .disclosure)[open]:not(.instant-disclosure)::details-content { block-size: auto; }
     .meeting-editor .disclosure:not(.instant-disclosure):has(> .disclosure-content:focus-within)::details-content { transition: none; }
-    .admin-panel .disclosure:not([open])::details-content { interactivity: inert; }
-    .admin-panel .disclosure:focus-within:not(:has(> summary:focus))::details-content { transition: none; }
+    :is(.admin-panel .disclosure, .profile-menu > .disclosure):not([open])::details-content { interactivity: inert; }
+    :is(.admin-panel .disclosure, .profile-menu > .disclosure):focus-within:not(:has(> summary:focus))::details-content { transition: none; }
   }
 }
 input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: var(--primary); }
