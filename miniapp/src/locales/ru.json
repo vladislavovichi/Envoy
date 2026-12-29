@@ -224,6 +224,7 @@
   "availability.previous_week": "Предыдущая неделя",
   "availability.previous_filled": "Повторить расписание прошлой недели?",
   "availability.priority_hint": "Поставьте самый удобный вариант первым.",
+  "availability.priority_moved": "Вариант перемещён на позицию {number} из {total}.",
   "availability.remove_option": "Удалить вариант времени {number}",
   "availability.remove_time": "Удалить время {sequence}",
   "availability.schedule": "Расписание",

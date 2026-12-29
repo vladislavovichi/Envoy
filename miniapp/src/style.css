@@ -821,6 +821,12 @@ input[type="range"] { width: 100%; min-height: 44px; margin: 0; accent-color: va
 .availability-add { margin-top: 5px; padding-inline: 0; }
 .priority-list { padding: 0; list-style: none; }
 .priority-list li { display: flex; align-items: center; justify-content: space-between; gap: 6px; border-bottom: 1px solid var(--line); font-size: .85rem; }
+.priority-list li { position: relative; }
+.priority-settlement { position: absolute; inset: 0; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .priority-settlement { animation: priority-settle var(--interaction-duration) var(--interaction-ease); }
+  @keyframes priority-settle { from { background: var(--tint); } }
+}
 
 html:has(.day-sheet[open]) { overflow: hidden; }
 .day-sheet {

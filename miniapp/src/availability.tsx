@@ -397,7 +397,8 @@ export function Priorities({ slots, zone, onChange, details, invalidIndex }: Sch
   details: Ref<HTMLDetailsElement>; invalidIndex: number | undefined;
 }) {
   const list = useRef<HTMLOListElement>(null);
-  const [focus, setFocus] = useState<number>();
+  const [focus, setFocus] = useState<{ rank: number; direction?: -1 | 1 }>();
+  const [move, setMove] = useState({ sequence: 0, rank: -1, message: "" });
   let monday = "";
   try { monday = weekStart(dayChoices(zone)[0]); } catch { /* Preserve legacy entries while editing the timezone. */ }
   const indices = slots.flatMap((slot, index) => isPastWeekSlot(slot, monday) ? [] : [index]);
@@ -405,8 +406,12 @@ export function Priorities({ slots, zone, onChange, details, invalidIndex }: Sch
   useLayoutEffect(() => {
     if (focus === undefined) return;
     const section = list.current?.closest("details");
-    if (focus < 0) (hidden ? section?.closest(".rules") : section)?.querySelector("summary")?.focus();
-    else list.current?.children[focus]?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+    if (focus.rank < 0) (hidden ? section?.closest(".rules") : section)?.querySelector("summary")?.focus();
+    else {
+      const row = list.current?.children[focus.rank];
+      const sameDirection = row?.querySelector<HTMLButtonElement>(`button[data-direction="${focus.direction}"]:enabled`);
+      (sameDirection ?? row?.querySelector<HTMLButtonElement>("button:not(:disabled)"))?.focus();
+    }
     setFocus(undefined);
   }, [focus, hidden]);
   useLayoutEffect(() => {
@@ -431,26 +436,34 @@ export function Priorities({ slots, zone, onChange, details, invalidIndex }: Sch
             <input id={id} type="date" onChange={event => {
               onChange(slots.map((slot, position) => position === index
                 ? `${event.currentTarget.value}T${value.slice(value.indexOf("T") + 1)}` : slot));
-              setFocus(rank);
+              setFocus({ rank });
             }} />
           </Field>}
         <div className="row-actions">
           {([[-1, "common.move_up", "↑"], [1, "common.move_down", "↓"]] as const).map(([direction, label, glyph]) => {
             const destination = indices[rank + direction];
-            return <Button key={direction} className="icon-button" disabled={destination === undefined}
+            return <Button key={direction} className="icon-button" data-direction={direction} disabled={destination === undefined}
               aria-label={t("availability.move_option", { label: t(label), number: rank + 1 })} onClick={() => {
                 if (destination === undefined) return;
                 const reordered = [...slots];
                 reordered.splice(index, 1);
                 reordered.splice(destination, 0, value);
                 onChange(reordered);
-                setFocus(rank + direction);
+                const nextRank = rank + direction;
+                setFocus({ rank: nextRank, direction });
+                setMove(current => ({
+                  sequence: current.sequence + 1,
+                  rank: nextRank,
+                  message: t("availability.priority_moved", { number: nextRank + 1, total: indices.length }),
+                }));
               }}>{glyph}</Button>;
           })}
           {!day && <Button className="icon-button" aria-label={t("availability.remove_option", { number: rank + 1 })}
-            onClick={() => { onChange(slots.filter((_, position) => position !== index)); setFocus(-1); }}>×</Button>}
+            onClick={() => { onChange(slots.filter((_, position) => position !== index)); setFocus({ rank: -1 }); }}>×</Button>}
         </div>
+        {move.rank === rank && <span key={move.sequence} className="priority-settlement" aria-hidden="true" />}
       </li>;
     })}</ol>
+    <span className="visually-hidden" role="status"><span key={move.sequence}>{move.message}</span></span>
   </Disclosure>;
 }
