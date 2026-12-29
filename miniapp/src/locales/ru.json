@@ -374,6 +374,7 @@
   "meetings.no_reminder": "Нет запланированного напоминания",
   "meetings.participant": "Участник",
   "meetings.period": "Период",
+  "meetings.period_count": "Встреч за период · {count} · {timezone}",
   "meetings.place": "Место",
   "meetings.refresh": "Обновить встречи",
   "meetings.refresh_error": "Не удалось обновить встречи. Показано последнее загруженное расписание.",
