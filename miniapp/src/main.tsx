@@ -43,6 +43,7 @@ function Shell({ api, telegram }: { api: ApiClient; telegram: TelegramWebApp }) 
     : entry === "editor" || location.hash === "#draft" ? "editor" : entry === "profile" ? "profile" : "meetings");
   const [editorOpened, setEditorOpened] = useState(view === "editor");
   const [focusHeading, setFocusHeading] = useState(false);
+  const [fadeView, setFadeView] = useState(false);
   const [admin, setAdmin] = useState(false);
   const revision = useRef(0);
   const currentView = useRef(view);
@@ -54,12 +55,13 @@ function Shell({ api, telegram }: { api: ApiClient; telegram: TelegramWebApp }) 
   function scroller() {
     return viewport.current && getComputedStyle(viewport.current).overflowY === "auto" ? viewport.current : shell.current;
   }
-  function select(next: View, focus = false) {
+  function select(next: View, { focus = false, fade = false } = {}) {
     if (next === currentView.current) return;
     const previous = currentView.current;
     if (previous) scroll.current[previous] = scroller()?.scrollTop ?? 0;
     currentView.current = next;
     setFocusHeading(focus);
+    setFadeView(fade);
     if (next === "editor") setEditorOpened(true);
     setView(next);
   }
@@ -105,13 +107,13 @@ function Shell({ api, telegram }: { api: ApiClient; telegram: TelegramWebApp }) 
       <nav className="app-tabs" aria-label={t("app.navigation")} data-selected={tabPosition >= 0}
         style={{ "--tab-count": visibleTabs.length, "--tab-position": Math.max(0, tabPosition) } as CSSProperties}>
         {visibleTabs.map(([key, label, icon]) =>
-          <Button key={key} className="text-button" aria-pressed={view === key} onClick={() => select(key)}>
+          <Button key={key} className="text-button" aria-pressed={view === key} onClick={() => select(key, { fade: true })}>
             <Icon name={icon} />{t(label)}
           </Button>)}
       </nav>
     </div>
-    <div className="app-views" ref={viewport}>
-      <Meetings api={api} edit={() => select("editor", true)} active={view === "meetings"} />
+    <div className="app-views" ref={viewport} data-navigated={fadeView || undefined}>
+      <Meetings api={api} edit={() => select("editor", { focus: true, fade: true })} active={view === "meetings"} />
       {editorOpened && <Terms api={api} ownerKey={session.ownerKey} drafts={session.drafts} draftStorageAvailable={session.device.available}
         active={view === "editor"} focusHeading={focusHeading} />}
       <Profile api={api} user={telegram.initDataUnsafe?.user} active={view === "profile"} />
