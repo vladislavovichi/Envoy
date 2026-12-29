@@ -36,10 +36,10 @@ function summary(calendar: CalendarStatus): string {
   return t("calendar.refreshed", { time });
 }
 
-function BusyIntervals({ calendar }: { calendar: CalendarStatus }) {
+function BusyIntervals({ calendar, syncing }: { calendar: CalendarStatus; syncing: boolean }) {
   const intervals = calendar.busy_intervals ?? [];
   const format = new Intl.DateTimeFormat(dateLocale, { dateStyle: "medium", timeStyle: "short" });
-  return <div className="calendar-busy">
+  return <div className="calendar-busy" aria-busy={syncing}>
     <h3>{t("calendar.busy_title")}</h3>
     {!!calendar.blocked_slots && <p className="calendar-conflicts">{t("calendar.blocked_count", { count: calendar.blocked_slots })}</p>}
     {!calendar.complete && <p className="muted">{t("calendar.partial")}</p>}
@@ -57,8 +57,10 @@ async function synchronize(api: ApiClient): Promise<void> {
   }
 }
 
-function SyncButton({ onClick, disabled, hidden }: { onClick: () => void; disabled: boolean; hidden?: boolean }) {
-  return <Button className="secondary calendar-sync-button" {...{ onClick, disabled, hidden }}>
+function SyncButton({ onClick, disabled, syncing, hidden }: {
+  onClick: () => void; disabled: boolean; syncing: boolean; hidden?: boolean;
+}) {
+  return <Button className="secondary calendar-sync-button" data-syncing={syncing} {...{ onClick, disabled, hidden }}>
     <Icon name="refresh" size={18} />{t("calendar.sync")}
   </Button>;
 }
@@ -66,6 +68,7 @@ function SyncButton({ onClick, disabled, hidden }: { onClick: () => void; disabl
 export function CalendarSettings({ api }: { api: ApiClient }) {
   const [message, setMessage] = useState(t("common.loading_connection"));
   const [running, setRunning] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [retry, setRetry] = useState(false);
   const [calendar] = useCalendar(() => { setMessage(""); setRetry(false); });
   const configured = Boolean(calendar?.connected || calendar?.configured);
@@ -94,9 +97,12 @@ export function CalendarSettings({ api }: { api: ApiClient }) {
     finally { setRunning(false); }
   }
   async function sync() {
+    setSyncing(true);
     setMessage(t("calendar.syncing"));
-    await synchronize(api);
-    setMessage("");
+    try {
+      await synchronize(api);
+      setMessage("");
+    } finally { setSyncing(false); }
   }
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -135,14 +141,14 @@ export function CalendarSettings({ api }: { api: ApiClient }) {
       <Button className="primary" type="submit" disabled={running}>{t("calendar.connect")}</Button>
     </form>
     <div className="calendar-actions" hidden={!configured}>
-      <SyncButton disabled={running} hidden={!calendar?.connected} onClick={() => void run(sync)} />
+      <SyncButton disabled={running} syncing={syncing} hidden={!calendar?.connected} onClick={() => void run(sync)} />
       <Button disabled={running} onClick={() => void run(async () => {
         const enabled = !calendar?.connected;
         publish(await api.setCalendarEnabled(enabled));
         if (enabled) await sync();
       })}>{t(calendar?.connected ? "calendar.disconnect" : "calendar.resume")}</Button>
     </div>
-    {calendar?.connected && calendar.checked_at && message !== t("calendar.syncing") && <BusyIntervals calendar={calendar} />}
+    {calendar?.connected && calendar.checked_at && <BusyIntervals calendar={calendar} syncing={syncing} />}
     <Button className="text-button error" hidden={!configured} disabled={running} onClick={() => void run(async () => {
       if (window.confirm(t("calendar.forget_confirm"))) publish(await api.disconnectCalendar());
     })}>{t("calendar.forget")}</Button>
@@ -177,6 +183,6 @@ export function CalendarSync({ api, onChange }: { api: ApiClient; onChange: (cal
   }
   return <div className="calendar-sync" hidden={!calendar?.connected}>
     <p className="muted" role="status">{message || (calendar && summary(calendar))}</p>
-    <SyncButton disabled={running} onClick={() => void sync()} />
+    <SyncButton disabled={running} syncing={running} onClick={() => void sync()} />
   </div>;
 }
