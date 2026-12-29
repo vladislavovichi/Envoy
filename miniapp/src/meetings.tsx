@@ -14,6 +14,7 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
   const [agenda, setAgenda] = useState<{ events: Meeting[]; zone: string }>();
   const [week, setWeek] = useState<Week>("all");
   const [message, setMessage] = useState("");
+  const [cancellation, setCancellation] = useState("");
   const [loading, setLoading] = useState(false);
   const [writes, setWrites] = useState(0);
   const [pending, setPending] = useState<Meeting>();
@@ -30,7 +31,10 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
   const events = agenda?.events ?? [];
   const zone = agenda?.zone ?? "UTC";
   const now = new Date();
-  const status = message || (agenda ? t("meetings.count", { count: events.length, timezone: zone }) : "");
+  const visibleEvents = filterMeetings(events, zone, week, now);
+  const status = message || cancellation || (agenda ? t(week === "all" ? "meetings.count" : "meetings.period_count", {
+    count: visibleEvents.length, timezone: zone,
+  }) : "");
 
   useLayoutEffect(() => {
     if (cancelOpen && cancelError && !cancelling) confirm.current?.focus({ preventScroll: true });
@@ -51,6 +55,7 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
     if (writes || cancelOpen) return;
     const current = ++revision.current;
     setLoading(true);
+    setCancellation("");
     setMessage(t("meetings.loading"));
     try {
       const { meetings, timezone } = await api.meetings();
@@ -87,6 +92,7 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
     finally {
       setWrites(count => count - 1);
       setMessage("");
+      setCancellation("");
     }
   }
 
@@ -124,11 +130,11 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
     } finally {
       setCancelling(false);
     }
-    const remaining = events.filter(meeting => meeting.id !== event.id);
+    const remaining = visibleEvents.filter(meeting => meeting.id !== event.id);
     opener.current = null;
     setCancelOpen(false);
     setAgenda(current => current && { ...current, events: current.events.filter(meeting => meeting.id !== event.id) });
-    setMessage(t("meetings.remaining", { message: result, count: remaining.length }));
+    setCancellation(t("meetings.remaining", { message: result, count: remaining.length }));
   }
 
   return <section className="content meetings-panel" hidden={!active}>
@@ -147,10 +153,11 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
     <div className="week-filter" role="group" aria-label={t("meetings.period")} hidden={!agenda}
       style={{ "--period-position": periodIndex } as CSSProperties}>
       {periods.map(([key, label]) =>
-        <Button key={key} className="text-button" aria-pressed={week === key} onClick={() => setWeek(key)}>{t(label)}</Button>)}
+        <Button key={key} className="text-button" aria-controls="meeting-agenda" aria-pressed={week === key}
+          onClick={() => { if (week !== key) { setCancellation(""); setWeek(key); } }}>{t(label)}</Button>)}
     </div>
-    <div className="agenda-layout" ref={list}>{agenda && <MeetingAgenda
-      events={filterMeetings(events, zone, week, now)} zone={zone} now={now} setReminder={setReminder}
+    <div className="agenda-layout" id="meeting-agenda" ref={list}>{agenda && <MeetingAgenda
+      events={visibleEvents} zone={zone} now={now} setReminder={setReminder}
       cancel={(event, trigger) => { opener.current = trigger; setCancelError(""); setPending(event); setCancelOpen(true); }} />}</div>
     <Modal open={cancelOpen} busy={cancelling} focus="[data-keep]" onClose={() => {
       setCancelOpen(false);
