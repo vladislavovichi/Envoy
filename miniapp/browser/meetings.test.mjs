@@ -110,6 +110,7 @@ test("filters meetings and keeps cancellation anchored with focus restoration", 
 
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 960, height: 760 });
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--unzoomed-height") === "760px");
     await opener.press("Enter");
     assert.equal(await dialog.evaluate(node => node.getAnimations().length), 0);
     const desktopBounds = await dialog.boundingBox();
@@ -222,6 +223,7 @@ test("keeps a pending reminder across week filters and opens participant links i
     if (process.env.ENVOY_EDITOR_SCREENSHOT) {
       await page.screenshot({ path: "/tmp/envoy-react-agenda-mobile.png" });
       await page.setViewportSize({ width: 960, height: 760 });
+      await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--unzoomed-height") === "760px");
       await page.screenshot({ path: "/tmp/envoy-react-agenda-desktop.png" });
     }
 

@@ -308,7 +308,8 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
         await page.screenshot({ path: "/tmp/envoy-day-sheet-pull.png" });
       }
     });
-    const settleDay = () => daySheet.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)));
+    const settleDay = () => page.waitForFunction(() =>
+      document.querySelector(".day-sheet").getAnimations().every(animation => animation.playState === "finished"));
     await settleDay();
     assert.deepEqual(await daySheet.boundingBox(), mobileSheet);
     await pullDay(140);
