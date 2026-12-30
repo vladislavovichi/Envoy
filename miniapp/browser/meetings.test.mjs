@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 
-test("keeps meeting cancellation anchored and restores focus on dismissal", { timeout: 30_000 }, async () => {
+test("filters meetings and keeps cancellation anchored with focus restoration", { timeout: 30_000 }, async t => {
   const server = await createServer({ server: { host: "127.0.0.1", port: 0 }, logLevel: "error" });
   await server.listen();
   let browser;
@@ -41,6 +41,47 @@ test("keeps meeting cancellation anchored and restores focus on dismissal", { ti
     });
 
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+    await t.test("previews a period and commits only on release", async () => {
+      const filter = page.locator(".week-filter");
+      const buttons = filter.locator("button");
+      await buttons.first().waitFor();
+      const first = await buttons.first().boundingBox();
+      const last = await buttons.last().boundingBox();
+      const selected = index => buttons.nth(index).getAttribute("aria-pressed");
+      const client = await page.context().newCDPSession(page);
+      const touch = (type, box) => client.send("Input.dispatchTouchEvent", {
+        type, touchPoints: box ? [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] : [],
+      });
+      for (const end of ["touchCancel", "touchEnd"]) {
+        await touch("touchStart", first);
+        for (let step = 1; step <= 10; step++) {
+          await touch("touchMove", { ...first, x: first.x + (last.x - first.x) * step / 10 });
+        }
+        await page.locator('.week-filter[data-dragging="true"]').waitFor();
+        assert.equal(await selected(0), "true");
+        await touch(end);
+        await page.locator('.week-filter[data-dragging="false"]').waitFor();
+        assert.equal(await selected(end === "touchCancel" ? 0 : 2), "true");
+      }
+      await touch("touchStart", first);
+      await touch("touchMove", { ...first, y: first.y - 65 });
+      await touch("touchEnd");
+      assert.equal(await selected(2), "true");
+      await client.detach();
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await buttons.first().tap();
+      await filter.locator('button:first-child[aria-pressed="true"]').waitFor();
+      assert.equal(await selected(0), "true");
+      await buttons.first().press("ArrowRight");
+      await page.keyboard.press("Space");
+      assert.equal(await selected(1), "true");
+      assert.equal(await filter.evaluate(el => getComputedStyle(el, "::before").transitionDuration), "0s");
+      assert.equal(await page.locator("#meeting-agenda").evaluate(el => el.getAnimations().length), 0);
+      await page.keyboard.press("Home");
+      await page.keyboard.press("Enter");
+      assert.equal(await selected(0), "true");
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+    });
     await page.getByRole("button", { name: "Открыть детали встречи · Обсуждение макетов" }).tap();
     const opener = page.locator(".meeting-cancel");
     const meeting = page.locator(".hero");
