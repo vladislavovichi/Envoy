@@ -50,6 +50,7 @@ export interface SystemIncident {
 }
 
 export interface SystemStatus {
+  server_version?: string;
   checked_at: string;
   services: Record<"telegram" | "postgres" | "redis", Availability> & { caila?: Availability };
   incident?: SystemIncident | null;

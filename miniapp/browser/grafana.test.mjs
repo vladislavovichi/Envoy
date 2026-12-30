@@ -34,6 +34,7 @@ test("reveals admin controls and opens Grafana with a fresh external link", { ti
       switch (new URL(request.url()).pathname) {
         case "/miniapp/admin/status":
           return route.fulfill({ json: {
+            server_version: "1.2.3rc4",
             checked_at: "2026-12-21T06:00:00Z",
             services: { telegram: "up", postgres: "up", redis: "disabled", caila: "up" },
             containers: { state: "disabled" },
@@ -54,6 +55,7 @@ test("reveals admin controls and opens Grafana with a fresh external link", { ti
     });
 
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?view=admin`);
+    await page.getByText("Версия сервера 1.2.3rc4", { exact: true }).waitFor();
     const settings = page.locator("summary").filter({ hasText: "Настройки бота" });
     const metrics = page.locator("summary").filter({ hasText: "Метрики" });
     const toggle = page.getByRole("checkbox", { name: "Отправлять сводку каждый день" });
