@@ -173,7 +173,7 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
       assert.equal(await preview.locator("strong").first().textContent(), "28");
       assert.equal(await preview.getByRole("button").count(), 0);
       if (process.env.ENVOY_EDITOR_SCREENSHOT) {
-        await page.locator(".availability").screenshot({ path: "/tmp/envoy-week-drag-mobile.png" });
+        await page.screenshot({ path: "/tmp/envoy-week-drag-mobile.png" });
       }
     });
     await waitForWeek("2026-12-28");
@@ -228,6 +228,33 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     assert.equal(await daySheet.evaluate(node => node.getAnimations().length), 0);
     await page.keyboard.press("Tab");
     assert.equal(await closeDay.evaluate(node => node === document.activeElement), true);
+    const dayGrip = daySheet.locator(".day-grip");
+    async function pullDay(distance, release = "touchEnd", duringDrag) {
+      const { x: left, y: top, width, height } = await dayGrip.boundingBox();
+      const x = Math.round(left + width / 2);
+      const y = Math.round(top + height / 2);
+      await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (const fraction of [.25, .6, .9, 1]) {
+        await client.send("Input.dispatchTouchEvent", {
+          type: "touchMove", touchPoints: [{ x, y: y + distance * fraction }],
+        });
+      }
+      await page.waitForFunction(dy => document.querySelector(".day-sheet").style.getPropertyValue("--day-pull") === dy + "px", distance);
+      await duringDrag?.();
+      await client.send("Input.dispatchTouchEvent", { type: release, touchPoints: [] });
+    }
+
+    await pullDay(40, "touchEnd", async () => {
+      assert.equal(await daySheet.evaluate(node => getComputedStyle(node).transform), "none");
+    });
+    assert.equal(await daySheet.isVisible(), true);
+    await pullDay(140, "touchCancel");
+    assert.equal(await daySheet.isVisible(), true);
+    await pullDay(140);
+    await daySheet.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("data-day") === "2026-12-22");
+    await day.press("Enter");
+    await daySheet.waitFor({ state: "visible" });
     await page.keyboard.press("Escape");
     await daySheet.waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.getAttribute("data-day") === "2026-12-22");
@@ -252,7 +279,27 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     if (process.env.ENVOY_EDITOR_SCREENSHOT) {
       await page.screenshot({ path: "/tmp/envoy-day-sheet-mobile.png" });
     }
+    await pullDay(80, "touchEnd", async () => {
+      assert.equal((await daySheet.boundingBox()).y, mobileSheet.y + 80);
+      assert.deepEqual(await week.boundingBox(), beforeSheet);
+      if (process.env.ENVOY_EDITOR_SCREENSHOT) {
+        await page.screenshot({ path: "/tmp/envoy-day-sheet-pull.png" });
+      }
+    });
+    const settleDay = () => daySheet.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)));
+    await settleDay();
+    assert.deepEqual(await daySheet.boundingBox(), mobileSheet);
+    await pullDay(140);
+    await daySheet.waitFor({ state: "hidden" });
+    assert.equal(await day.evaluate(node => node === document.activeElement), true);
+    await settleDay();
+    // Chromium can consume a tap immediately after a synthetic fling to stop momentum.
+    await page.waitForTimeout(500);
+    await day.tap();
+    await page.locator(".day-sheet[open]").waitFor();
+    await settleDay();
     await page.setViewportSize({ width: 960, height: 760 });
+    assert.equal(await dayGrip.isVisible(), false);
     const desktopSheet = await daySheet.boundingBox();
     assert.ok(desktopSheet.y > 0 && desktopSheet.y + desktopSheet.height < 760);
     if (process.env.ENVOY_EDITOR_SCREENSHOT) {

@@ -850,16 +850,41 @@ html:has(.day-sheet[open]) { overflow: hidden; }
   overscroll-behavior: contain;
 }
 .day-sheet-body { position: relative; padding: 29px min(var(--gutter), 14%) 0; }
-.day-sheet-body::before {
+.day-grip {
+  position: absolute;
+  inset: 0 0 auto;
+  width: 112px;
+  height: 44px;
+  margin: auto;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.day-grip::before {
   content: "";
   position: absolute;
-  top: 10px;
+  top: 16px;
   left: 50%;
   translate: -50% 0;
   width: 40px;
   height: 4px;
   border-radius: 4px;
-  background: var(--line);
+  background: var(--muted);
+}
+.day-grip[data-dragging] { cursor: grabbing; }
+.day-grip[data-dragging]::before { background: var(--primary); }
+
+@media (width < 670px) {
+  .day-sheet-body { padding-top: 44px; }
+  .day-sheet-body .day-close { top: 32px; }
+}
+@media (width < 670px) and (prefers-reduced-motion: no-preference) {
+  .day-sheet[open]:has(.day-grip[data-dragging]) {
+    transition: none;
+    transform: translateY(var(--day-pull, 0px));
+  }
+  .day-sheet[open]:has(.day-grip[data-closing]) { transform: translateY(100%); }
+  .day-sheet[open]:has(.day-grip[data-closing])::backdrop { opacity: 0; }
 }
 .day-sheet-body h2 { width: fit-content; max-width: calc(100% - 44px); font-size: clamp(1.19rem, 5.2vw, 1.55rem); font-weight: 750; line-height: 1.2; }
 .day-sheet-body > .muted { margin-top: 4px; }
@@ -1271,7 +1296,7 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 @media (min-width: 670px) {
   .day-sheet { inset: max(12px, var(--safe-top)) 0 max(var(--bottom-gap), var(--sheet-bottom, 0px)); margin: auto; height: fit-content; border: 1px solid var(--line); border-radius: var(--card-radius); }
   .day-sheet-body { padding-inline: 24px; }
-  .day-sheet-body::before { display: none; }
+  .day-grip { display: none; }
   .day-sheet-footer { padding-inline: 24px; }
 }
 @media (max-width: 370px) {
