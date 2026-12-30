@@ -82,3 +82,20 @@ def test_stall_detector_flags_repeats_and_lack_of_progress() -> None:
     flat = [(h("a"), 0.5), (h("b"), 0.4), (h("c"), 0.45), (h("d"), 0.5)]
     assert stalled(flat, 3)
     assert not stalled(flat[:3], 3)
+
+
+def test_clock_regression_does_not_inflate_refill() -> None:
+    buckets = TokenBuckets(1)
+    assert buckets.allow("a", T0)
+    assert not buckets.allow("a", T0 - timedelta(minutes=1))
+    assert not buckets.allow("a", T0)
+    assert buckets.allow("a", T0 + timedelta(minutes=1))
+
+
+def test_cleanup_preserves_recent_buckets() -> None:
+    buckets = TokenBuckets(1)
+    assert buckets.allow("idle", T0)
+    assert buckets.allow("active", T0 + timedelta(seconds=59))
+    assert not buckets.allow("active", T0 + timedelta(minutes=1))
+    assert "idle" not in buckets._buckets
+    assert buckets.allow("idle", T0 + timedelta(minutes=1))
