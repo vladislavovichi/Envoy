@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { InvalidApiResponse } from "./api-validation";
 import { t } from "./locale";
 import { ApiError, type ApiClient, type Meeting } from "./api";
@@ -169,12 +169,9 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
       <p className="muted" role="status">{status}</p>
       <span className="visually-hidden" role="status">{agenda && loading && t("meetings.loading")}</span>
     </div>
-    <div className="week-filter" role="group" aria-label={t("meetings.period")} hidden={!agenda} onKeyDown={movePeriodFocus}
-      style={{ "--period-position": periodIndex } as CSSProperties}>
-      {periods.map(([key, label]) =>
-        <Button key={key} className="text-button" aria-controls="meeting-agenda" aria-pressed={week === key}
-          onClick={() => { if (week !== key) { setCancellation(""); setWeek(key); } }}>{t(label)}</Button>)}
-    </div>
+    {agenda && <WeekFilter week={week} periodIndex={periodIndex} select={key => {
+      if (week !== key) { setCancellation(""); setWeek(key); }
+    }} />}
     <div className="agenda-layout" id="meeting-agenda" ref={list}>{agenda && <MeetingAgenda
       events={visibleEvents} zone={zone} now={now} setReminder={setReminder}
       cancel={(event, trigger) => { opener.current = trigger; setCancelError(""); setPending(event); setCancelOpen(true); }} />}</div>
@@ -201,4 +198,72 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
       </div>
     </Modal>
   </section>;
+}
+
+function WeekFilter({ week, periodIndex, select }: { week: Week; periodIndex: number; select: (key: Week) => void }) {
+  const gesture = useRef<{ id: number; x: number; y: number; dragging: boolean } | null>(null);
+  const [preview, setPreview] = useState<number | null>(null);
+
+  function start(event: PointerEvent<HTMLDivElement>) {
+    if (event.pointerType === "mouse") return;
+    if (!event.isPrimary) {
+      gesture.current = null;
+      setPreview(null);
+      return;
+    }
+    gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false };
+  }
+
+  function position(event: PointerEvent<HTMLDivElement>) {
+    const group = event.currentTarget;
+    const inset = group.querySelector("button")!.offsetLeft;
+    const width = (group.clientWidth - 2 * inset) / periods.length;
+    const offset = (event.clientX - group.getBoundingClientRect().left - group.clientLeft - inset) / width - .5;
+    return Math.max(0, Math.min(periods.length - 1, offset));
+  }
+
+  function move(event: PointerEvent<HTMLDivElement>) {
+    const touch = gesture.current;
+    if (touch?.id !== event.pointerId) return;
+    if (!touch.dragging) {
+      const dx = Math.abs(event.clientX - touch.x);
+      const dy = Math.abs(event.clientY - touch.y);
+      if (Math.max(dx, dy) < 8) return;
+      if (dy >= dx) {
+        gesture.current = null;
+        return;
+      }
+      // Capture on the group so release cannot click the original button.
+      event.currentTarget.setPointerCapture(event.pointerId);
+      touch.dragging = true;
+    }
+    setPreview(position(event));
+  }
+
+  function finish(event: PointerEvent<HTMLDivElement>) {
+    const touch = gesture.current;
+    if (touch?.id !== event.pointerId) return;
+    gesture.current = null;
+    setPreview(null);
+    if (event.type !== "pointerup") return;
+    // A fling can suppress the next synthetic click. Handle touch release
+    // directly, but only allow a tap to activate its original button.
+    const button = event.target instanceof HTMLButtonElement ? event.target : null;
+    const target = touch.dragging ? event.currentTarget : button;
+    if (!target) return;
+    const { left, right, top, bottom } = target.getBoundingClientRect();
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) return;
+    select(periods[Math.round(position(event))]![0]);
+  }
+
+  return (
+    <div className="week-filter" role="group" aria-label={t("meetings.period")} data-dragging={preview !== null} onKeyDown={movePeriodFocus}
+      onPointerDown={start} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish}
+      onLostPointerCapture={event => { if (event.target === event.currentTarget) finish(event); }}
+      style={{ "--period-position": periodIndex, "--preview": preview } as CSSProperties}>
+      {periods.map(([key, label]) =>
+        <Button key={key} className="text-button" aria-controls="meeting-agenda" aria-pressed={week === key}
+          onClick={() => select(key)}>{t(label)}</Button>)}
+    </div>
+  );
 }
