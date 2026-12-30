@@ -1,3 +1,4 @@
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
@@ -20,6 +21,9 @@ from envoy.security.authorizer import Action, AuthContext, Authorizer, Verdict
 from envoy.telegram.ports import MessageSender, SendRejected
 
 logger = structlog.get_logger()
+
+# A full grid can retain a million float64 utilities and a boolean mask.
+COMPILED_CACHE_SIZE = 16
 
 
 @dataclass
@@ -67,12 +71,18 @@ class SessionSteps:
         self.window = window
         self._meeting_bookings = meeting_bookings
         self.delivery = delivery
-        self._compiled: dict[MandateId, CompiledMandate] = {}
+        self._compiled: OrderedDict[MandateId, CompiledMandate] = OrderedDict()
 
     def compile(self, stored: StoredMandate) -> CompiledMandate:
         compiled = self._compiled.get(stored.id)
-        if compiled is None:
-            compiled = self._compiled[stored.id] = compile_mandate(stored.mandate)
+        if compiled is not None:
+            self._compiled.move_to_end(stored.id)
+            return compiled
+
+        compiled = compile_mandate(stored.mandate)
+        self._compiled[stored.id] = compiled
+        if len(self._compiled) > COMPILED_CACHE_SIZE:
+            self._compiled.popitem(last=False)
         return compiled
 
     async def load(self, record: SessionRecord) -> SessionContext:
