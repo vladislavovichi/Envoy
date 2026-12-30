@@ -6,6 +6,8 @@
     "moduleResolution": "Bundler",
     "lib": ["ES2023", "DOM"],
     "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "resolveJsonModule": true,
