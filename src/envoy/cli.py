@@ -19,6 +19,7 @@ from envoy.caila_cli import (
 )
 from envoy.kube_cli import KUBE_CONTEXT, kube
 from envoy.observability.local_logs import LocalLogs
+from envoy.uninstall import uninstall
 
 if TYPE_CHECKING:
     from envoy.app.settings import Settings
@@ -30,6 +31,7 @@ init_app = typer.Typer(help="Prepare Envoy for deployment.", no_args_is_help=Tru
 app.add_typer(init_app, name="init")
 app.add_typer(caila_app, name="caila")
 app.command(context_settings=KUBE_CONTEXT)(kube)
+app.command()(uninstall)
 
 
 class Service(StrEnum):

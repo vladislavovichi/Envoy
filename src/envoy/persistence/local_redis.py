@@ -23,6 +23,9 @@ class LocalRedis(LocalComposeService):
     def stop(self) -> None:
         self._run("stop", "redis", action="stopping Redis")
 
+    def remove(self) -> None:
+        self._run("down", "--volumes", action="removing local Redis")
+
     def status(self) -> str:
         status = self._run(
             "ps", "--all", "--format", "{{.Status}}", "redis", action="checking Redis"
