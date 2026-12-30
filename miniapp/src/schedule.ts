@@ -137,3 +137,25 @@ export function replaceDaySlots(
     ...entries.filter(({ index }) => index === undefined).map(({ value }) => value),
   ];
 }
+
+// A duration is elapsed time, even if the local clock jumps while the meeting is in progress.
+export function durationEnd(day: string, start: string, minutes: number, zone: string) {
+  if (!start) return;
+  try {
+    const instant = Date.parse(zonedIso(day + "T" + start, zone)) + minutes * 60000;
+    const finish = new Date(instant);
+    const end = finish.toLocaleTimeString("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit" });
+    const [endDay] = dayChoices(zone, finish);
+    if (Date.parse(zonedIso(endDay + "T" + end, zone)) !== instant) return;
+    return { end, overnight: endDay !== day };
+  } catch { return; }
+}
+
+export function elapsedMinutes(day: string, start: string, end: string, overnight: boolean, zone: string) {
+  if (!start || !end) return;
+  try {
+    const from = Date.parse(zonedIso(day + "T" + start, zone));
+    const to = Date.parse(zonedIso((overnight ? calendarDay(day, 1) : day) + "T" + end, zone));
+    if (to > from) return (to - from) / 60000;
+  } catch { /* Leave incomplete or invalid times to slot validation. */ }
+}

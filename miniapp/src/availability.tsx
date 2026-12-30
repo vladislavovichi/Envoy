@@ -3,7 +3,7 @@ import { dateLocale, locale, t } from "./locale";
 import { Button, Disclosure, Field, Icon, Modal, revealDisclosure } from "./ui";
 import { zonedIso, type MeetingState } from "./mandate";
 import type { CalendarStatus } from "./api";
-import { calendarDay, copyWeekSlots, dayChoices, isPastWeekSlot, replaceDaySlots, slotIssue, slotLabel, splitSlot, weekStart } from "./schedule";
+import { calendarDay, copyWeekSlots, dayChoices, durationEnd, elapsedMinutes, isPastWeekSlot, replaceDaySlots, slotIssue, slotLabel, splitSlot, weekStart } from "./schedule";
 
 const dateFormat = (options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat(dateLocale, { ...options, timeZone: "UTC" });
@@ -47,6 +47,7 @@ export function Availability({ slots, zone, onChange, saved, previousSlots, cale
     const firstFuture = saved && saved.timezone === zone && today && slots.map(dateKey).filter(day => day >= today).sort()[0];
     return firstFuture ? weekOffset(firstFuture, today) : 0;
   });
+  const [copied, setCopied] = useState<{ before: string[]; after: string[] }>();
   const [selected, setSelected] = useState("");
   const [sheet, setSheet] = useState<DaySelection>();
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -223,6 +224,17 @@ export function Availability({ slots, zone, onChange, saved, previousSlots, cale
           aria-label={values.length ? t("availability.date_options", { date: label, count: values.length }) : label}
           aria-pressed={!preview && selected === day} aria-current={day === today ? "date" : undefined}
           disabled={disabled} aria-haspopup={disabled || preview ? undefined : "dialog"}
+          onKeyDown={event => {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1
+              : event.key === "PageDown" ? 7 : event.key === "PageUp" ? -7 : 0;
+            if (!delta) return;
+            event.preventDefault();
+            const next = calendarDay(day, delta);
+            if (next < today && !dayCell(next)) return;
+            setOffset(weekOffset(next, today));
+            setFocusDay(next);
+          }}
           onClick={preview ? undefined : event => open(day, event.currentTarget)}>
           <span>{capitalize(weekday.format(date(day)))}</span><strong>{date(day).getUTCDate()}</strong>
           <span className="week-dots" aria-hidden="true">{values.map((_, index) => <span key={index} />)}</span>
@@ -232,7 +244,12 @@ export function Availability({ slots, zone, onChange, saved, previousSlots, cale
   }
 
   return <section className="availability" aria-labelledby="availability-title">
-    <h2 id="availability-title">{t("availability.title")}</h2>
+    <div className="section-title week-heading">
+      <h2 id="availability-title">{t("availability.title")}</h2>
+      {today && <Button className="text-button" onClick={() => {
+        setOffset(0); setFocusDay(today); setSelected(today);
+      }}>{t("availability.today")}</Button>}
+    </div>
     <div className="week-nav">
       <Button ref={previousArrow} className="week-arrow week-arrow-prev" aria-label={t("availability.previous_week")} onClick={() => moveWeek(-1)} />
       <p aria-live="polite" aria-atomic="true">{last && formatter.formatRange(date(displayedWeek), date(last))}</p>
@@ -270,12 +287,21 @@ export function Availability({ slots, zone, onChange, saved, previousSlots, cale
     <div className="previous-schedule" hidden={offset !== -1 || !history.some(value => slotLabel(value))}>
       <p className="muted">{t("availability.previous_filled")}</p>
       <Button className="secondary week-copy" disabled={!additions.length} onClick={() => {
-        onChange([...slots, ...additions]);
+        const after = [...slots, ...additions];
+        setCopied({ before: slots, after });
+        onChange(after);
         setOffset(target);
         setSelected(dateKey(additions[0]!));
         setFocusDay(dateKey(additions[0]!));
       }}><Icon name="calendar" size={18} />{t(target === 0 ? "availability.copy_this_week" : "availability.copy_next_week")}</Button>
     </div>
+    {copied && slots === copied.after && <div className="undo-row">
+      <span role="status">{t("availability.copied", { count: slots.length - copied.before.length })}</span>
+      <Button className="text-button" onClick={() => {
+        onChange(copied.before); setCopied(undefined); setSelected(""); setOffset(-1);
+        previousArrow.current?.focus();
+      }}>{t("availability.copy_undo")}</Button>
+    </div>}
     <Modal className="day-sheet" aria-labelledby="day-sheet-title" aria-describedby="day-sheet-zone"
       open={sheetOpen} focus="#day-sheet-title" onClick={event => {
         if (event.target === event.currentTarget) setSheetOpen(false);
@@ -357,6 +383,7 @@ function DaySheet({ day, zone, slots, retained, onApply, onClose }: {
     const [, start, end] = splitSlot(value);
     return { id: position + 1, index, start, end, overnight: value.split("/")[1]?.includes("T") ?? false };
   }) : [{ id: 1, start: "", end: "", overnight: false }]);
+  const [removed, setRemoved] = useState<{ entry: TimeEntry; index: number }>();
   const sequence = useRef(entries.length);
   const [error, setError] = useState("");
   const [invalid, setInvalid] = useState("");
@@ -409,6 +436,7 @@ function DaySheet({ day, zone, slots, retained, onApply, onClose }: {
               return <Field key={key} id={id} label={t(label)}>
                 <input id={id} type="time" step="60" lang={locale} value={entry[key]}
                   aria-invalid={invalid === id ? true : undefined}
+                  aria-describedby={invalid === id ? "day-error" : undefined}
                   onChange={event => update(entry.id, { [key]: event.currentTarget.value })} />
               </Field>;
             })}
@@ -418,24 +446,54 @@ function DaySheet({ day, zone, slots, retained, onApply, onClose }: {
               <Button className="icon-button" aria-label={t("availability.remove_time", { sequence: entry.id })} onClick={() => {
                 const remaining = entries.filter(value => value.id !== entry.id);
                 const next = remaining[index] ?? remaining[index - 1];
+                setRemoved({ entry, index });
                 setEntries(remaining);
                 setError("");
                 setInvalid("");
                 setFocus(next ? `#day-clock-${next.id}` : more);
               }}>×</Button>
             </div>
+            <DurationChoices day={day} zone={zone} entry={entry} onChange={patch => update(entry.id, patch)} />
           </div>)}</div>
+        {removed && <div className="undo-row">
+          <span role="status">{t("availability.removed")}</span>
+          <Button className="text-button" onClick={() => {
+            const restored = [...entries];
+            restored.splice(removed.index, 0, removed.entry);
+            setEntries(restored);
+            setFocus(`#day-clock-${removed.entry.id}`);
+            setRemoved(undefined); setInvalid(""); setError("");
+          }}>{t("availability.undo")}</Button>
+        </div>}
         <Button className="text-button add day-more" onClick={() => {
           const id = ++sequence.current;
           setEntries(current => [...current, { id, start: "", end: "", overnight: false }]);
           setFocus(`#day-clock-${id}`);
         }}>{t("availability.add_more")}</Button>
-        <p className="feedback error" role="alert">{error}</p>
+        <p className="feedback error" role="alert" id="day-error">{error}</p>
       </div>
       <div className="day-sheet-footer"><Button type="submit" className="primary">
         {t(original.length ? "availability.done" : "availability.add_time")}
       </Button></div>
     </form>;
+}
+
+function DurationChoices({ day, zone, entry, onChange }: {
+  day: string; zone: string; entry: TimeEntry; onChange: (patch: Partial<TimeEntry>) => void;
+}) {
+  const { start, end, overnight } = entry;
+  const duration = elapsedMinutes(day, start, end, overnight, zone);
+  return <div className="duration-choices" role="group" aria-label={t("availability.duration")}>
+    {[30, 60, 90].map(minutes => {
+      const finish = durationEnd(day, start, minutes, zone);
+      return <Button key={minutes} className="choice" disabled={!finish} aria-pressed={duration === minutes}
+        aria-label={t("availability.pick", { minutes })} onClick={() => finish && onChange(finish)}>
+        {t("availability.minutes", { minutes })}
+      </Button>;
+    })}
+    {duration && ![30, 60, 90].includes(duration) &&
+      <span className="muted">{t("availability.minutes", { minutes: duration })}</span>}
+  </div>;
 }
 
 export function Priorities({ slots, zone, onChange, details, invalidIndex }: ScheduleProps & {

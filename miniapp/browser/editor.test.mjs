@@ -218,12 +218,34 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     await previousWeek.press("Space");
     assert.equal(await firstDay(), "2026-12-14");
     await copy.click();
+    await page.getByRole("button", { name: "Отменить перенос" }).click();
+    await waitForWeek("2026-12-14");
+    await copy.click();
     assert.equal(await copy.isVisible(), false);
     await page.getByText("Яндекс · занято", { exact: true }).waitFor();
     await page.getByText("Занято в Яндекс Календаре", { exact: true }).waitFor();
     const day = week.locator('[data-day="2026-12-22"]');
+    await day.press("PageDown");
+    await waitForWeek("2026-12-28");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.day), "2026-12-29");
+    await page.getByRole("button", { name: "Сегодня", exact: true }).click();
+    await waitForWeek("2026-12-21");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await day.evaluate(node => node === document.activeElement), true);
     const daySheet = page.locator(".day-sheet");
     const closeDay = daySheet.getByRole("button", { name: "Закрыть", exact: true });
+    await day.press("Enter");
+    await daySheet.getByRole("button", { name: "Задать длительность 90 мин" }).tap();
+    assert.equal(await daySheet.locator("#day-end-1").inputValue(), "11:30");
+    await daySheet.locator("#day-clock-1").fill("23:45");
+    await daySheet.getByRole("button", { name: "Задать длительность 30 мин" }).click();
+    assert.equal(await daySheet.locator("#day-end-1").inputValue(), "00:15");
+    assert.equal(await daySheet.locator("#day-overnight-1").isChecked(), true);
+    await daySheet.getByRole("button", { name: "Удалить время 1" }).click();
+    await daySheet.getByRole("button", { name: "Вернуть интервал" }).press("Enter");
+    assert.equal(await daySheet.locator("#day-clock-1").inputValue(), "23:45");
+    await page.keyboard.press("Escape");
+    await daySheet.waitFor({ state: "hidden" });
     await day.press("Enter");
     assert.equal(await daySheet.evaluate(node => node.getAnimations().length), 0);
     await page.keyboard.press("Tab");
@@ -286,7 +308,8 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
         await page.screenshot({ path: "/tmp/envoy-day-sheet-pull.png" });
       }
     });
-    const settleDay = () => daySheet.evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)));
+    const settleDay = () => page.waitForFunction(() =>
+      document.querySelector(".day-sheet").getAnimations().every(animation => animation.playState === "finished"));
     await settleDay();
     assert.deepEqual(await daySheet.boundingBox(), mobileSheet);
     await pullDay(140);
@@ -341,7 +364,35 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     await summary.tap();
     await page.getByRole("button", { name: /Изменить часовой пояс/ }).tap();
     await page.waitForFunction(() => document.activeElement?.id === "timezone");
-    await page.getByRole("textbox", { name: "Место 1" }).fill("Кафе у метро");
+    await timezone.fill("UTC");
+    await page.getByRole("button", { name: /Как на устройстве/ }).click();
+    assert.equal(await timezone.inputValue(), "Europe/Moscow");
+    const priorities = page.locator("summary").filter({ hasText: "Приоритеты и ограничения" });
+    await priorities.click();
+    const weight = page.locator("#weight");
+    const previousWeight = await weight.inputValue();
+    await page.getByRole("button", { name: "Важнее место" }).click();
+    assert.equal(await weight.inputValue(), "25");
+    await page.getByRole("button", { name: "Поровну" }).click();
+    assert.equal(await weight.inputValue(), "50");
+    await weight.fill(previousWeight);
+    await priorities.click();
+    const place = number => page.getByRole("textbox", { name: "Место " + number, exact: true });
+    await place(1).fill("");
+    await place(1).evaluate(input => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "Кафе у метро\nПарк");
+      input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+    });
+    assert.equal(await place(2).inputValue(), "Парк");
+    await place(2).press("Alt+ArrowUp");
+    assert.equal(await place(1).inputValue(), "Парк");
+    const remove = page.getByRole("button", { name: "Удалить место 1" });
+    await remove.tap();
+    await page.getByRole("button", { name: "Вернуть место" }).press("Enter");
+    assert.equal(await place(1).inputValue(), "Парк");
+    await remove.click();
+    assert.equal(await place(1).inputValue(), "Кафе у метро");
     await keyPolicy.click();
     await page.getByRole("button", { name: "Включить", exact: true }).click();
     await page.getByText("Подпись ключом владельца обязательна.").waitFor();
@@ -403,6 +454,10 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     await page.locator(".week-viewport").waitFor();
     await calendarMode.check();
     const workingHours = page.locator(".calendar-work-hours");
+    for (const [label, count] of [["Выходные", 2], ["Все дни", 7], ["Будни", 5]]) {
+      await workingHours.getByRole("button", { name: label }).tap();
+      assert.equal(await workingHours.locator("input:checked").count(), count);
+    }
     for (const width of [320, 960]) {
       await page.setViewportSize({ width, height: 800 });
       await workingHours.scrollIntoViewIfNeeded();

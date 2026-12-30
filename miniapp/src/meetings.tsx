@@ -3,6 +3,7 @@ import { InvalidApiResponse } from "./api-validation";
 import { t } from "./locale";
 import { ApiError, type ApiClient, type Meeting } from "./api";
 import { day, filterMeetings, meetingTimes, type Week } from "./meeting-dates";
+import { filterAgenda } from "./filter-agenda";
 import { MeetingAgenda } from "./meeting-agenda";
 import { Button, Icon, Modal } from "./ui";
 
@@ -30,6 +31,11 @@ function movePeriodFocus(event: KeyboardEvent<HTMLDivElement>) {
 export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => void; active: boolean }) {
   const [agenda, setAgenda] = useState<{ events: Meeting[]; zone: string }>();
   const [week, setWeek] = useState<Week>("all");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [remindersOnly, setRemindersOnly] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [message, setMessage] = useState("");
   const [cancellation, setCancellation] = useState("");
   const [loading, setLoading] = useState(false);
@@ -47,9 +53,28 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
   const previousPeriod = useRef(periodIndex);
   const events = agenda?.events ?? [];
   const zone = agenda?.zone ?? "UTC";
+  const [, setMinute] = useState(0);
   const now = new Date();
-  const visibleEvents = filterMeetings(events, zone, week, now);
-  const status = message || cancellation || (agenda ? t(week === "all" ? "meetings.count" : "meetings.period_count", {
+  const periodEvents = filterMeetings(events, zone, week, now);
+  const matches = filterAgenda(periodEvents, query);
+  const visibleEvents = remindersOnly ? matches.filter(event => event.reminder) : matches;
+  const filtered = query.trim() || remindersOnly;
+  function resetSearch() {
+    setQuery("");
+    setRemindersOnly(false);
+    setSearchOpen(false);
+    setCancellation("");
+    trigger.current?.focus();
+  }
+  useLayoutEffect(() => {
+    if (searchOpen) search.current?.focus();
+  }, [searchOpen]);
+  useEffect(() => {
+    if (!active || !agenda) return;
+    const timer = window.setInterval(() => setMinute(Math.floor(Date.now() / 60000)), 30000);
+    return () => clearInterval(timer);
+  }, [active, agenda]);
+  const status = message || cancellation || (agenda ? t(filtered ? "meetings.result" : week === "all" ? "meetings.count" : "meetings.period_count", {
     count: visibleEvents.length, timezone: zone,
   }) : "");
 
@@ -82,7 +107,12 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
     } catch (error) {
       if (current !== revision.current) return;
       const code = error instanceof ApiError ? error.status : null;
-      if (code === 401 || code === 403) setAgenda(undefined);
+      if (code === 401 || code === 403) {
+        setAgenda(undefined);
+        setSearchOpen(false);
+        setQuery("");
+        setRemindersOnly(false);
+      }
       setMessage(code === 401 ? t("meetings.reopen") : code === 403 ? t("meetings.access_required")
         : error instanceof InvalidApiResponse ? error.message
         : agenda ? t("meetings.refresh_error") : t("meetings.load_error"));
@@ -158,6 +188,9 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
     <div className="agenda-title">
       <h1>{t("meetings.title")}</h1>
       <div className="agenda-actions">
+        {agenda && <Button ref={trigger} className="agenda-refresh" aria-label={t("meetings.search")}
+          aria-expanded={searchOpen} aria-controls="agenda-search"
+          onClick={() => searchOpen ? resetSearch() : setSearchOpen(true)}><Icon name="search" /></Button>}
         <Button ref={refresh} className="agenda-refresh" aria-label={t("meetings.refresh")}
           aria-disabled={loading || writes > 0} data-refreshing={loading} onClick={() => void load()}>
           <Icon name="refresh" size={19} />
@@ -169,12 +202,36 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
       <p className="muted" role="status">{status}</p>
       <span className="visually-hidden" role="status">{agenda && loading && t("meetings.loading")}</span>
     </div>
+    {agenda && searchOpen && <div id="agenda-search" className="agenda-search" role="search"
+      onKeyDown={event => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        if (query) { setQuery(""); setCancellation(""); search.current?.focus(); }
+        else resetSearch();
+      }}>
+      <div className="search-field">
+        <input ref={search} type="search" aria-label={t("meetings.search")} placeholder={t("meetings.placeholder")}
+          autoComplete="off" value={query} onChange={event => { setQuery(event.target.value); setCancellation(""); }} />
+        {query && <Button className="icon-button" aria-label={t("meetings.clear")}
+          onClick={() => { setQuery(""); setCancellation(""); search.current?.focus(); }}>×</Button>}
+      </div>
+      <Button className="choice" aria-pressed={remindersOnly} onClick={() => {
+        setRemindersOnly(!remindersOnly); setCancellation("");
+      }}><Icon name="bell" size={16} />{t("meetings.only_reminders")}</Button>
+      <Button className="text-button" onClick={resetSearch}>{t("common.close")}</Button>
+    </div>}
     {agenda && <WeekFilter week={week} periodIndex={periodIndex} select={key => {
       if (week !== key) { setCancellation(""); setWeek(key); }
     }} />}
     <div className="agenda-layout" id="meeting-agenda" ref={list}>{agenda && <MeetingAgenda
+      empty={t(!matches.length && query.trim() ? "meetings.none" : remindersOnly ? "meetings.no_reminders" : "meetings.empty")}
       events={visibleEvents} zone={zone} now={now} setReminder={setReminder}
-      cancel={(event, trigger) => { opener.current = trigger; setCancelError(""); setPending(event); setCancelOpen(true); }} />}</div>
+      cancel={(event, trigger) => { opener.current = trigger; setCancelError(""); setPending(event); setCancelOpen(true); }} />}
+      {agenda && !visibleEvents.length && (filtered || week !== "all") &&
+        <Button className="secondary reset-search" onClick={() => {
+          resetSearch(); setWeek("all");
+        }}>{t("meetings.reset")}</Button>}
+    </div>
     <Modal open={cancelOpen} busy={cancelling} focus="[data-keep]" onClose={() => {
       setCancelOpen(false);
       (opener.current ?? refresh.current)?.focus({ preventScroll: true });

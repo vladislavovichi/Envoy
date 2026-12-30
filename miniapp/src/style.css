@@ -1253,7 +1253,7 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 }
 .meeting-details-content :focus-visible { outline-offset: 2px; }
 .meeting-feedback:not(:empty) { padding-block: 0 10px; margin-bottom: 0; }
-@container (min-width: 348px) {
+@container (min-width: 440px) {
   .agenda-add span { display: inline; }
 }
 @container (max-width: 480px) {
@@ -1363,3 +1363,56 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .calendar-work-days input { margin: 0; }
 .calendar-free ul { padding-inline-start: 1.25rem; }
 .calendar-free li + li { margin-top: 4px; }
+
+/* Search and contextual shortcuts */
+.quick-actions, .agenda-search {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.quick-actions button, .copy-text button, .choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: .88rem;
+}
+.copy-text { display: inline-block; max-width: 100%; vertical-align: middle; }
+.copy-text label { display: block; color: var(--muted); font-size: .85rem; }
+.choice { padding-inline: 12px; background: var(--field); color: var(--muted); border: 1px solid var(--line); }
+.choice[aria-pressed="true"], .agenda-refresh[aria-expanded="true"] {
+  color: var(--primary);
+  background: var(--tint);
+  border-color: var(--primary);
+}
+.agenda-search { margin-bottom: 14px; }
+.search-field { flex: 1 1 320px; min-width: 0; position: relative; }
+.search-field input { padding-right: 44px; }
+.search-field input::-webkit-search-cancel-button { display: none; }
+.search-field button { position: absolute; right: 0; top: 50%; translate: 0 -50%; }
+.live-time { color: var(--primary); }
+.reset-search { justify-self: center; grid-column: 1 / -1; }
+@media (prefers-reduced-motion: no-preference) {
+  .search-field { animation: reveal-search var(--interaction-duration) var(--interaction-ease); }
+  @keyframes reveal-search { from { opacity: 0; clip-path: inset(0 0 0 70% round var(--radius)); } }
+}
+.meeting-details-content > .quick-actions { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 6px; }
+
+.duration-choices, .undo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  grid-column: 1 / -1;
+}
+.duration-choices .choice { flex: 1; padding-inline: 5px; white-space: nowrap; }
+.duration-choices .muted { font-size: .85rem; }
+.undo-row { justify-content: space-between; font-size: .88rem; color: var(--muted); }
+.week-heading .text-button { padding-inline: 4px; }
+.preset-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.preset-row .choice { flex: 1 1 auto; padding-inline: 8px; }
+.command-row { justify-content: space-between; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.command-row .copy-text button { min-width: 100px; background: var(--tint); }
+.command-row textarea { margin-top: 6px; }
