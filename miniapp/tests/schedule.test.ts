@@ -23,6 +23,18 @@ describe("time editor", () => {
     expect(slots.filter(slot => !isPastWeekSlot(slot, monday))).toEqual(slots.slice(1));
   });
 
+  it("skips incomplete and impossible dates without losing valid overnight slots", () => {
+    const slots = [
+      "T09:00",
+      "2026-02-30T09:00",
+      "2026-02-28T23:00/2026-02-29T01:00",
+      "2026-02-28T23:00/2026-03-01T01:00",
+    ];
+    expect(copyWeekSlots(slots, 7, "UTC", Date.UTC(2026, 1, 1))).toEqual([
+      "2026-03-07T23:00/2026-03-08T01:00",
+    ]);
+  });
+
   it("copies wall times in priority order, shifts overnight ends and skips elapsed slots", () => {
     const now = Date.parse("2026-12-14T12:00Z");
     const slots = ["2026-12-13T23:30/2026-12-14T00:30", "2026-12-07T08:00/09:00", "2026-12-09T15:00"];
