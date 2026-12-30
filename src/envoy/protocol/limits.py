@@ -32,10 +32,20 @@ class TokenBuckets:
         self._capacity = float(per_minute)
         self._rate = per_minute / 60.0
         self._buckets: dict[Hashable, tuple[float, datetime]] = {}
+        self._last_cleanup: datetime | None = None
 
     def allow(self, key: Hashable, now: datetime) -> bool:
+        # After a minute of inactivity even an empty bucket is full again.
+        minute = timedelta(minutes=1)
+        if self._last_cleanup is None or now - self._last_cleanup >= minute:
+            self._buckets = {
+                k: bucket for k, bucket in self._buckets.items() if now - bucket[1] < minute
+            }
+            self._last_cleanup = now
+
         tokens, last = self._buckets.get(key, (self._capacity, now))
-        elapsed = max((now - last).total_seconds(), 0.0)
+        now = max(now, last)
+        elapsed = (now - last).total_seconds()
         tokens = min(self._capacity, tokens + elapsed * self._rate)
         if tokens < 1.0:
             self._buckets[key] = (tokens, now)
