@@ -62,17 +62,23 @@ export function weekStart(day: string): string {
   return calendarDay(day, -((weekday + 6) % 7));
 }
 
+function isCalendarDay(day: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(day)
+    && new Date(`${day}T00:00:00Z`).toJSON()?.slice(0, 10) === day;
+}
+
 export function isPastWeekSlot(value: string, monday: string): boolean {
   const [day] = splitSlot(value);
-  return /^\d{4}-\d{2}-\d{2}$/.test(day) && day < monday
-    && new Date(`${day}T00:00:00Z`).toJSON()?.slice(0, 10) === day;
+  return day < monday && isCalendarDay(day);
 }
 
 export function copyWeekSlots(slots: string[], days: number, timezone: string, now: number): string[] {
   const shift = (value: string) => calendarDay(value.slice(0, 10), days) + value.slice(10);
   return slots.flatMap(value => {
     const [start = "", end] = value.split("/");
-    if (end?.includes("T") && !Number.isFinite(Date.parse(end + "Z"))) return [];
+    if (!isCalendarDay(start.slice(0, 10))) return [];
+    if (end?.includes("T")
+      && (!isCalendarDay(end.slice(0, 10)) || !Number.isFinite(Date.parse(end + "Z")))) return [];
     const copy = shift(start) + (end === undefined ? "" : "/" + (end.includes("T") ? shift(end) : end));
     return slotError(copy, timezone, now) ? [] : [copy];
   });
