@@ -3,6 +3,7 @@ import json
 import os
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from importlib.metadata import version
 
 import aiohttp
 import pytest
@@ -128,6 +129,7 @@ async def test_miniapp_admin_rights_and_live_settings(unused_tcp_port_factory, m
                 assert response.status == 200
                 assert response.headers["Cache-Control"] == "no-store"
                 system = await response.json()
+                assert system["server_version"] == version("envoy")
                 assert system["services"] == {
                     "telegram": "disabled",
                     "postgres": "disabled",

@@ -170,7 +170,9 @@ export function SystemStatusPanel({ api, accessLost, active }: AdminActions & { 
   return <section className="system-status" aria-labelledby="system-title">
     <div className="system-header">
       <div className="system-heading"><h2 id="system-title">{t("system.title")}</h2>
-        <p role="status" data-tone={status ? alert ? "warn" : "quiet" : undefined}>{stamp}</p></div>
+        <p role="status" data-tone={status ? alert ? "warn" : "quiet" : undefined}>{stamp}</p>
+        {status?.server_version && <p>{t("system.server_version", { version: status.server_version })}</p>}
+      </div>
       <Button className="text-button system-refresh" title={t("system.refresh")} aria-label={t("system.refresh")}
         disabled={loading} onClick={() => void load()}><Icon name="refresh" size={20} /></Button>
       <Button className="text-button system-toggle" aria-controls="system-body" aria-expanded={expanded}

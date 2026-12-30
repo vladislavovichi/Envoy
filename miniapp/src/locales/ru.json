@@ -483,6 +483,7 @@
   "system.stale_snapshot": "Последнее состояние контейнеров недоступно. Попробуйте обновить позже.",
   "system.starting": "Запускается",
   "system.telegram": "Бот Envoy",
+  "system.server_version": "Версия сервера {version}",
   "system.title": "Состояние системы",
   "system.unhealthy": "Проверка не пройдена",
   "system.unknown": "Неизвестно",

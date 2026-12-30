@@ -3,9 +3,11 @@ import base64
 import hmac
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from secrets import token_urlsafe
 from typing import Any, Protocol, cast
@@ -785,7 +787,10 @@ class OwnerApi:
         headers = {"Cache-Control": "no-store"}
         if request.method == "HEAD":
             return web.Response(headers=headers)
-        return web.json_response(await status.check(), headers=headers)
+        payload = dict(await status.check())
+        with suppress(PackageNotFoundError):
+            payload["server_version"] = version("envoy")
+        return web.json_response(payload, headers=headers)
 
     async def _http_grafana_login(self, request: web.Request) -> web.Response:
         user = self._user(request)
