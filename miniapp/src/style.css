@@ -957,6 +957,8 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .agenda-add svg { flex: none; }
 .agenda-add span { display: none; }
 .week-filter {
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
   position: relative;
   isolation: isolate;
   display: grid;
@@ -985,6 +987,14 @@ html:has(.day-sheet[open]) { overflow: hidden; }
   color: var(--muted);
   line-height: 1.2;
   font-size: .84rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .week-filter[data-dragging="true"]::before {
+    transition: none;
+    transform: translateX(calc(100% * var(--preview)));
+  }
+  .week-filter button { transition: scale 150ms var(--interaction-ease); }
+  .week-filter[data-dragging="false"] button:active { scale: .96; }
 }
 .week-filter [aria-pressed="true"] { color: var(--focus); font-weight: 720; }
 @media (hover: hover) {
