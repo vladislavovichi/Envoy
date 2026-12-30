@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calendarDay, copyWeekSlots, dayChoices, isPastWeekSlot, replaceDaySlots, slotError, slotIssue, splitSlot, weekStart } from "../src/schedule";
+import { durationEnd, elapsedMinutes, calendarDay, copyWeekSlots, dayChoices, isPastWeekSlot, replaceDaySlots, slotError, slotIssue, splitSlot, weekStart } from "../src/schedule";
 
 describe("time editor", () => {
   it("uses the meeting timezone at midnight and across New Year", () => {
@@ -93,4 +93,12 @@ describe("time editor", () => {
     expect(slotIssue([old, "2000-01-03T11:00"], "Europe/Moscow", [old])?.index).toBe(1);
     expect(slotIssue([old, old], "Europe/Moscow", [old])?.message).toContain("уже добавлено");
   });
+});
+
+it("measures presets across midnight and daylight saving changes", () => {
+  expect(durationEnd("2026-12-22", "23:45", 60, "Europe/Moscow")).toEqual({ end: "00:45", overnight: true });
+  expect(durationEnd("2026-03-08", "01:45", 30, "America/New_York")).toEqual({ end: "03:15", overnight: false });
+  expect(elapsedMinutes("2026-03-08", "01:45", "03:15", false, "America/New_York")).toBe(30);
+  expect(elapsedMinutes("2026-12-22", "23:45", "00:45", true, "UTC")).toBe(60);
+  expect(durationEnd("2026-12-22", "", 60, "UTC")).toBeUndefined();
 });

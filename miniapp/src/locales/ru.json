@@ -504,5 +504,13 @@
   "meetings.reset": "Показать все встречи",
   "meetings.result": "Найдено · {count} · {timezone}",
   "meetings.search": "Поиск встреч",
-  "meetings.soon": "Через {minutes} мин"
+  "meetings.soon": "Через {minutes} мин",
+  "availability.copied": "Перенесено интервалов · {count}",
+  "availability.copy_undo": "Отменить перенос",
+  "availability.duration": "Длительность",
+  "availability.minutes": "{minutes} мин",
+  "availability.pick": "Задать длительность {minutes} мин",
+  "availability.removed": "Интервал удалён",
+  "availability.today": "Сегодня",
+  "availability.undo": "Вернуть интервал"
 }
