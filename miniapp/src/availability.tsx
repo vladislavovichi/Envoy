@@ -304,6 +304,50 @@ function DayRows({ row, busy, label }: { row: React.ReactNode; busy: string[]; l
 
 type TimeEntry = { id: number; index?: number; start: string; end: string; overnight: boolean };
 
+function DayGrip({ onClose }: { onClose: () => void }) {
+  const grip = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const sheet = grip.current!.closest("dialog")!;
+    return () => { sheet.style.removeProperty("--day-pull"); };
+  }, []);
+
+  async function finish(event: PointerEvent<HTMLDivElement>) {
+    const start = drag.current;
+    if (!start || start.id !== event.pointerId) return;
+    drag.current = null;
+    const handle = event.currentTarget;
+    const sheet = handle.closest("dialog")!;
+    const distance = event.clientY - start.y;
+    const dismiss = event.type === "pointerup" && distance >= Math.min(120, sheet.offsetHeight * .3)
+      && distance > Math.abs(event.clientX - start.x) && handle.offsetWidth > 0;
+    delete handle.dataset.dragging;
+    sheet.style.removeProperty("--day-pull");
+    if (!dismiss) return;
+
+    handle.dataset.closing = "";
+    handle.closest("form")!.inert = true;
+    await Promise.allSettled(sheet.getAnimations().map(animation => animation.finished));
+    if (handle.isConnected && sheet.open) onClose();
+  }
+
+  return <div ref={grip} className="day-grip" aria-hidden="true"
+    onPointerDown={event => {
+      if (!event.isPrimary || event.button !== 0 || drag.current) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    }}
+    onPointerMove={event => {
+      const start = drag.current;
+      if (!start || start.id !== event.pointerId) return;
+      const dy = Math.max(0, event.clientY - start.y);
+      event.currentTarget.dataset.dragging = "";
+      event.currentTarget.closest("dialog")!.style.setProperty("--day-pull", dy + "px");
+    }}
+    onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} />;
+}
+
 function DaySheet({ day, zone, slots, retained, onApply, onClose }: {
   day: string; zone: string; slots: string[]; retained: string[]; onApply: (value: string[]) => void; onClose: () => void;
 }) {
@@ -354,6 +398,7 @@ function DaySheet({ day, zone, slots, retained, onApply, onClose }: {
 
   return <form className="day-form" noValidate onSubmit={apply} ref={form}>
       <div className="day-sheet-body">
+        <DayGrip onClose={onClose} />
         <h2 id="day-sheet-title" tabIndex={-1}>{capitalize(fullDay.format(date(day)))}</h2>
         <Button className="icon-button day-close" aria-label={t("common.close")} onClick={onClose}>×</Button>
         <p className="muted" id="day-sheet-zone">{zoneName(zone)}</p>
