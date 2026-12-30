@@ -1411,3 +1411,8 @@ html:has(.day-sheet[open]) { overflow: hidden; }
 .duration-choices .muted { font-size: .85rem; }
 .undo-row { justify-content: space-between; font-size: .88rem; color: var(--muted); }
 .week-heading .text-button { padding-inline: 4px; }
+.preset-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.preset-row .choice { flex: 1 1 auto; padding-inline: 8px; }
+.command-row { justify-content: space-between; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.command-row .copy-text button { min-width: 100px; background: var(--tint); }
+.command-row textarea { margin-top: 6px; }

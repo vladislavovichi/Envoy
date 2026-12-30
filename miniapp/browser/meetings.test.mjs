@@ -186,10 +186,12 @@ test("keeps a pending reminder across week filters and opens participant links i
     await page.locator(".agenda-list").getByRole("heading", { name: next.title }).waitFor();
     const allPeriods = page.getByRole("button", { name: "Все", exact: true });
     const nextPeriod = page.getByRole("button", { name: "Следующая", exact: true });
+    await page.clock.setFixedTime(new Date("2026-12-22T06:35:00Z"));
     const search = page.getByRole("searchbox");
     const openSearch = page.getByRole("button", { name: "Поиск встреч" });
     await openSearch.tap();
     assert.equal(await search.evaluate(node => node === document.activeElement), true);
+    await featured.getByText("Через 25 мин").waitFor();
     await search.fill("анна @design макет");
     if (process.env.ENVOY_EDITOR_SCREENSHOT) await page.screenshot({ path: "/tmp/ux20-search.png" });
     assert.equal(await page.locator("article").count(), 1);

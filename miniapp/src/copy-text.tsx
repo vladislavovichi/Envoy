@@ -6,7 +6,10 @@ export function CopyText({ label, text, command = false }: { label: string; text
   const [status, setStatus] = useState<"idle" | "copied" | "manual">("idle");
   const fallback = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (status === "manual") fallback.current?.select();
+    if (status === "manual") {
+      fallback.current?.select();
+      fallback.current?.scrollIntoView({ block: "center", behavior: "instant" });
+    }
     if (status !== "copied") return;
     const timer = setTimeout(() => setStatus("idle"), 2500);
     return () => clearTimeout(timer);

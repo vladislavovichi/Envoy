@@ -42,6 +42,9 @@ export function MeetingEditor({ ref, initial, preferences, saved, previousSlots,
   const [slots, setSlots] = useState(() => normalizeSlots(initial.slots));
   const [places, setPlaces] = useState(() => (initial.places.length ? initial.places : [""]).map((value, id) => ({ value, id })));
   const sequence = useRef(places.length);
+  const [removed, setRemoved] = useState<{ place: typeof places[number]; index: number }>();
+  const [placeStatus, setPlaceStatus] = useState("");
+  const [deviceZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [excluded, setExcluded] = useState(initial.excluded.join("\n"));
   const [numbers, setNumbers] = useState({
     reservation: numberText(initial.reservation), max_rounds: numberText(initial.max_rounds), deposit_stars: numberText(initial.deposit_stars ?? 0),
@@ -79,8 +82,19 @@ export function MeetingEditor({ ref, initial, preferences, saved, previousSlots,
   }
   function changePlaces(next: typeof places) {
     setPlaces(next);
+    setPlaceStatus("");
     changed();
   }
+  function movePlace(index: number, offset: number, button: boolean) {
+    if (!places[index + offset]) return;
+    const next = [...places];
+    const [entry] = next.splice(index, 1);
+    next.splice(index + offset, 0, entry!);
+    changePlaces(next);
+    setPlaceFocus({ id: entry!.id, button });
+    setPlaceStatus(t("editor.moved", { number: index + offset + 1 }));
+  }
+
   useLayoutEffect(() => {
     if (!placeFocus) return;
     const row = editor.current?.querySelector(`[data-place="${placeFocus.id}"]`);
@@ -239,6 +253,12 @@ export function MeetingEditor({ ref, initial, preferences, saved, previousSlots,
         <h2 id="calendar-work-title">{t("calendar.work_hours")}</h2>
         <Button className="text-button" onClick={openTimezone}>{zone || t("common.timezone")}</Button>
       </div>
+      <div className="preset-row">
+        {([["calendar.weekdays", [0, 1, 2, 3, 4]], ["calendar.weekend", [5, 6]],
+          ["calendar.every_day", [0, 1, 2, 3, 4, 5, 6]]] as const).map(([label, weekdays]) =>
+          <Button className="choice" key={label} aria-pressed={schedule.weekdays.join() === weekdays.join()}
+            onClick={() => changeSchedule({ weekdays: [...weekdays] })}>{t(label)}</Button>)}
+      </div>
       <fieldset id="calendar-work-hours" className="calendar-work-days" aria-label={t("calendar.work_hours")}>
         {Array.from({ length: 7 }, (_, index) => <label key={index}>
           <span>{weekdayLabel(index)}</span>
@@ -274,22 +294,49 @@ export function MeetingEditor({ ref, initial, preferences, saved, previousSlots,
             {([[-1, "common.move_up", "↑"], [1, "common.move_down", "↓"]] as const).map(([offset, label, glyph]) =>
               places[index + offset] && <Button key={offset} className="icon-button"
                 aria-label={t("editor.move_place", { title: t(label), number: index + 1 })} onClick={() => {
-                  const next = [...places];
-                  const [entry] = next.splice(index, 1);
-                  next.splice(index + offset, 0, entry!);
-                  changePlaces(next);
-                  setPlaceFocus({ id, button: true });
+                  movePlace(index, offset, true);
                 }}>{glyph}</Button>)}
             <Button className="icon-button" aria-label={t("editor.remove_place", { number: index + 1 })} onClick={() => {
+              setRemoved({ place: { value, id }, index });
               const next = places.filter(place => place.id !== id);
               changePlaces(next);
               setPlaceFocus({ id: (next[index] ?? next[index - 1])?.id ?? -1 });
             }}>×</Button>
           </div>}
           <input type="text" value={value} placeholder={t("editor.place_hint")}
+            aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+            onKeyDown={event => {
+              if (!event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return;
+              if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+              event.preventDefault();
+              movePlace(index, event.key === "ArrowUp" ? -1 : 1, false);
+            }}
+            onPaste={event => {
+              if (value) return;
+              const lines = event.clipboardData.getData("text/plain").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+              if (lines.length < 2) return;
+              event.preventDefault();
+              const rows = lines.map((text, i) => ({ id: i ? sequence.current++ : id, value: text }));
+              const next = [...places];
+              next.splice(index, 1, ...rows);
+              changePlaces(next);
+              setPlaceStatus(t("editor.pasted", { count: rows.length }));
+            }}
             aria-label={t("editor.place_number", { number: index + 1 })} aria-invalid={invalid === `place-${id}` ? true : undefined}
             onChange={event => { const text = event.currentTarget.value; changePlaces(places.map(place => place.id === id ? { id, value: text } : place)); }} />
         </li>)}</ol>
+        {removed && <div className="undo-row">
+          <span role="status">{t("editor.place_removed")}</span>
+          <Button className="text-button" onClick={() => {
+            const next = [...places];
+            next.splice(removed.index, 0, removed.place);
+            changePlaces(next);
+            setPlaceFocus({ id: removed.place.id });
+            setRemoved(undefined);
+          }}>{t("editor.place_undo")}</Button>
+        </div>}
+        <p className="visually-hidden" role="status">{placeStatus}</p>
+        {places.length === 1 && !places[0]?.value && <p className="muted priority-hint">{t("editor.paste_places")}</p>}
         <p className="muted priority-hint" hidden={places.length < 2}>{t("editor.priority_hint")}</p>
       </div>
       <section className="rules" aria-labelledby="editor-rules">
@@ -307,6 +354,9 @@ export function MeetingEditor({ ref, initial, preferences, saved, previousSlots,
               <input id="timezone" ref={timezone} value={values.timezone} spellCheck={false} autoCapitalize="none" list="timezones"
                 onChange={event => changeValues({ timezone: event.currentTarget.value })} />
             </Field>
+            {deviceZone && zone !== deviceZone && <Button className="text-button" onClick={() => {
+              changeValues({ timezone: deviceZone }); timezone.current?.focus();
+            }}>{t("editor.local_zone", { zone: deviceZone })}</Button>}
             <datalist id="timezones">{zones.map(value => <option key={value} value={value} />)}</datalist>
             <Toggle label={t("editor.private_schedule")} hint={t("editor.private_schedule_hint")} checked={Boolean(values.private_calendar)}
               {...{ disabled }} onChange={value => preference("private_calendar", value)} />
@@ -321,6 +371,11 @@ export function MeetingEditor({ ref, initial, preferences, saved, previousSlots,
                   <input id="weight" type="range" min={0} max={100} value={values.time_weight}
                     onChange={event => changeValues({ time_weight: event.currentTarget.valueAsNumber })} />
                 </Field>
+                <div className="preset-row">
+                  {([["editor.by_place", 25], ["editor.balance", 50], ["editor.by_time", 75]] as const).map(([label, weight]) =>
+                    <Button key={label} className="choice" aria-pressed={values.time_weight === weight}
+                      onClick={() => changeValues({ time_weight: weight })}>{t(label)}</Button>)}
+                </div>
                 <output htmlFor="weight" className="weighting">{t("editor.weighting", { time: values.time_weight, place: 100 - values.time_weight })}</output>
                 <div className="field-grid">
                   {numberField("reservation", "reservation", t("editor.score"), bounds.reservation.min, bounds.reservation.max, t("editor.score_hint"), "any")}

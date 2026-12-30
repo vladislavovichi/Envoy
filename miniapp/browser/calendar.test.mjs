@@ -75,6 +75,20 @@ test("confirms calendar removal in place and keeps a failed request retryable", 
     await dialog.waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement?.id === "calendar-url");
     assert.equal(requests, 2);
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+    await page.locator("nav").getByText("Профиль").click();
+    await page.locator("summary").filter({ hasText: "Telegram Business" }).click();
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async () => { throw new Error("denied"); } },
+    }));
+    await page.getByRole("button", { name: "Скопировать команду /envoy" }).tap();
+    const manual = page.locator(".copy-text textarea");
+    assert.equal(await manual.inputValue(), "/envoy");
+    assert.equal(await manual.evaluate(node => node.selectionEnd - node.selectionStart), 6);
+    const box = await manual.boundingBox();
+    assert.ok(box.y >= 0 && box.y + box.height <= (await page.locator("nav").boundingBox()).y);
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) await page.screenshot({ path: "/tmp/ux20-business.png" });
   } finally {
     await browser?.close();
     await server.close();
