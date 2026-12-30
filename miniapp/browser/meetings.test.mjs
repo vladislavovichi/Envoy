@@ -216,7 +216,12 @@ test("keeps a pending reminder across week filters and opens participant links i
     await featured.getByRole("heading", { name: next.title }).waitFor();
     assert.equal(await nextPeriod.getAttribute("aria-pressed"), "true");
     await allPeriods.press("Enter");
+    const heading = featured.getByRole("heading", { name: first.title });
+    const beforeExpand = await heading.boundingBox();
     await featured.getByRole("button", { name: /Открыть детали встречи/ }).tap();
+    const afterExpand = await heading.boundingBox();
+    assert.equal(afterExpand.x, beforeExpand.x);
+    assert.equal(afterExpand.width, beforeExpand.width);
     await featured.getByRole("link", { name: "@design_contact" }).tap();
     assert.equal(await page.evaluate(() => window.openedParticipant), "https://t.me/design_contact");
 

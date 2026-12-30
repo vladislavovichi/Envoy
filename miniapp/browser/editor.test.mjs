@@ -235,7 +235,13 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
     const daySheet = page.locator(".day-sheet");
     const closeDay = daySheet.getByRole("button", { name: "Закрыть", exact: true });
     await day.press("Enter");
+    const durationButtons = daySheet.locator(".duration-choices button");
+    const durationWidths = () => durationButtons.evaluateAll(buttons => buttons.map(button => button.offsetWidth));
+    await daySheet.locator("#day-end-1").fill("11:15");
+    await daySheet.locator(".duration-choices .muted").waitFor();
+    const customWidths = await durationWidths();
     await daySheet.getByRole("button", { name: "Задать длительность 90 мин" }).tap();
+    assert.deepEqual(await durationWidths(), customWidths);
     assert.equal(await daySheet.locator("#day-end-1").inputValue(), "11:30");
     await daySheet.locator("#day-clock-1").fill("23:45");
     await daySheet.getByRole("button", { name: "Задать длительность 30 мин" }).click();
@@ -458,8 +464,14 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
       await workingHours.getByRole("button", { name: label }).tap();
       assert.equal(await workingHours.locator("input:checked").count(), count);
     }
-    for (const width of [320, 960]) {
+    for (const width of [320, 390, 960]) {
       await page.setViewportSize({ width, height: 800 });
+      const presets = await workingHours.locator(".preset-row button").evaluateAll(buttons =>
+        buttons.map(button => button.offsetWidth));
+      assert.ok(Math.max(...presets) - Math.min(...presets) <= 1);
+      const [start, end] = await workingHours.locator('input[type="time"]').evaluateAll(inputs =>
+        inputs.map(input => input.getBoundingClientRect().top));
+      if (width > 370) assert.equal(start, end);
       await workingHours.scrollIntoViewIfNeeded();
       assert.equal(await workingHours.evaluate(node => node.scrollWidth <= node.clientWidth), true);
       if (process.env.ENVOY_CALENDAR_SCREENSHOT) {
