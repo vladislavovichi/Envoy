@@ -1,7 +1,9 @@
 import { Fragment, useState, type ReactNode } from "react";
 import type { Meeting } from "./api";
 import type { iconPaths } from "./icons";
-import { Icon } from "./ui";
+import { CopyText } from "./copy-text";
+import { downloadMeeting } from "./meeting-file";
+import { Icon, Button } from "./ui";
 import { t } from "./locale";
 import { day, dateLabel, meetingTimes, time } from "./meeting-dates";
 import { dayChoices } from "./schedule";
@@ -48,6 +50,9 @@ function MeetingCard({ event, zone, now, featured, cancel, reminderStatus, toggl
   const [expanded, setExpanded] = useState(false);
   const title = event.title || event.place || t("meetings.default_title");
   const Heading = featured ? "h2" : "h3";
+  const minutes = Math.ceil((Date.parse(event.start) - now.getTime()) / 60000);
+  const countdown = minutes > 0 && minutes <= 60 ? t("meetings.soon", { minutes })
+    : minutes <= 0 && event.end && Date.parse(event.end) > now.getTime() ? t("meetings.live") : "";
   const start = <time dateTime={event.start}>{time(event.start, zone)}</time>;
   const [dateContext, exactDate] = dateLabel(event.start, zone, now);
   const duration = event.end ? t("meetings.duration", {
@@ -73,6 +78,8 @@ function MeetingCard({ event, zone, now, featured, cancel, reminderStatus, toggl
         <div className="meeting-copy">
           <Heading>{title}</Heading>
           <p className="meeting-meta">
+            {countdown && <strong className="live-time">{countdown}</strong>}
+            {event.first_name && <span className="meeting-place"><Icon name="person" size={14} />{event.first_name}</span>}
             {duration && <span>{duration}</span>}
             {event.title && event.place && <span className="meeting-place"><Icon name="pin" size={14} />{event.place}</span>}
           </p>
@@ -85,7 +92,7 @@ function MeetingCard({ event, zone, now, featured, cancel, reminderStatus, toggl
             <Icon name="bell" size={20} />
           </button>
           <button type="button" className="meeting-control meeting-expand" aria-controls={detailId}
-            aria-label={t("meetings.details", { title })} aria-expanded={expanded}
+            aria-label={t(expanded ? "meetings.close_details" : "meetings.details", { title })} aria-expanded={expanded}
             onClick={() => setExpanded(value => !value)}>
             <Icon name="chevron" size={20} />
           </button>
@@ -113,17 +120,26 @@ function MeetingCard({ event, zone, now, featured, cancel, reminderStatus, toggl
                 <Icon name="calendarCancel" size={19} />{t("meetings.cancel")}
               </button>
             </div>
+            <div className="quick-actions">
+              <CopyText label={t("meetings.copy")} text={[title, day(event.start, zone),
+                meetingTimes(event.start, event.end, zone) + " · " + zone,
+                event.title && event.place].filter(Boolean).join("\n")} />
+              <Button className="text-button" onClick={() => downloadMeeting(event, title)}>
+                <Icon name="calendar" size={17} />{t("meetings.export")}
+              </Button>
+            </div>
           </div>
         </div>
       </div>
       <p className={feedback?.error ? "feedback meeting-feedback error" : "feedback meeting-feedback"} role="status">
-        {feedback?.text}
+        {busy ? t("meetings.busy") : feedback?.text}
       </p>
     </article>
   );
 }
 
 interface MeetingAgendaProps {
+  empty: string;
   events: Meeting[];
   zone: string;
   now: Date;
@@ -131,10 +147,10 @@ interface MeetingAgendaProps {
   setReminder: (event: Meeting) => Promise<Feedback>;
 }
 
-export function MeetingAgenda({ events, zone, now, cancel, setReminder }: MeetingAgendaProps) {
+export function MeetingAgenda({ empty, events, zone, now, cancel, setReminder }: MeetingAgendaProps) {
   const [reminders, setReminders] = useState<Map<string, ReminderStatus>>(() => new Map());
   const [first, ...rest] = events;
-  if (!first) return <p className="agenda-empty"><Icon name="calendar" size={28} />{t("meetings.empty")}</p>;
+  if (!first) return <p className="agenda-empty"><Icon name="calendar" size={28} />{empty}</p>;
 
   async function toggleReminder(event: Meeting): Promise<void> {
     setReminders(previous => new Map(previous).set(event.id, "pending"));

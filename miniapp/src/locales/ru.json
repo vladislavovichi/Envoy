@@ -487,5 +487,22 @@
   "system.title": "Состояние системы",
   "system.unhealthy": "Проверка не пройдена",
   "system.unknown": "Неизвестно",
-  "system.updated": "Обновлено"
+  "system.updated": "Обновлено",
+  "app.copy_command": "Скопировать команду {command}",
+  "common.copied": "Скопировано",
+  "common.manual": "Скопируйте выделенный текст вручную",
+  "meetings.busy": "Меняем напоминание…",
+  "meetings.clear": "Очистить поиск",
+  "meetings.close_details": "Скрыть детали встречи · {title}",
+  "meetings.copy": "Скопировать детали",
+  "meetings.export": "В календарь (.ics)",
+  "meetings.live": "Идёт сейчас",
+  "meetings.no_reminders": "На этот период нет встреч с напоминанием.",
+  "meetings.none": "Совпадений нет. Попробуйте другое имя или место.",
+  "meetings.only_reminders": "С напоминанием",
+  "meetings.placeholder": "Имя, место или название",
+  "meetings.reset": "Показать все встречи",
+  "meetings.result": "Найдено · {count} · {timezone}",
+  "meetings.search": "Поиск встреч",
+  "meetings.soon": "Через {minutes} мин"
 }

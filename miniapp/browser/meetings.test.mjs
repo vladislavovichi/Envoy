@@ -186,6 +186,23 @@ test("keeps a pending reminder across week filters and opens participant links i
     await page.locator(".agenda-list").getByRole("heading", { name: next.title }).waitFor();
     const allPeriods = page.getByRole("button", { name: "Все", exact: true });
     const nextPeriod = page.getByRole("button", { name: "Следующая", exact: true });
+    const search = page.getByRole("searchbox");
+    const openSearch = page.getByRole("button", { name: "Поиск встреч" });
+    await openSearch.tap();
+    assert.equal(await search.evaluate(node => node === document.activeElement), true);
+    await search.fill("анна @design макет");
+    if (process.env.ENVOY_EDITOR_SCREENSHOT) await page.screenshot({ path: "/tmp/ux20-search.png" });
+    assert.equal(await page.locator("article").count(), 1);
+    await search.fill("нет совпадений");
+    await page.getByText(/Совпадений нет/).waitFor();
+    await search.press("Escape");
+    assert.equal(await search.inputValue(), "");
+    await search.press("Escape");
+    assert.equal(await openSearch.evaluate(node => node === document.activeElement), true);
+    await openSearch.click();
+    await page.getByRole("button", { name: "С напоминанием" }).tap();
+    await page.getByText(/нет встреч с напоминанием/).waitFor();
+    await page.getByRole("button", { name: "Показать все встречи" }).click();
     await allPeriods.press("ArrowLeft");
     assert.equal(await nextPeriod.evaluate(button => button === document.activeElement), true);
     assert.equal(await allPeriods.getAttribute("aria-pressed"), "true");
@@ -206,9 +223,21 @@ test("keeps a pending reminder across week filters and opens participant links i
       await page.screenshot({ path: "/tmp/envoy-react-agenda-desktop.png" });
     }
 
+    const download = page.waitForEvent("download");
+    await featured.getByText("В календарь (.ics)").click();
+    const file = await download;
+    assert.equal(file.suggestedFilename(), "envoy-2026-12-22.ics");
+    const content = await (await file.createReadStream()).toArray();
+    assert.match(Buffer.concat(content).toString(), /DTEND:20261222T080000Z/);
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async text => { window.copied = text; } },
+    }));
+    await featured.getByText("Скопировать детали").click();
+    assert.match(await page.evaluate(() => window.copied), /10:00 – 11:00 · Europe\/Moscow/);
     const bell = featured.getByRole("button", { name: "Напоминание о встрече" });
     await bell.click();
     try {
+      await featured.getByText("Меняем напоминание…").waitFor();
       assert.equal(await bell.isDisabled(), true);
       await page.getByRole("button", { name: "Следующая", exact: true }).click();
       await featured.getByRole("heading", { name: next.title }).waitFor();
