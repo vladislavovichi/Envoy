@@ -94,6 +94,10 @@ class ConfiguredOwnerDirectory:
         return connection.owner_user_id
 
 
+def _valid_business_peer(peer: str) -> bool:
+    return len(peer) <= 16 and peer.isascii() and peer.isdigit() and 0 < int(peer) < 2**52
+
+
 class UpdateProcessor:
     def __init__(
         self,
@@ -361,9 +365,7 @@ class UpdateProcessor:
                 and len(parts := (update.text or "").split()) == 2
                 and parts[0] == "/start"
                 and parts[1].startswith("bizChat")
-                and (peer := parts[1][7:]).isascii()
-                and peer.isdigit()
-                and len(peer) <= 16
+                and _valid_business_peer(peer := parts[1][7:])
             ):
                 await self._business_chat_panel(update.user_id, int(peer), sender)
             case CallbackUpdate() if update.chat_id == update.user_id and update.data.startswith(
@@ -371,7 +373,7 @@ class UpdateProcessor:
             ):
                 await self._owner_flow.acknowledge_business_chat(update)
                 parts = update.data.split(":")
-                if len(parts) == 4 and parts[2].isascii() and parts[2].isdigit():
+                if len(parts) == 4 and _valid_business_peer(parts[2]):
                     await self._business_chat_panel(
                         update.user_id, int(parts[2]), sender, update, parts[1], parts[3]
                     )
