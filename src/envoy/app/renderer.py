@@ -17,6 +17,7 @@ from envoy.security.widget_projection import Dashboard, EscalationCard, SummaryR
 ISSUE_LABELS = {
     "time": tr("renderer.label_time"),
     "end": tr("renderer.label_end"),
+    "duration": tr("renderer.label_duration"),
     "place": tr("renderer.label_place"),
     "deadline": tr("renderer.label_deadline"),
     "format": tr("renderer.label_format"),
@@ -119,7 +120,10 @@ class TemplateRenderer:
     def offer(self, offer: Offer, *, reason: str | None = None) -> str:
         explanation = COUNTEROFFER_TEXT.get(reason, "") if reason is not None else ""
         heading = tr("renderer.counter_heading") if explanation else tr("renderer.offer_heading")
-        parts = [heading, explanation, self.terms(offer.values), tr("renderer.offer_question")]
+        terms = self.terms(offer.values)
+        if "time" in offer.values:
+            terms = tr("meeting.details_with_timezone", text=terms, key=self._zone.key)
+        parts = [heading, explanation, terms, tr("renderer.offer_question")]
         return "\n\n".join(part for part in parts if part)
 
     def accept(self, offer: Offer) -> str:
@@ -142,6 +146,8 @@ class TemplateRenderer:
             return tr("renderer.ask_time_and_place")
         if fields == {"time", "place", "duration"}:
             return tr("renderer.ask_time_place_duration")
+        if fields == {"end"}:
+            return tr("renderer.ask_end")
         if fields == {"duration"}:
             return tr("renderer.ask_duration")
         if missing:
@@ -150,13 +156,18 @@ class TemplateRenderer:
         return tr("renderer.clarify_choice")
 
     def rejection(self, reason: str | None) -> str:
+        if reason == "counterpart_rejected":
+            return tr("renderer.stopped")
+        if reason in {"round_limit", "no_new_offer", "no_feasible_offer"}:
+            return tr("renderer.no_options")
         return tr("renderer.rejected")
 
     def disclosure(self, owner_name: str, agent_name: str) -> str:
         return tr("renderer.disclosure", agent_name=agent_name, owner_name=owner_name)
 
     def reminder(self, offer: Offer) -> str:
-        return tr("renderer.reminder", values=self.terms(offer.values))
+        text = tr("renderer.reminder", values=self.terms(offer.values))
+        return tr("meeting.details_with_timezone", text=text, key=self._zone.key)
 
     def deal_summary(self, offer: Offer) -> str:
         return tr("renderer.deal_summary", values=self.terms(offer.values))

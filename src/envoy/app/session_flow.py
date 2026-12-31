@@ -56,7 +56,7 @@ from envoy.domain.meeting import meeting_title
 from envoy.domain.offer import IssueValue, Offer
 from envoy.domain.session import SessionState
 from envoy.domain.telegram import BusinessConnection, BusinessMessageUpdate, CallbackUpdate
-from envoy.engine.engine import Accept, Counter, NegotiationEngine
+from envoy.engine.engine import Accept, Counter, NegotiationEngine, Reject
 from envoy.execution.checklist import meeting_time
 from envoy.llm.translator import (
     ConversationTurn,
@@ -712,6 +712,7 @@ class SessionFlow:
         active_offer = None
         last_question = None
         expects_duration = False
+        expects_end = False
         for event in ctx.events:
             match event:
                 case IntentParsed() if event.cause == cause:
@@ -728,7 +729,10 @@ class SessionFlow:
                     expects_duration = last_question is not None and set(decision.missing) == {
                         "duration"
                     }
-        return NegotiationContext(tuple(history), last_question, active_offer, expects_duration)
+                    expects_end = last_question is not None and set(decision.missing) == {"end"}
+        return NegotiationContext(
+            tuple(history), last_question, active_offer, expects_duration, expects_end
+        )
 
     async def _on_counterpart(self, record: SessionRecord, update: BusinessMessageUpdate) -> None:
         ctx = await self._steps.load(record)
@@ -908,7 +912,11 @@ class SessionFlow:
         match parsed.intent:
             case Propose(offer=offer):
                 decision = self._engines(ctx.compiled).decide(
-                    offer, view.history, view.round, own_history=view.own_history
+                    offer,
+                    view.history,
+                    view.round,
+                    exclude=view.own_history,
+                    own_history=view.own_history,
                 )
                 match decision:
                     case Accept():
@@ -931,11 +939,22 @@ class SessionFlow:
                 ):
                     return Action("accept_offer", active_offer)
                 replacement = self._engines(ctx.compiled).decide(
-                    None, view.history, view.round, own_history=view.own_history
+                    None,
+                    view.history,
+                    view.round,
+                    exclude=view.own_history,
+                    own_history=view.own_history,
                 )
                 if isinstance(replacement, Counter):
                     return Action("send_offer", replacement.offer)
-                return Action("reject_session", reason="no_feasible_offer")
+                return Action(
+                    "reject_session",
+                    reason=(
+                        replacement.reason
+                        if isinstance(replacement, Reject)
+                        else "no_feasible_offer"
+                    ),
+                )
             case RejectIntent():
                 return Action("reject_session", reason="counterpart_rejected")
             case Unclear(missing=missing):

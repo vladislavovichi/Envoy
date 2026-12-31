@@ -416,3 +416,84 @@ async def test_relative_correction_shifts_complete_interval_without_model() -> N
     )
     assert ambiguous == Unclear(missing=("time",), partial={"place": "cafe"})
     assert not model.requests
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("полчаса", 30),
+        ("полтора часа", 90),
+        ("четверть часа", 15),
+        ("1 ч 20 мин", 80),
+        ("час и 15 минут", 75),
+        ("1,5 часа", 90),
+        ("0.25 ч", 15),
+        ("0,01 ч", None),
+        ("12 ч 1 мин", None),
+        ("1 ч 60 мин", None),
+        ("1:30", None),
+        ("45", None),
+    ],
+)
+def test_explicit_durations(text: str, expected: int | None) -> None:
+    from envoy.domain.meeting import meeting_minutes
+
+    assert meeting_minutes(text, bare_minutes=False) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "offset"),
+    [
+        ("на полчаса позже", 30),
+        ("раньше на час", -60),
+        ("на 1 ч 15 мин позже", 75),
+        ("в 10:30", 90),
+        ("в полдень", 180),
+        ("в 8 утра", -60),
+        ("в 7 вечера", 600),
+        ("в 12 ночи", -540),
+        ("9;15", 15),
+        ("во вт", 1440),
+        ("в среду в 09:30", 2910),
+        ("завтра в 10:00", 1500),
+    ],
+)
+async def test_local_changes_keep_place_and_duration(text: str, offset: int) -> None:
+    from envoy.llm.translator import NegotiationContext
+
+    model = ScriptedLanguageModel()
+    context = NegotiationContext(
+        [], None, Offer(values={"time": NOW, "end": NOW + timedelta(minutes=45), "place": "cafe"})
+    )
+    result = await LlmTranslator(model).parse_intent(
+        text, (*ISSUES, IssueDescriptor("end", "datetime")), NOW, "UTC", context=context
+    )
+    start = NOW + timedelta(minutes=offset)
+    assert result == Propose(
+        offer=Offer(values={"time": start, "end": start + timedelta(minutes=45), "place": "cafe"})
+    )
+    assert not model.requests
+
+
+async def test_question_about_active_time_is_not_a_local_agreement() -> None:
+    from envoy.llm.translator import NegotiationContext
+
+    model = ScriptedLanguageModel(
+        [(lambda data: True, IntentWire(kind="unclear", missing=["time"]))]
+    )
+    context = NegotiationContext([], None, Offer(values={"time": NOW, "place": "cafe"}))
+    result = await LlmTranslator(model).parse_intent("В 9:00?", ISSUES, NOW, "UTC", context=context)
+    assert isinstance(result, Unclear)
+    assert len(model.requests) == 1
+
+
+@pytest.mark.parametrize("day", ["2026-03-29", "2026-10-25"])
+async def test_active_offer_correction_requires_unambiguous_local_time(day: str) -> None:
+    from envoy.llm.translator import NegotiationContext
+
+    start = datetime.fromisoformat(day + "T10:00:00+00:00")
+    context = NegotiationContext([], None, Offer(values={"time": start, "place": "cafe"}))
+    result = await LlmTranslator(ScriptedLanguageModel()).parse_intent(
+        "02:30", ISSUES, start, "Europe/Berlin", context=context
+    )
+    assert result == Unclear(missing=("time",), partial={"place": "cafe"})

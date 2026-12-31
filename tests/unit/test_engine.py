@@ -263,3 +263,56 @@ def test_unavailable_venue_offers_distinct_times_as_fallbacks() -> None:
     compiled = compile_mandate(meeting_mandate())
     assert all(compiled.constraints.is_feasible(candidate) for candidate in choices)
     assert all(compiled.utility.value(candidate) >= compiled.reservation for candidate in choices)
+
+
+def test_meeting_alternatives_nonpositive_limit_returns_empty() -> None:
+    subject = engine()
+
+    assert subject.meeting_alternatives(None, (), 0, {}) == []
+    assert subject.meeting_alternatives(None, (), -1, {}) == []
+
+
+def test_meeting_alternatives_fill_limit_with_different_times_after_exact_time_exhausted() -> None:
+    subject = engine()
+    requested = offer(1, "cafe")
+    choices = subject.meeting_alternatives(requested, (), 4, {})
+
+    assert len(choices) == 4
+    assert len({candidate.values["time"] for candidate in choices}) == 4
+
+
+def test_fixed_time_sets_the_attainable_bargaining_ceiling() -> None:
+    subject = engine()
+    best = offer(3, "office")
+    ceiling = compile_mandate(meeting_mandate()).utility.value(best)
+    assert subject.target(0, (), fixed={"time": SLOTS[3]}) == pytest.approx(ceiling)
+    assert subject.target(0, ()) > ceiling
+
+
+def test_reservation_is_a_hard_floor_even_on_the_last_round() -> None:
+    requested = offer(1, "cafe")
+    minimum = compile_mandate(meeting_mandate()).utility.value(requested) + 5e-13
+    subject = engine(reservation={"minimum_utility": minimum})
+    assert subject.decide(requested, (), 6) == Reject("round_limit")
+    assert requested not in subject.meeting_alternatives(requested, (), 5, {})
+
+
+def test_last_counter_optimizes_fairness_among_remaining_offers() -> None:
+    compiled = compile_mandate(meeting_mandate())
+    subject = NegotiationEngine(compiled, TimeDependentStrategy(0.1), FixedOpponent(0.0))
+    history = [offer(2, "cafe")]
+    last = compiled.limits.max_rounds - 1
+    first = subject.decide(None, history, last)
+    assert isinstance(first, Counter)
+    remaining = subject.decide(None, history, last, exclude=[first.offer])
+    assert isinstance(remaining, Counter)
+    utility = compiled.utility.value
+    threshold = subject.target(last, history)
+    candidates = [offer(i, place) for i in range(len(SLOTS)) for place in PLACES[:-1]]
+    gains = [
+        utility(item) * (1 - utility(item))
+        for item in candidates
+        if item != first.offer and utility(item) >= threshold
+    ]
+    value = utility(remaining.offer)
+    assert value * (1 - value) == pytest.approx(max(gains))

@@ -63,7 +63,7 @@ class NegotiationEngine:
         if any(offer.values.get(key) != value for key, value in (fixed or {}).items()):
             return None
         utility = self._compiled.utility.value(offer)
-        return utility if utility >= self._compiled.reservation - TOLERANCE else None
+        return utility if utility >= self._compiled.reservation else None
 
     def _own_value(self, offer: Offer) -> float:
         index = self._compiled.grid.index_of(offer)
@@ -89,9 +89,13 @@ class NegotiationEngine:
         history: Sequence[Offer],
         own_history: Sequence[Offer] = (),
         concedes_ties: bool = True,
+        *,
+        fixed: Mapping[str, IssueValue] | None = None,
     ) -> float:
         compiled = self._compiled
         mask = compiled.constraints.mask()
+        if fixed:
+            mask = mask & self._pinned(fixed)
         own = compiled.utility.table()
         u_max = float(own[mask].max()) if mask.any() else compiled.reservation
         progress = min(round / compiled.limits.max_rounds, 1.0)
@@ -121,7 +125,7 @@ class NegotiationEngine:
     ) -> Decision:
         compiled = self._compiled
         own = compiled.utility.table()
-        acceptable = compiled.constraints.mask() & (own >= compiled.reservation - TOLERANCE)
+        acceptable = compiled.constraints.mask() & (own >= compiled.reservation)
         if fixed:
             acceptable = acceptable & self._pinned(fixed)
         if not acceptable.any():
@@ -131,7 +135,7 @@ class NegotiationEngine:
             if incoming is not None and incoming_utility is not None:
                 return Accept(incoming)
             return Reject("round_limit")
-        target = self.target(round, history, own_history, concedes_ties)
+        target = self.target(round, history, own_history, concedes_ties, fixed=fixed)
         fresh = acceptable.copy()
         for offer in exclude:
             index = compiled.grid.index_of(offer)
@@ -150,8 +154,8 @@ class NegotiationEngine:
         opp_flat = opp.ravel()[front]
         best = int(front[np.lexsort((front, -own_flat, -opp_flat))[0]])
         if round == compiled.limits.max_rounds - 1:
-            fair = self._fair_point(acceptable, opp, history)
-            if fair is not None and candidates.ravel()[fair]:
+            fair = self._fair_point(candidates, opp, history)
+            if fair is not None:
                 best = fair
         counter = compiled.grid.offer_at_flat(best)
         if incoming is not None and incoming_utility is not None:
@@ -170,6 +174,8 @@ class NegotiationEngine:
         history: Sequence[Offer] = (),
         refused: Sequence[tuple[str, IssueValue]] = (),
     ) -> list[Offer]:
+        if limit <= 0:
+            return []
         compiled = self._compiled
         grid = compiled.grid
         own = compiled.utility.table()
@@ -208,7 +214,9 @@ class NegotiationEngine:
         place_position = grid.position(places, place) if place is not None else None
         same_place = positions[places] == place_position
         preservation = 2 * same_time + same_place
-        eligible = preservation == preservation.max()
+        # Keep at least one requested term whenever possible. A venue outside
+        # the grid still needs fallback times if the exact time is exhausted.
+        eligible = same_time | same_place
         if not same_place.any() and eligible.sum() < limit:
             eligible[:] = True
         candidates = candidates[eligible]

@@ -92,10 +92,12 @@ class SharedMeetingCards:
         self._execution = execution
         self._miniapp_url = miniapp_url
 
-    def _difference(self, previous: Offer, current: Offer) -> list[str]:
+    def _difference(
+        self, previous: Offer, current: Offer, *, include_start: bool = True
+    ) -> list[str]:
         lines = []
         old, new = previous.values.get("time"), current.values.get("time")
-        if isinstance(old, datetime) and isinstance(new, datetime) and old != new:
+        if include_start and isinstance(old, datetime) and isinstance(new, datetime) and old != new:
             lines.append(
                 tr(
                     "meeting_review.time_changed",
@@ -141,6 +143,7 @@ class SharedMeetingCards:
             needs_title = owner == agreement.initiator and agreement.title is None
             needs_answer = owner in agreement.required and owner not in agreement.approved
             heading = tr("meeting_review.waiting")
+            deadline_key = "meeting_review.wait_deadline"
             if agreement.ready:
                 heading = tr("meeting_review.checking")
             elif agreement.recovery:
@@ -149,9 +152,11 @@ class SharedMeetingCards:
                 heading = tr("meeting_review.choose_time")
             elif agreement.chooser is None and (needs_title or needs_answer):
                 heading = tr("meeting_review.confirm_heading")
+                deadline_key = "meeting_review.deadline"
             lines = [self._execution.counterpart_card(offer, agreement.title, heading=heading)]
             deadline = self._execution.meeting_moment(agreement.review_deadline)
-            lines.append(tr("meeting_review.deadline", deadline=deadline))
+            if not agreement.ready:
+                lines.append(tr(deadline_key, deadline=deadline))
             if previous is not None:
                 lines.append(
                     "\n".join([tr("meeting_review.new_offer"), *self._difference(previous, offer)])
@@ -182,7 +187,9 @@ class SharedMeetingCards:
                 for index, choice in enumerate(agreement.choices):
                     candidate = choice.terms()
                     start = candidate.values["time"]
+                    end = candidate.values["end"]
                     assert isinstance(start, datetime)
+                    assert isinstance(end, datetime)
                     lines.append(
                         "\n".join(
                             [
@@ -190,8 +197,10 @@ class SharedMeetingCards:
                                     "meeting_review.option",
                                     number=index + 1,
                                     start=self._execution.meeting_moment(start),
+                                    end=self._execution.meeting_moment(end),
+                                    minutes=offer_minutes(candidate),
                                 ),
-                                *self._difference(offer, candidate),
+                                *self._difference(offer, candidate, include_start=False),
                             ]
                         )
                     )

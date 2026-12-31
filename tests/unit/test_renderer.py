@@ -58,3 +58,16 @@ def test_mandate_draft_card_lists_values() -> None:
     assert "station" in card.text
     assert card.markup() is not None
     assert card.buttons[0][0].data.startswith("mandate_confirm:")
+
+
+def test_time_zone_follows_the_offer_and_reminder() -> None:
+    for text in (RENDERER.offer(OFFER), RENDERER.reminder(OFFER)):
+        assert "Часовой пояс — Europe/Moscow" in text
+    assert "Часовой пояс" not in RENDERER.offer(Offer(values={"place": "cafe"}))
+
+
+def test_clarifications_and_closure_explain_the_next_step() -> None:
+    assert "до 15:30" in RENDERER.clarification(["end"])
+    assert "длительность" in RENDERER.clarification(["place", "duration"])
+    assert "другими условиями" in RENDERER.rejection("no_new_offer")
+    assert "отменяю подбор" in RENDERER.rejection("counterpart_rejected")

@@ -21,9 +21,33 @@ def meeting_title(text: str) -> str | None:
 
 
 def meeting_minutes(text: str, *, bare_minutes: bool = True) -> int | None:
+    text = " ".join(text.lower().split()).removesuffix(".")
+    named = {
+        "четверть часа": 15,
+        "полчаса": 30,
+        "пол часа": 30,
+        "час": 60,
+        "один час": 60,
+        "полтора часа": 90,
+        "час с половиной": 90,
+    }
+    if text in named:
+        return named[text]
+    hours = r"(?:час(?:а|ов)?|ч\.?)"
+    compound = re.fullmatch(
+        rf"(?:(\d{{1,2}})\s*{hours}|час)\s*(?:и\s+)?([0-5]?\d)\s*(?:минут[ыа]?|мин)", text
+    )
+    if compound:
+        total = int(compound[1] or "1") * 60 + int(compound[2])
+        return total if 1 <= total <= MAX_MEETING_MINUTES else None
+    decimal = re.fullmatch(rf"([0-9]{{1,2}})[.,]([0-9]{{1,2}})\s*{hours}", text)
+    if decimal:
+        fraction, remainder = divmod(int(decimal[2].ljust(2, "0")) * 60, 100)
+        total = int(decimal[1]) * 60 + fraction
+        return total if not remainder and 1 <= total <= MAX_MEETING_MINUTES else None
     match = re.fullmatch(
         r"([0-9]{1,3})\s*(минут[ыа]?|мин\.?|час(?:а|ов)?|ч\.?|minutes?|mins?\.?|hours?|hrs?\.?)?",
-        text.strip().lower(),
+        text,
     )
     if match is None or not (bare_minutes or match[2]):
         return None

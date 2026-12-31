@@ -123,13 +123,8 @@ async def test_reversed_interval_asks_for_end_before_negotiating() -> None:
         ),
     )
     assert "окончание" in harness.to_counterpart()[-1]
-    await harness.counterpart(
-        "До 9:30",
-        IntentWire(
-            kind="propose",
-            values=[WireValue(issue="end", value=(start + timedelta(minutes=30)).isoformat())],
-        ),
-    )
+    await harness.counterpart("До 9:30")
+    assert (await harness.view()).last_incoming.values["time"] == start
     assert (await harness.view()).state is SessionState.AGREED
 
 
