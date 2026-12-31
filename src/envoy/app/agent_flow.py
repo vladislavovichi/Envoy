@@ -477,7 +477,7 @@ class AgentFlow:
             report = await self._send_bundle(step)
             for event in step.events[written:]:
                 await self._journal.append(step.session.id, event, commitment)
-            await self._open_case(step.session, report)
+            await self._open_case(step, report)
         saved = await self._repo.save(step.session, inbound=inbound)
         if step.expectation is not None and self._disputes is not None:
             await self._disputes.expect(saved.id, step.expectation)
@@ -1726,7 +1726,8 @@ class AgentFlow:
                 agent_counterpart(session.peer_agent_key), session.id, kind
             )
 
-    async def _open_case(self, session: AgentSession, report: BundleReport) -> None:
+    async def _open_case(self, step: Step, report: BundleReport) -> None:
+        session = step.session
         assert self._disputes is not None
         agreed = session.state.agreed
         assert agreed is not None
@@ -1735,7 +1736,7 @@ class AgentFlow:
         if self._reputation is not None:
             peer = await self._reputation.describe(agent_counterpart(session.peer_agent_key))
             terms = tr("agent.reputation_in_case", terms=terms, peer=peer)
-        await self._disputes.open(
+        case = await self._disputes.open(
             session.id,
             self._bot_id,
             self._owner_user,
@@ -1745,12 +1746,32 @@ class AgentFlow:
             opened_by_me=session.disputed_by_me,
         )
 
+        step.notices.append((tr("agent.dispute_review", terms=terms, deadline=case.deadline), None))
+
+    async def _deal_status(self, session: AgentSession) -> str | None:
+        if session.phase is Phase.RESOLVED:
+            return tr("dispute.already_decided")
+        if session.phase is Phase.DISPUTED and self._disputes is not None:
+            case = await self._disputes.get(session.id)
+            if case is not None and self._clock.now() >= case.deadline:
+                return tr("dispute.expired")
+            return tr("agent.dispute_pending")
+        return None
+
     async def _open_dispute(self, sid: SessionId) -> str:
         async with self._locks.for_key(sid):
             session = await self._repo.get(sid)
-            if session is None or session.bot_id != self._bot_id or self._disputes is None:
+            if (
+                session is None
+                or session.owner_id != self._owner
+                or session.bot_id != self._bot_id
+                or self._disputes is None
+            ):
                 return tr("common.decision_stale")
             agreed = session.state.agreed
+            status = await self._deal_status(session)
+            if status is not None:
+                return status
             if session.phase is not Phase.EXECUTING or agreed is None:
                 return tr("common.decision_stale")
             step = await self._load(session, self._clock.now())
@@ -1833,7 +1854,10 @@ class AgentFlow:
                 await self._note(step.session, REPUTATION_OF[case.outcome])
 
     async def _send_claim(self, step: Step, case: DisputeCase) -> None:
-        if case.claim_token is None or not step.session.deposit_opened:
+        if case.claim_token is None or not step.session.deposit_opened or self._deposits is None:
+            return
+        record = await self._deposits.get(case.sid, case.owner_user)
+        if record is None or record.deposit.intent != "forfeit":
             return
         username = None if self._bot_username is None else await self._bot_username()
         if username is None:
@@ -1863,10 +1887,15 @@ class AgentFlow:
     async def _confirm_counterpart(self, sid: SessionId) -> str:
         async with self._locks.for_key(sid):
             session = await self._repo.get(sid)
-            if session is None or session.bot_id != self._bot_id:
+            if session is None or session.owner_id != self._owner or session.bot_id != self._bot_id:
                 return tr("common.decision_stale")
-            if session.phase is not Phase.EXECUTING or session.confirmed_peer:
+            status = await self._deal_status(session)
+            if status is not None:
+                return status
+            if session.phase is not Phase.EXECUTING or not session.deposit_opened:
                 return tr("common.decision_stale")
+            if session.confirmed_peer:
+                return tr("agent.already_confirmed")
             agreed = session.state.agreed
             step = await self._load(session, self._clock.now())
             base = len(step.events)
@@ -1930,8 +1959,15 @@ class AgentFlow:
         return False
 
     async def on_owner_decision(self, data: str, user_id: int) -> str:
+        if not data.startswith(CALLBACK_PREFIX):
+            return tr("common.unknown_command")
         parts = data.removeprefix(CALLBACK_PREFIX).split(":")
-        if len(parts) != 3 or parts[0] not in ("a", "d", "f", "x") or not parts[2].isdigit():
+        if (
+            len(parts) != 3
+            or parts[0] not in ("a", "d", "f", "x")
+            or not fullmatch(r"[0-9]{1,20}", parts[2])
+            or (parts[0] in ("f", "x") and parts[2] != "0")
+        ):
             return tr("common.unknown_command")
         if owner_for_user(user_id) != self._owner:
             return tr("common.decision_stale")
@@ -1946,7 +1982,13 @@ class AgentFlow:
         cause = int(parts[2])
         async with self._locks.for_key(sid):
             session = await self._repo.get(sid)
-            if session is None or session.pending is None or session.pending.cause != cause:
+            if (
+                session is None
+                or session.bot_id != self._bot_id
+                or session.owner_id != self._owner
+                or session.pending is None
+                or session.pending.cause != cause
+            ):
                 return tr("common.decision_stale")
             step = await self._load(session, self._clock.now())
             base = len(step.events)
@@ -2008,7 +2050,12 @@ class AgentFlow:
 
     async def pending_escalation(self, sid: SessionId) -> tuple[int, OfferHash, datetime] | None:
         session = await self._repo.get(sid)
-        if session is None or session.pending is None or session.owner_id != self._owner:
+        if (
+            session is None
+            or session.bot_id != self._bot_id
+            or session.pending is None
+            or session.owner_id != self._owner
+        ):
             return None
         view = fold(await self._journal.events(sid))
         expires = view.pending.expires_at if view.pending is not None else None
