@@ -1088,3 +1088,16 @@ async def test_explicit_cancellation_does_not_depend_on_language_model() -> None
     await harness.counterpart("Встреча больше не нужна.")
     assert len(harness.llm.requests) == before
     assert (await harness.view()).outcome is Outcome.rejected
+
+
+@pytest.mark.parametrize("peer", ["0", "99999999999999999999999"])
+async def test_invalid_business_peer_acknowledged_without_opening_panel(peer: str) -> None:
+    harness = build_harness()
+    await harness.connect()
+    count = len(harness.transport.sent)
+    identity = harness.update_id()
+    await harness.feed(
+        CallbackUpdate(identity, "invalid", OWNER_USER, OWNER_USER, 1, f"bizchat:start:{peer}:")
+    )
+    assert harness.transport.callback_answers[-1][0] == "invalid"
+    assert len(harness.transport.sent) == count
