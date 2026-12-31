@@ -121,7 +121,18 @@ test("copies the expired mandate's availability, publishes it and reopens the ed
 
     const url = `http://127.0.0.1:${server.httpServer.address().port}/?view=editor`;
     await page.goto(new URL("/", url).href);
-    await page.getByRole("button", { name: "Задать условия встречи" }).tap();
+    const availability = page.getByRole("button", { name: "Настроить доступность" });
+    await availability.waitFor();
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 700 });
+      await page.evaluate(() => document.fonts.ready);
+      for (const button of [availability, page.getByRole("button", { name: "Задать условия встречи" })]) {
+        const box = await button.boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.height >= 44);
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    }
+    await availability.tap();
     const copy = page.getByRole("button", { name: "Перенести на эту неделю" });
     await page.getByText("Нет действующих условий", { exact: true }).waitFor();
     assert.equal(await page.getByRole("heading", { name: "Условия встречи" })

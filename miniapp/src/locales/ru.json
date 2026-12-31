@@ -381,6 +381,7 @@
   "meetings.details": "Открыть детали встречи · {title}",
   "meetings.disabled": "Выключено",
   "meetings.duration": "{minutes} мин",
+  "meetings.availability": "Настроить доступность",
   "meetings.empty": "Встреч на этот период нет.",
   "meetings.keep": "Оставить встречу",
   "meetings.load_error": "Не удалось загрузить встречи. Нажмите «Обновить встречи».",
