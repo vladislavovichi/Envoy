@@ -221,3 +221,19 @@ async def test_start_routes_to_owner_or_personal_onboarding() -> None:
     assert "Конфиденциальность" in owner.message.text
     assert personal.message.chat_id == 99
     assert personal.reply_markup.buttons[0][0].data == "personal:setup"
+
+
+def test_meeting_duration_counts_elapsed_minutes_across_clock_changes() -> None:
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    from envoy.app.meeting_details import offer_minutes, with_offer_duration
+    from envoy.domain.offer import Offer
+
+    zone = ZoneInfo("Europe/Berlin")
+    for month, day, hour in ((3, 29, 1), (10, 25, 2)):
+        start = datetime(2026, month, day, hour, 30, tzinfo=zone)
+        end = start.astimezone(UTC) + timedelta(hours=1)
+        offer = Offer(values={"time": start})
+        assert with_offer_duration(offer, 60).values["end"] == end
+        assert offer_minutes(Offer(values={"time": start, "end": end.astimezone(zone)})) == 60
