@@ -160,7 +160,7 @@ test("keeps a pending reminder across week filters and opens participant links i
     });
     const first = {
       id: "design", title: "Обсуждение макетов", place: "Кафе у метро",
-      start: "2026-12-22T07:00:00Z", end: "2026-12-22T08:00:00Z",
+      start: "2026-12-21T22:00:00Z", end: "2026-12-21T23:00:00Z",
       chat_id: 42, first_name: "Анна", username: "design_contact", reminder: null, reminder_available: true,
     };
     const next = {
@@ -176,7 +176,7 @@ test("keeps a pending reminder across week filters and opens participant links i
           assert.equal(request.method(), "PATCH");
           assert.deepEqual(request.postDataJSON(), { enabled: true });
           await update.promise;
-          return route.fulfill({ json: { reminder: "2026-12-22T06:30:00Z" } });
+          return route.fulfill({ json: { reminder: "2026-12-21T21:30:00Z" } });
         default: return route.fulfill({ status: 404, json: {} });
       }
     });
@@ -187,7 +187,7 @@ test("keeps a pending reminder across week filters and opens participant links i
     await page.locator(".agenda-list").getByRole("heading", { name: next.title }).waitFor();
     const allPeriods = page.getByRole("button", { name: "Все", exact: true });
     const nextPeriod = page.getByRole("button", { name: "Следующая", exact: true });
-    await page.clock.setFixedTime(new Date("2026-12-22T06:35:00Z"));
+    await page.clock.setFixedTime(new Date("2026-12-21T21:35:00Z"));
     const search = page.getByRole("searchbox");
     const openSearch = page.getByRole("button", { name: "Поиск встреч" });
     await openSearch.tap();
@@ -237,12 +237,12 @@ test("keeps a pending reminder across week filters and opens participant links i
     const file = await download;
     assert.equal(file.suggestedFilename(), "envoy-2026-12-22.ics");
     const content = await (await file.createReadStream()).toArray();
-    assert.match(Buffer.concat(content).toString(), /DTEND:20261222T080000Z/);
+    assert.match(Buffer.concat(content).toString(), /DTEND:20261221T230000Z/);
     await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
       value: { writeText: async text => { window.copied = text; } },
     }));
     await featured.getByText("Скопировать детали").click();
-    assert.match(await page.evaluate(() => window.copied), /10:00 – 11:00 · Europe\/Moscow/);
+    assert.match(await page.evaluate(() => window.copied), /01:00 – 02:00 · Europe\/Moscow/);
     const bell = featured.getByRole("button", { name: "Напоминание о встрече" });
     await bell.click();
     try {
@@ -259,6 +259,11 @@ test("keeps a pending reminder across week filters and opens participant links i
     await featured.getByText("Напоминание включено", { exact: true }).waitFor();
     assert.equal(await bell.getAttribute("aria-pressed"), "true");
     assert.equal(await bell.isEnabled(), true);
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await featured.getByText("Напоминание включено", { exact: true }).waitFor({ state: "detached" });
+    assert.equal(await bell.getAttribute("aria-pressed"), "false");
   } finally {
     await browser?.close();
     await server.close();
