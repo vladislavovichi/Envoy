@@ -329,3 +329,18 @@ def test_unavailable_place_keeps_exact_time_options_before_fallbacks() -> None:
 def test_empty_time_parameters_use_the_mandate_default() -> None:
     explicit = engine(strategy={"kind": "time_dependent", "params": {}})
     assert explicit.target(3, ()) == engine().target(3, ())
+
+
+def test_zeuthen_skips_incomplete_offer_pairs() -> None:
+    from envoy.engine.strategy import ZeuthenStrategy
+
+    context = StrategyContext(
+        0.5,
+        0.2,
+        1.0,
+        [offer(1, "office")],
+        own_utilities=[0.8],
+        received_utilities=[0.7],
+        opponent_estimate=lambda *_: pytest.fail("incomplete pair"),
+    )
+    assert ZeuthenStrategy().target_utility(context) == 1.0

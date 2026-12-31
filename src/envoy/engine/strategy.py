@@ -63,6 +63,8 @@ class ZeuthenStrategy:
 
     def target_utility(self, ctx: StrategyContext) -> float:
         pairs = min(len(ctx.own_utilities), len(ctx.received_utilities))
+        if ctx.opponent_estimate is not None:
+            pairs = min(pairs, len(ctx.own_offers), len(ctx.history))
         concessions = sum(self._concedes(ctx, index) for index in range(pairs))
         return max(ctx.u_min, ctx.u_max - self._step * concessions)
 
