@@ -140,6 +140,7 @@ function MeetingCard({ event, zone, now, featured, cancel, reminderStatus, toggl
 
 interface MeetingAgendaProps {
   empty: string;
+  emptyAction?: ReactNode;
   events: Meeting[];
   zone: string;
   now: Date;
@@ -147,10 +148,27 @@ interface MeetingAgendaProps {
   setReminder: (event: Meeting) => Promise<Feedback>;
 }
 
-export function MeetingAgenda({ empty, events, zone, now, cancel, setReminder }: MeetingAgendaProps) {
+export function MeetingAgenda({ empty, emptyAction, events, zone, now, cancel, setReminder }: MeetingAgendaProps) {
   const [reminders, setReminders] = useState<Map<string, ReminderStatus>>(() => new Map());
   const [first, ...rest] = events;
-  if (!first) return <p className="agenda-empty"><Icon name="calendar" size={28} />{empty}</p>;
+  if (!first) return (
+    <div className="agenda-empty">
+      <svg aria-hidden="true" width="172" height="104" viewBox="0 0 172 104" fill="none" stroke="currentColor"
+        strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M8 70C-4 35 48 73 36 36S137 3 163 45" strokeDasharray="2 6" opacity=".45" />
+        <path d="M147 40v10m-5-5h10M26 21v8m-4-4h8" />
+        <g transform="rotate(-9 83 52)">
+          <rect x="45" y="18" width="76" height="70" rx="13" fill="var(--tint)" />
+          <path d="M45 39h76M64 11v15m38-15v15" strokeWidth="4" />
+          <path d="M63 54h1m17 0h1m17 0h1M63 71h1m17 0h1" strokeWidth="7" />
+        </g>
+        <circle cx="119" cy="72" r="22" fill="currentColor" />
+        <path d="M119 59v13l9 5" stroke="var(--primary-ink)" strokeWidth="3" />
+      </svg>
+      <p>{empty}</p>
+      {emptyAction}
+    </div>
+  );
 
   async function toggleReminder(event: Meeting): Promise<void> {
     setReminders(previous => new Map(previous).set(event.id, "pending"));

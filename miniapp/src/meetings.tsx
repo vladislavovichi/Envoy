@@ -226,11 +226,12 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
     <div className="agenda-layout" id="meeting-agenda" ref={list}>{agenda && <MeetingAgenda
       empty={t(!matches.length && query.trim() ? "meetings.none" : remindersOnly ? "meetings.no_reminders" : "meetings.empty")}
       events={visibleEvents} zone={zone} now={now} setReminder={setReminder}
-      cancel={(event, trigger) => { opener.current = trigger; setCancelError(""); setPending(event); setCancelOpen(true); }} />}
-      {agenda && !visibleEvents.length && (filtered || week !== "all") &&
-        <Button className="secondary reset-search" onClick={() => {
+      emptyAction={filtered || week !== "all"
+        ? <Button className="secondary" onClick={() => {
           resetSearch(); setWeek("all");
-        }}>{t("meetings.reset")}</Button>}
+        }}>{t("meetings.reset")}</Button>
+        : <Button className="primary" onClick={edit}>{t("meetings.availability")}</Button>}
+      cancel={(event, trigger) => { opener.current = trigger; setCancelError(""); setPending(event); setCancelOpen(true); }} />}
     </div>
     <Modal open={cancelOpen} busy={cancelling} focus="[data-keep]" onClose={() => {
       setCancelOpen(false);
