@@ -225,9 +225,10 @@ class NegotiationEngine:
         order = np.lexsort(
             (candidates, -utilities, -opponent, distance[eligible], -preservation[eligible])
         )
-        ordered = candidates[order]
         _, first_at_time = np.unique(positions[starts][eligible][order], return_index=True)
-        first = np.zeros(ordered.size, dtype=np.bool_)
+        first = np.zeros(order.size, dtype=np.bool_)
         first[first_at_time] = True
-        ordered = np.concatenate((ordered[first], ordered[~first]))
-        return [grid.offer_at_flat(int(index)) for index in ordered[:limit]]
+        order = np.concatenate((order[first], order[~first]))
+        fallback = preservation[eligible][order] == 0
+        order = order[np.argsort(fallback, kind="stable")]
+        return [grid.offer_at_flat(int(index)) for index in candidates[order[:limit]]]

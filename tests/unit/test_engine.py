@@ -316,3 +316,11 @@ def test_last_counter_optimizes_fairness_among_remaining_offers() -> None:
     ]
     value = utility(remaining.offer)
     assert value * (1 - value) == pytest.approx(max(gains))
+
+
+def test_unavailable_place_keeps_exact_time_options_before_fallbacks() -> None:
+    choices = engine().meeting_alternatives(offer(1, "station"), (), 4, {})
+    assert len(choices) == 4
+    assert {item.values["place"] for item in choices[:3]} == {"office", "cafe", "park"}
+    assert all(item.values["time"] == SLOTS[1] for item in choices[:3])
+    assert choices[3].values["time"] != SLOTS[1]
