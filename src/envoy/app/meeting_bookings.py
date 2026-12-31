@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from envoy.domain.ids import OwnerId, SessionId
@@ -13,10 +13,16 @@ def meeting_interval(offer: Offer) -> Interval | None:
     end = offer.values.get("end")
     if not isinstance(start, datetime):
         return None
-    return start, end if isinstance(end, datetime) else start + timedelta(seconds=1)
+    start = start.astimezone(UTC)
+    return start, end.astimezone(UTC) if isinstance(end, datetime) else start + timedelta(seconds=1)
+
+
+def _utc(interval: Interval) -> Interval:
+    return interval[0].astimezone(UTC), interval[1].astimezone(UTC)
 
 
 def overlaps(first: Interval, second: Interval) -> bool:
+    first, second = _utc(first), _utc(second)
     return first[0] < second[1] and second[0] < first[1]
 
 
@@ -52,6 +58,7 @@ class InMemoryMeetingBookings:
         return await self._reserve((first, second), interval)
 
     async def _reserve(self, bookings: tuple[Booking, ...], interval: Interval) -> bool:
+        interval = _utc(interval)
         for owner, session in bookings:
             existing = self._bookings.get((owner, session))
             if existing is not None:
