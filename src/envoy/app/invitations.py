@@ -244,7 +244,14 @@ class InvitationFlow:
     async def on_private(self, update: MessageUpdate) -> None:
         parts = (update.text or "").split()
         command = parts[0] if parts else ""
-        if command == "/authorize" and len(parts) == 2 and parts[1].isdigit():
+        if (
+            command == "/authorize"
+            and len(parts) == 2
+            and parts[1].isascii()
+            and parts[1].isdigit()
+            and len(parts[1]) <= 16
+            and 0 < int(parts[1]) < 2**52
+        ):
             await self._repo.authorize(update.user_id, int(parts[1]))
             reply = tr("invitation.authorized", bot_id=parts[1])
         elif command == "/start" and len(parts) == 2:
