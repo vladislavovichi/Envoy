@@ -221,3 +221,12 @@ async def test_start_routes_to_owner_or_personal_onboarding() -> None:
     assert "Конфиденциальность" in owner.message.text
     assert personal.message.chat_id == 99
     assert personal.reply_markup.buttons[0][0].data == "personal:setup"
+
+
+def test_shared_meeting_only_normalizes_unambiguous_venues() -> None:
+    from envoy.app.shared_meeting import _matching_place
+
+    choices = ("Зал А", "ЗАЛ А", "Кафе")
+    assert _matching_place("зал а", choices) is None
+    assert _matching_place("ЗАЛ А", choices) == "ЗАЛ А"
+    assert _matching_place(" кафе ", choices) == "Кафе"

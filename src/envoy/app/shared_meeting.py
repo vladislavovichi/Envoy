@@ -130,11 +130,18 @@ def _with_place(offer: Offer, place: str) -> Offer:
     return Offer(values={**offer.values, "place": place})
 
 
+def _place_aliases(choices: tuple[str, ...]) -> dict[str, str | None]:
+    aliases: dict[str, str | None] = {}
+    for label in choices:
+        key = place_key(label)
+        aliases[key] = None if key in aliases else label
+    return aliases
+
+
 def _matching_place(place: str, choices: tuple[str, ...]) -> str | None:
     if place in choices:
         return place
-    key = place_key(place)
-    return next((label for label in choices if place_key(label) == key), None)
+    return _place_aliases(choices).get(place_key(place))
 
 
 def _required_confirmations(
@@ -183,7 +190,7 @@ def _common_offer(
     own_mask, peer_mask = own.constraints.mask().ravel(), peer.constraints.mask()
     peer_places = _places(peer.grid.issues)
     exact_places = set(peer_places)
-    peer_labels = {place_key(label): label for label in reversed(peer_places)}
+    peer_labels = _place_aliases(peer_places)
     aliases = {
         label: label if label in exact_places else peer_labels.get(place_key(label))
         for label in _places(own.grid.issues)
