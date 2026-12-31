@@ -199,3 +199,31 @@ def test_many_issues_keep_the_hypothesis_set_bounded() -> None:
     weights = BayesianOpponent(horizon=5).weights(grid, [])
     assert len(weights) == 6
     assert weights.sum() == pytest.approx(1)
+
+
+def test_simplex_preserves_lexicographic_samples() -> None:
+    from itertools import combinations
+
+    from envoy.engine.opponent import _simplex
+
+    issues, parts = 4, 6
+    slots = parts + issues - 1
+    full = (
+        np.array(
+            [np.diff((-1, *bars, slots)) - 1 for bars in combinations(range(slots), issues - 1)]
+        )
+        / parts
+    )
+
+    for limit in range(1, len(full) + 2):
+        expected = full
+        if limit < len(full):
+            ranks = np.unique(np.linspace(0, len(full) - 1, limit - 1).round().astype(int))
+            expected = np.vstack((full[ranks], np.full(issues, 1 / issues)))
+        np.testing.assert_array_equal(_simplex(issues, parts, limit), expected)
+
+    bounded = _simplex(40, 40, 4)
+    assert bounded.shape == (4, 40)
+    np.testing.assert_array_equal(bounded[0], np.eye(40)[-1])
+    np.testing.assert_array_equal(bounded[2], np.eye(40)[0])
+    np.testing.assert_array_equal(bounded[3], np.full(40, 1 / 40))

@@ -1,5 +1,7 @@
 from collections.abc import Sequence
+from fractions import Fraction
 from itertools import combinations
+from math import comb
 from typing import Protocol
 
 import numpy as np
@@ -125,14 +127,47 @@ class FrequencyOpponent(_AdditiveOpponent):
 
 def _simplex(issues: int, parts: int, limit: int) -> NDArray[np.float64]:
     slots = parts + issues - 1
-    vectors = [
-        np.diff(np.array((-1, *bars, slots))) - 1 for bars in combinations(range(slots), issues - 1)
-    ]
-    table = np.array(vectors, dtype=np.float64) / parts
-    if len(table) <= limit:
-        return table
-    chosen = np.unique(np.linspace(0, len(table) - 1, limit - 1).round().astype(np.intp))
-    return np.vstack([table[chosen], np.full(issues, 1 / issues)])
+    n_bars = issues - 1
+    total = comb(slots, n_bars)
+    if total <= limit:
+        return (
+            np.array(
+                [np.diff((-1, *bars, slots)) - 1 for bars in combinations(range(slots), n_bars)],
+                dtype=np.float64,
+            )
+            / parts
+        )
+
+    samples = limit - 1
+    end = total - 1
+    if end <= 2**53 or samples <= 1:
+        ranks = [int(x) for x in np.unique(np.linspace(0, end, samples).round())]
+    else:
+        # Keep ranks exact once floats can no longer represent every integer.
+        ranks = [round(Fraction(i * end, samples - 1)) for i in range(samples)]
+
+    # Locate each sampled combination by counting prefixes in lexicographic order.
+    table = np.empty((len(ranks) + 1, issues), dtype=np.float64)
+    for row, rank in zip(table[:-1], ranks, strict=True):
+        start = 0
+        for col in range(n_bars):
+            remaining = n_bars - col
+            block = comb(slots - start, remaining)
+            lo, hi = start, slots - remaining
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                skipped = block - comb(slots - mid, remaining)
+                if skipped <= rank:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            rank -= block - comb(slots - lo, remaining)
+            row[col] = lo - start
+            start = lo + 1
+        row[-1] = slots - start
+    table[:-1] /= parts
+    table[-1] = 1 / issues
+    return table
 
 
 class BayesianOpponent(_AdditiveOpponent):
