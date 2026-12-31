@@ -324,3 +324,8 @@ def test_unavailable_place_keeps_exact_time_options_before_fallbacks() -> None:
     assert {item.values["place"] for item in choices[:3]} == {"office", "cafe", "park"}
     assert all(item.values["time"] == SLOTS[1] for item in choices[:3])
     assert choices[3].values["time"] != SLOTS[1]
+
+
+def test_empty_time_parameters_use_the_mandate_default() -> None:
+    explicit = engine(strategy={"kind": "time_dependent", "params": {}})
+    assert explicit.target(3, ()) == engine().target(3, ())

@@ -27,7 +27,7 @@ class NegotiationStrategy(Protocol):
 
 
 class TimeDependentStrategy:
-    def __init__(self, beta: float) -> None:
+    def __init__(self, beta: float = 0.5) -> None:
         if not beta > 0:
             raise ValueError("beta must be positive")
         self._beta = beta
