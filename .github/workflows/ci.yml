@@ -73,7 +73,6 @@ jobs:
 
   pytest:
     name: Pytest (${{ matrix.suite }})
-    needs: [lint, diff]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
@@ -82,10 +81,35 @@ jobs:
         include:
           - suite: unit-property-redteam
             args: --ignore=tests/contract --ignore=tests/integration
+          # Directory jobs pick up new files by default.
           - suite: contract
-            args: tests/contract
+            args: >-
+              tests/contract
+              --ignore=tests/contract/test_adapter_vs_fake.py
+              --ignore=tests/contract/test_dialog_state.py
+              --ignore=tests/contract/test_stars_api.py
+              --ignore=tests/contract/test_widget_transport.py
+          - suite: telegram
+            args: >-
+              tests/contract/test_adapter_vs_fake.py
+              tests/contract/test_dialog_state.py
+              tests/contract/test_stars_api.py
+              tests/contract/test_widget_transport.py
           - suite: integration
-            args: tests/integration --ignore=tests/integration/test_federation_meeting.py
+            args: >-
+              tests/integration
+              --ignore=tests/integration/test_federation_meeting.py
+              --ignore=tests/integration/test_session_flow_fake_tg.py
+              --ignore=tests/integration/test_cli_miniapp.py
+              --ignore=tests/integration/test_dispute_flow.py
+              --ignore=tests/integration/test_agent_flow.py
+          - suite: sessions
+            args: tests/integration/test_session_flow_fake_tg.py
+          - suite: cli-agents
+            args: >-
+              tests/integration/test_cli_miniapp.py
+              tests/integration/test_dispute_flow.py
+              tests/integration/test_agent_flow.py
           - suite: federation
             args: tests/integration/test_federation_meeting.py
     steps:
@@ -100,7 +124,7 @@ jobs:
       - name: Run pytest
         env:
           COVERAGE_FILE: test-results/coverage-data
-        run: poetry run pytest ${{ matrix.args }} --cov-report= --junitxml=test-results/junit.xml -o junit_family=xunit1
+        run: poetry run pytest ${{ matrix.args }} --durations=10 --cov-report= --junitxml=test-results/junit.xml -o junit_family=xunit1
 
       - name: Publish test report
         if: ${{ !cancelled() && hashFiles('test-results/junit.xml') != '' }}
@@ -130,8 +154,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python and Poetry
-        uses: ./.github/actions/poetry
+      - name: Set up Python for coverage
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+
+      - name: Install only locked reporting tools
+        run: |
+          python - <<'PY' > "$RUNNER_TEMP/reporting.txt"
+          import tomllib
+          from pathlib import Path
+
+          packages = tomllib.loads(Path("poetry.lock").read_text())["package"]
+          for package in packages:
+              if package["name"] in {"coverage", "pyyaml"}:
+                  hashes = " ".join("--hash=" + item["hash"] for item in package["files"])
+                  print(f"{package['name']}=={package['version']} {hashes}")
+          PY
+          python -m pip install --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/reporting.txt"
 
       - name: Download coverage data
         uses: actions/download-artifact@v8
@@ -140,20 +180,31 @@ jobs:
           path: test-results/coverage
 
       - name: Check core coverage
+        env:
+          PYTHONPATH: src
         run: |
-          poetry run coverage combine test-results/coverage/*/coverage-data
-          poetry run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
-          make coverage
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+
+          matrix = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]["pytest"]["strategy"]["matrix"]
+          for entry in matrix["include"]:
+              data = Path("test-results/coverage") / ("coverage-" + entry["suite"]) / "coverage-data"
+              if not data.is_file() or not data.stat().st_size:
+                  raise SystemExit(f"Missing coverage data: {data}")
+          PY
+          python -m coverage combine test-results/coverage/*/coverage-data
+          python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+          make coverage COVERAGE_PYTHON=python
 
   build:
     name: Build (${{ matrix.part }})
-    needs: [lint, diff]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part: [compose, miniapp, tlc]
+        part: [compose, miniapp, browser, tlc]
     steps:
       - name: Check out
         uses: actions/checkout@v7
@@ -165,21 +216,27 @@ jobs:
         uses: ./.github/actions/poetry
 
       - name: Set up Node
-        if: matrix.part == 'miniapp'
+        if: matrix.part == 'miniapp' || matrix.part == 'browser'
         uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: miniapp/package-lock.json
 
-      - name: Test Mini App and build distributions
-        if: matrix.part == 'miniapp'
+      - name: Install Mini App dependencies
+        if: matrix.part == 'miniapp' || matrix.part == 'browser'
+        run: npm --prefix miniapp ci --no-audit --no-fund
+
+      - name: Test Mini App
+        if: matrix.part == 'browser'
         run: |
-          npm --prefix miniapp ci --no-audit --no-fund
           npm --prefix miniapp test
           npm --prefix miniapp exec -- playwright install --with-deps chromium
           npm --prefix miniapp run test:browser
-          make dist
+
+      - name: Build Mini App and distributions
+        if: matrix.part == 'miniapp'
+        run: make dist
 
       - name: Smoke-test installed distributions
         if: matrix.part == 'miniapp'
@@ -189,7 +246,9 @@ jobs:
           ENVOY_AGENT_KEY: "1111111111111111111111111111111111111111111111111111111111111111"
           ENVOY_MASTER_KEY: "2222222222222222222222222222222222222222222222222222222222222222"
         run: |
-          for package in "$GITHUB_WORKSPACE"/dist/*.whl "$GITHUB_WORKSPACE"/dist/*.tar.gz; do
+          smoke_package() {
+            local package="$1" venv
+            test -f "$package"
             venv="$(mktemp -d)"
             python -m venv "$venv"
             "$venv/bin/python" -m pip install "$package"
@@ -210,7 +269,17 @@ jobs:
             if [[ "$package" == *.whl ]]; then
               bash "$GITHUB_WORKSPACE/scripts/check_runtime.sh" "$venv/bin/envoy"
             fi
+          }
+          status=0
+          pids=()
+          for package in "$GITHUB_WORKSPACE"/dist/*.whl "$GITHUB_WORKSPACE"/dist/*.tar.gz; do
+            smoke_package "$package" &
+            pids+=("$!")
           done
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
 
       - name: Upload Python release files
         if: github.ref_type == 'tag' && matrix.part == 'miniapp'
@@ -254,7 +323,7 @@ jobs:
 
   release:
     name: Publish release
-    needs: [build, coverage]
+    needs: [lint, diff, build, coverage]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-26.04
     timeout-minutes: 20

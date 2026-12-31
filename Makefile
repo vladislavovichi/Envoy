@@ -1,3 +1,4 @@
+COVERAGE_PYTHON ?= poetry run python
 COMPOSE = docker compose --project-directory .
 BASE = $(COMPOSE) -f docker/compose.yaml
 DEV = $(BASE) -f docker/compose.dev.yaml
@@ -40,9 +41,9 @@ check:
 	poetry run lint-imports
 
 coverage:
-	poetry run coverage report --include='$(CORE_COVERAGE)' --fail-under=90
-	poetry run coverage json -o .coverage.json
-	poetry run python scripts/check_coverage.py .coverage.json
+	$(COVERAGE_PYTHON) -m coverage report --include='$(CORE_COVERAGE)' --fail-under=90
+	$(COVERAGE_PYTHON) -m coverage json -o .coverage.json
+	$(COVERAGE_PYTHON) scripts/check_coverage.py .coverage.json
 
 compose-check:
 	$(BASE) config --quiet
