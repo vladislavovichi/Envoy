@@ -33,9 +33,10 @@ def meeting_minutes(text: str, *, bare_minutes: bool = True) -> int | None:
     }
     if text in named:
         return named[text]
-    hours = r"(?:час(?:а|ов)?|ч\.?)"
+    hours = r"(?:час(?:а|ов)?|ч\.?|hours?|hrs?\.?|h)"
+    minutes = r"(?:минут[ыа]?|мин\.?|minutes?|mins?\.?|m)"
     compound = re.fullmatch(
-        rf"(?:(\d{{1,2}})\s*{hours}|час)\s*(?:и\s+)?([0-5]?\d)\s*(?:минут[ыа]?|мин)", text
+        rf"(?:(\d{{1,2}})\s*{hours}|час)\s*(?:(?:и|and)\s+)?([0-5]?\d)\s*{minutes}", text
     )
     if compound:
         total = int(compound[1] or "1") * 60 + int(compound[2])
@@ -46,7 +47,7 @@ def meeting_minutes(text: str, *, bare_minutes: bool = True) -> int | None:
         total = int(decimal[1]) * 60 + fraction
         return total if not remainder and 1 <= total <= MAX_MEETING_MINUTES else None
     match = re.fullmatch(
-        r"([0-9]{1,3})\s*(минут[ыа]?|мин\.?|час(?:а|ов)?|ч\.?|minutes?|mins?\.?|hours?|hrs?\.?)?",
+        rf"([0-9]{{1,3}})\s*({minutes}|{hours})?",
         text,
     )
     if match is None or not (bare_minutes or match[2]):
