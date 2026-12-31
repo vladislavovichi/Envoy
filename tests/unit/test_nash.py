@@ -20,3 +20,9 @@ def test_nash_point_is_absent_without_mutual_gain() -> None:
     own = np.array([1.0, 0.2])
     opp = np.array([0.1, 0.9])
     assert nash_point(own, opp, np.ones(2, dtype=bool), 0.5, 0.5) is None
+
+
+def test_nash_preserves_order_when_products_exceed_float_range() -> None:
+    for scale in (1e-200, 1e200):
+        gains = np.array([scale, 2 * scale, 2 * scale])
+        assert nash_point(gains, gains, np.ones(3, dtype=bool), 0.0, 0.0) == 1

@@ -13,5 +13,16 @@ def nash_point(
     candidates = np.flatnonzero(gains)
     if candidates.size == 0:
         return None
-    product = (own.ravel()[candidates] - d_own) * (opp.ravel()[candidates] - d_opp)
+    left = own.ravel()[candidates] - d_own
+    right = opp.ravel()[candidates] - d_opp
+    with np.errstate(under="ignore", over="ignore"):
+        product = left * right
+    best = product.max()
+    if best < np.finfo(float).tiny or not np.isfinite(best):
+        # Compare normalized products when multiplication loses the exponent.
+        a, x = np.frexp(left)
+        b, y = np.frexp(right)
+        mantissa, shift = np.frexp(a * b)
+        exponent = x + y + shift
+        product = np.where(exponent == exponent.max(), mantissa, 0.0)
     return int(candidates[int(np.argmax(product))])
