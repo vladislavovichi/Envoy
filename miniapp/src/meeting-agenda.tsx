@@ -11,7 +11,7 @@ import { webApp } from "./telegram";
 
 type IconName = keyof typeof iconPaths;
 type Feedback = { text: string; error: boolean };
-type ReminderStatus = Feedback | "pending";
+export type ReminderStatus = Feedback | "pending";
 type CancelMeeting = (event: Meeting, opener: HTMLButtonElement) => void;
 
 function Fact({ label, symbol, children }: { label: string; symbol: IconName; children: ReactNode }) {
@@ -124,7 +124,7 @@ function MeetingCard({ event, zone, now, featured, cancel, reminderStatus, toggl
               <CopyText label={t("meetings.copy")} text={[title, day(event.start, zone),
                 meetingTimes(event.start, event.end, zone) + " · " + zone,
                 event.title && event.place].filter(Boolean).join("\n")} />
-              <Button className="text-button" onClick={() => downloadMeeting(event, title)}>
+              <Button className="text-button" onClick={() => downloadMeeting(event, title, zone)}>
                 <Icon name="calendar" size={17} />{t("meetings.export")}
               </Button>
             </div>
@@ -145,11 +145,11 @@ interface MeetingAgendaProps {
   zone: string;
   now: Date;
   cancel: CancelMeeting;
-  setReminder: (event: Meeting) => Promise<Feedback>;
+  reminders: ReadonlyMap<string, ReminderStatus>;
+  toggleReminder: MeetingCardProps["toggleReminder"];
 }
 
-export function MeetingAgenda({ empty, emptyAction, events, zone, now, cancel, setReminder }: MeetingAgendaProps) {
-  const [reminders, setReminders] = useState<Map<string, ReminderStatus>>(() => new Map());
+export function MeetingAgenda({ empty, emptyAction, events, zone, now, cancel, reminders, toggleReminder }: MeetingAgendaProps) {
   const [first, ...rest] = events;
   if (!first) return (
     <div className="agenda-empty">
@@ -169,12 +169,6 @@ export function MeetingAgenda({ empty, emptyAction, events, zone, now, cancel, s
       {emptyAction}
     </div>
   );
-
-  async function toggleReminder(event: Meeting): Promise<void> {
-    setReminders(previous => new Map(previous).set(event.id, "pending"));
-    const feedback = await setReminder(event);
-    setReminders(previous => new Map(previous).set(event.id, feedback));
-  }
 
   const featuredDay = dayChoices(zone, new Date(first.start))[0];
   const groups: { day: string; first: Meeting; events: Meeting[] }[] = [];

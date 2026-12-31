@@ -1,3 +1,4 @@
+import { dayChoices } from "./schedule";
 import type { Meeting } from "./api";
 
 function timestamp(value: Date) {
@@ -37,11 +38,11 @@ export function meetingFile(event: Pick<Meeting, "id" | "start" | "end" | "place
   ].map(fold).join("\r\n");
 }
 
-export function downloadMeeting(event: Meeting, title: string) {
+export function downloadMeeting(event: Meeting, title: string, zone: string) {
   const file = new Blob([meetingFile(event, title)], { type: "text/calendar;charset=utf-8" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(file);
-  link.download = "envoy-" + event.start.slice(0, 10) + ".ics";
+  link.download = "envoy-" + dayChoices(zone, new Date(event.start))[0] + ".ics";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }

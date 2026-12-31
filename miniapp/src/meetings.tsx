@@ -4,7 +4,7 @@ import { t } from "./locale";
 import { ApiError, type ApiClient, type Meeting } from "./api";
 import { day, filterMeetings, meetingTimes, type Week } from "./meeting-dates";
 import { filterAgenda } from "./filter-agenda";
-import { MeetingAgenda } from "./meeting-agenda";
+import { MeetingAgenda, type ReminderStatus } from "./meeting-agenda";
 import { Button, Icon, Modal } from "./ui";
 
 export { filterMeetings, meetingTimes } from "./meeting-dates";
@@ -30,6 +30,7 @@ function movePeriodFocus(event: KeyboardEvent<HTMLDivElement>) {
 
 export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => void; active: boolean }) {
   const [agenda, setAgenda] = useState<{ events: Meeting[]; zone: string }>();
+  const [reminders, setReminders] = useState<Map<string, ReminderStatus>>(() => new Map());
   const [week, setWeek] = useState<Week>("all");
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -102,6 +103,7 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
     try {
       const { meetings, timezone } = await api.meetings();
       if (current !== revision.current) return;
+      setReminders(new Map());
       setAgenda({ events: meetings, zone: timezone });
       setMessage("");
     } catch (error) {
@@ -141,6 +143,12 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
       setMessage("");
       setCancellation("");
     }
+  }
+
+  async function toggleReminder(event: Meeting): Promise<void> {
+    setReminders(previous => new Map(previous).set(event.id, "pending"));
+    const feedback = await setReminder(event);
+    setReminders(previous => new Map(previous).set(event.id, feedback));
   }
 
   async function setReminder(event: Meeting) {
@@ -225,7 +233,7 @@ export function Meetings({ api, edit, active }: { api: ApiClient; edit: () => vo
     }} />}
     <div className="agenda-layout" id="meeting-agenda" ref={list}>{agenda && <MeetingAgenda
       empty={t(!matches.length && query.trim() ? "meetings.none" : remindersOnly ? "meetings.no_reminders" : "meetings.empty")}
-      events={visibleEvents} zone={zone} now={now} setReminder={setReminder}
+      events={visibleEvents} zone={zone} now={now} reminders={reminders} toggleReminder={toggleReminder}
       emptyAction={filtered || week !== "all"
         ? <Button className="secondary" onClick={() => {
           resetSearch(); setWeek("all");
