@@ -102,6 +102,8 @@ class OwnerResolved(_Event):
 
 
 class Delivered(_Event):
+    # The triggering reply predates this delivery, even on a retry.
+    during_reply: int | None = Field(default=None, exclude_if=lambda value: value is None)
     cause: int
     message_id: int
     conversation_text: str | None = Field(default=None, exclude_if=lambda value: value is None)

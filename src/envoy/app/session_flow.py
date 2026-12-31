@@ -572,7 +572,9 @@ class SessionFlow:
             case _:
                 return self._messages.rejection(decided.reason)
 
-    async def _deliver(self, ctx: SessionContext, decided: Decided) -> None:
+    async def _deliver(
+        self, ctx: SessionContext, decided: Decided, *, during_reply: int | None = None
+    ) -> None:
         if decided not in ctx.view.undelivered or ctx.view.state is SessionState.CLOSED:
             return
         record = ctx.record
@@ -628,6 +630,7 @@ class SessionFlow:
             Delivered(
                 cause=decided.cause,
                 message_id=result.message_id,
+                during_reply=during_reply,
                 conversation_text=(
                     text
                     if result.state == "sent"
@@ -655,7 +658,9 @@ class SessionFlow:
         ctx = await self._steps.load(record)
         await self._flush_undelivered(ctx)
 
-    async def _flush_undelivered(self, ctx: SessionContext) -> None:
+    async def _flush_undelivered(
+        self, ctx: SessionContext, *, during_reply: int | None = None
+    ) -> None:
         record = ctx.record
         if ctx.view.state in (SessionState.INIT, SessionState.CLOSED):
             return
@@ -690,7 +695,7 @@ class SessionFlow:
                 )
                 return
         for decided in pending:
-            await self._deliver(ctx, decided)
+            await self._deliver(ctx, decided, during_reply=during_reply)
 
     async def recover_resolution(self, ctx: SessionContext) -> None:
         for event in reversed(ctx.events):
@@ -715,6 +720,8 @@ class SessionFlow:
         expects_end = False
         for event in ctx.events:
             match event:
+                case Delivered() if event.during_reply == cause:
+                    break
                 case IntentParsed() if event.cause == cause:
                     break
                 case IntentParsed(conversation_text=str() as text):
@@ -747,7 +754,7 @@ class SessionFlow:
             return
         cause = update.update_id
         conversation = self._negotiation_context(ctx, cause)
-        await self._flush_undelivered(ctx)
+        await self._flush_undelivered(ctx, during_reply=cause)
         pending = ctx.view.pending
         if not ctx.view.disclosed or ctx.view.state not in (
             SessionState.NEGOTIATING,
@@ -1019,12 +1026,15 @@ class SessionFlow:
         """Recover explicit refusals from delivered offers and subsequent replies."""
         rejected: set[tuple[str, IssueValue]] = set()
         decisions: dict[int, Decided] = {}
+        before_delivery: dict[int, Offer | None] = {}
         active = None
         for event in ctx.events:
             match event:
                 case Decided(verdict="allow", kind="send_offer" | "ask_clarification"):
                     decisions[event.cause] = event
                 case Delivered() if (decision := decisions.get(event.cause)) is not None:
+                    if event.during_reply is not None:
+                        before_delivery.setdefault(event.during_reply, active)
                     active = decision.offer
                 case IntentParsed(intent=DeclineOffer(issues=issues), declined_offer=reference):
                     refused_offer = reference if reference is not None else active
@@ -1038,8 +1048,10 @@ class SessionFlow:
                     offer is not None
                 ):
                     rejected.difference_update(offer.values.items())
-                case IntentParsed(intent=AcceptIntent()) if active is not None:
-                    rejected.difference_update(active.values.items())
+                case IntentParsed(intent=AcceptIntent()):
+                    accepted = before_delivery.get(event.cause, active)
+                    if accepted is not None:
+                        rejected.difference_update(accepted.values.items())
         return tuple(sorted(rejected, key=lambda item: (item[0], str(item[1]))))
 
     async def _meeting_action(
