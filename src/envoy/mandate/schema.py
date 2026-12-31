@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from math import isfinite
 from types import MappingProxyType
@@ -142,7 +142,7 @@ class DatetimeIssue(_IssueBase):
             self.id != "time"
             or len(self.ends) != len(self.choices)
             or any(
-                end is not None and end <= start
+                end is not None and end.astimezone(UTC) <= start.astimezone(UTC)
                 for start, end in zip(self.choices, self.ends, strict=True)
             )
         ):
