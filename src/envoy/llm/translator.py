@@ -776,7 +776,8 @@ class LlmTranslator:
         ):
             updated["end"] = previous["end"]
         partial: dict[str, str] = {}
-        for issue, kind in known.items():
+        for issue in sorted(known, key=lambda name: name == "end"):
+            kind = known[issue]
             if (
                 issue == "end"
                 and issue not in updated
