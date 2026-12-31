@@ -946,11 +946,16 @@ async def test_declined_time_is_not_reintroduced_after_a_place_refusal() -> None
     assert third.values["place"] != second.values["place"]
 
 
-@pytest.mark.parametrize("replay", [False, True])
-async def test_decline_cannot_target_an_offer_delivered_while_processing_reply(
-    monkeypatch, replay: bool
+@pytest.mark.parametrize("interrupt_after", [None, Delivered, IntentParsed])
+@pytest.mark.parametrize(("accept", "prior"), [(False, False), (True, False), (True, True)])
+async def test_reply_cannot_target_an_offer_delivered_while_processing_reply(
+    monkeypatch, interrupt_after, accept: bool, prior: bool
 ) -> None:
     harness = await started(greet=False)
+    if prior:
+        await harness.counterpart("на вокзале", propose(SLOTS[2].isoformat(), "station"))
+    visible = (await harness.view()).last_outgoing
+    assert (visible is not None) == prior
     send = harness.transport.send_message
 
     async def unavailable(chat_id, text, **kwargs):
@@ -962,27 +967,35 @@ async def test_decline_cannot_target_an_offer_delivered_while_processing_reply(
         patch.setattr(harness.transport, "send_message", unavailable)
         await harness.counterpart("за городом", propose(SLOTS[0].isoformat(), "за городом"))
     assert (await harness.view()).undelivered
-    text = "это место не подходит"
-    harness.llm.add(message_is(text), IntentWire(kind="decline_offer", declined=["place"]))
+    text = "да" if accept else "это место не подходит"
+    wire = (
+        IntentWire(kind="accept")
+        if accept
+        else IntentWire(kind="decline_offer", declined=["place"])
+    )
+    harness.llm.add(message_is(text), wire)
     update = harness.business(COUNTERPART, text)
-    if replay:
+    if interrupt_after is not None:
         append = harness.pipeline.steps.append
 
-        async def crash_after_parsing(ctx, event):
+        async def crash_after_append(ctx, event):
             result = await append(ctx, event)
-            if isinstance(event, IntentParsed):
-                raise RuntimeError("Interrupted after saving the intent")
+            if isinstance(event, interrupt_after):
+                raise RuntimeError("Interrupted after append")
             return result
 
         with monkeypatch.context() as patch:
-            patch.setattr(harness.pipeline.steps, "append", crash_after_parsing)
-            with pytest.raises(RuntimeError, match="Interrupted after saving the intent"):
+            patch.setattr(harness.pipeline.steps, "append", crash_after_append)
+            with pytest.raises(RuntimeError, match="Interrupted after append"):
                 await harness.feed(update)
     await harness.feed(update)
 
     parsed = [event for event in await harness.events() if isinstance(event, IntentParsed)][-1]
-    assert parsed.declined_offer == Offer(values={})
-    assert (await harness.view()).last_decision.kind == "ask_clarification"
+    if not accept:
+        assert parsed.declined_offer == Offer(values={})
+    assert (await harness.view()).agreed == visible
+    if not prior:
+        assert (await harness.view()).last_decision.kind == "ask_clarification"
 
 
 async def test_correction_while_owner_is_deciding_requires_new_consent() -> None:
