@@ -50,6 +50,7 @@ OUTCOME_TEXT = {
     "approved": tr("renderer.outcome_approved"),
     "declined": tr("renderer.outcome_declined"),
     "timeout": tr("renderer.outcome_timeout"),
+    "superseded": tr("renderer.outcome_superseded"),
 }
 
 type Button = InlineButton

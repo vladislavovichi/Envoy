@@ -42,6 +42,7 @@
       'delivered',
       'deposit_changed',
       'escalated',
+      'intent_parsed',
       'owner_resolved',
       'peer_message',
     ]),

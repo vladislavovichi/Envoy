@@ -497,3 +497,49 @@ async def test_active_offer_correction_requires_unambiguous_local_time(day: str)
         "02:30", ISSUES, start, "Europe/Berlin", context=context
     )
     assert result == Unclear(missing=("time",), partial={"place": "cafe"})
+
+
+@pytest.mark.parametrize("text", ["завтра с 09:00 до 10:30", "во вторник 09:00–10:30"])
+async def test_parse_local_time_range_with_previous_place(text: str) -> None:
+    model = ScriptedLanguageModel()
+    translator = LlmTranslator(model)
+    issues = (*ISSUES, IssueDescriptor("end", "datetime"))
+    result = await translator.parse_intent(text, issues, NOW, "UTC", previous={"place": "cafe"})
+    start = NOW + timedelta(days=1)
+    assert result == Propose(
+        offer=Offer(values={"time": start, "end": start + timedelta(minutes=90), "place": "cafe"})
+    )
+    assert not model.requests
+
+
+async def test_range_before_date_preserves_both_endpoints() -> None:
+    model = ScriptedLanguageModel()
+    translator = LlmTranslator(model)
+    issues = (*ISSUES, IssueDescriptor("end", "datetime"))
+    partial = await translator.parse_intent(
+        "с 9:05 до 10:15", issues, NOW, "Europe/Moscow", previous={"place": "cafe"}
+    )
+    assert partial == Unclear(
+        missing=("time",), partial={"time": "09:05", "end": "10:15", "place": "cafe"}
+    )
+    result = await translator.parse_intent(
+        "завтра", issues, NOW, "Europe/Moscow", previous=partial.partial
+    )
+    assert isinstance(result, Propose)
+    assert result.offer.values["time"] == datetime(2026, 12, 1, 6, 5, tzinfo=UTC)
+    assert result.offer.values["end"] == datetime(2026, 12, 1, 7, 15, tzinfo=UTC)
+    assert not model.requests
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"declined": ["place"]},
+        {"values": [WireValue(issue="time", value=" ")]},
+        {"missing": ["other"]},
+        {"duration_minutes": 45},
+    ],
+)
+async def test_contradictory_acceptance_cannot_finalize_an_offer(changes) -> None:
+    result, _ = await parse(IntentWire(kind="accept", **changes))
+    assert isinstance(result, Unclear)

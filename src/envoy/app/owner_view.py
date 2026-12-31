@@ -27,7 +27,7 @@ from envoy.security.widget_projection import (
     WidgetProjection,
 )
 from envoy.telegram.formatting import heading_entities
-from envoy.telegram.ports import MessageSender, SendRejected
+from envoy.telegram.ports import MessageEditor, MessageSender, SendRejected
 
 logger = structlog.get_logger()
 TEXT_LIMIT = 4096
@@ -125,6 +125,23 @@ class TextOwnerView:
     async def escalation(
         self, target: OwnerTarget, session: SessionId, card: EscalationCard
     ) -> None:
+        if card.outcome == "superseded":
+            ref = await self._store.get_escalation(session, card.cause)
+            if ref is not None and ref.version == TEXT_VERSION and ref.revision < card.revision:
+                text = self._renderer.owner_escalation(card).text
+                if isinstance(self._sender, MessageEditor):
+                    try:
+                        await self._sender.edit_message(
+                            ref.chat_id, ref.message_id, split_text(text)[-1], reply_markup=None
+                        )
+                    except SendRejected:
+                        await self.deliver(target, text)
+                else:
+                    await self.deliver(target, text)
+                await self._store.put_escalation(
+                    session, card.cause, replace(ref, revision=card.revision)
+                )
+            return
         if card.outcome != "pending":
             return
         if await self._store.get_escalation(session, card.cause) is not None:
@@ -235,7 +252,11 @@ class OwnerPresenter:
                         theirs=theirs,
                         outcome=outcome,
                     ),
-                    explanation=owner_decision_explanation(ctx, decided),
+                    explanation=(
+                        None
+                        if outcome == "superseded"
+                        else owner_decision_explanation(ctx, decided)
+                    ),
                 )
             )
         return cards
@@ -246,6 +267,8 @@ class OwnerPresenter:
             event = ctx.events[index]
             if isinstance(event, OwnerResolved) and event.cause == cause:
                 return event.resolution, index + 1
+            if isinstance(event, IntentParsed):
+                return "superseded", index + 1
             if isinstance(event, Closed):
                 outcome: CardOutcome = "timeout" if event.outcome is Outcome.expired else "declined"
                 return outcome, index + 1

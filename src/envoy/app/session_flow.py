@@ -734,6 +734,13 @@ class SessionFlow:
             tuple(history), last_question, active_offer, expects_duration, expects_end
         )
 
+    async def _record_reply(self, ctx: SessionContext, parsed: IntentParsed) -> None:
+        pending = ctx.view.pending
+        await self._steps.append(ctx, parsed)
+        if pending is not None and pending.expires_at is not None and ctx.view.pending is None:
+            job = self._escalation_job(ctx.record, pending.cause, pending.expires_at)
+            await self._steps.scheduler.cancel(job.key)
+
     async def _on_counterpart(self, record: SessionRecord, update: BusinessMessageUpdate) -> None:
         ctx = await self._steps.load(record)
         if ctx.view.state in (SessionState.AGREED, SessionState.EXECUTING, SessionState.CLOSED):
@@ -741,8 +748,28 @@ class SessionFlow:
         cause = update.update_id
         conversation = self._negotiation_context(ctx, cause)
         await self._flush_undelivered(ctx)
-        if ctx.view.state is not SessionState.NEGOTIATING or not ctx.view.disclosed:
+        pending = ctx.view.pending
+        if not ctx.view.disclosed or ctx.view.state not in (
+            SessionState.NEGOTIATING,
+            SessionState.PENDING_OWNER,
+        ):
             return
+        if pending is not None:
+            if (
+                ctx.find(IntentParsed, cause) is not None
+                or pending.cause == cause
+                or ctx.compiled.template != "meeting"
+            ):
+                return
+            # Only terms already supplied by the counterpart may be referenced.
+            if pending.kind == "accept_offer":
+                conversation = replace(
+                    conversation,
+                    active_offer=pending.offer,
+                    last_question=None,
+                    expects_end=False,
+                    expects_duration=False,
+                )
         if ctx.stored.mandate.calendar_schedule is None and _all_times_passed(
             ctx.compiled, self._steps.clock.now()
         ):
@@ -769,6 +796,12 @@ class SessionFlow:
                     context=conversation,
                 )
             except TranslationFailed:
+                if pending is not None:
+                    # An unreadable reply may have withdrawn the proposal.
+                    await self._record_reply(
+                        ctx,
+                        IntentParsed(cause=cause, intent=Unclear(missing=ctx.compiled.grid.ids)),
+                    )
                 await self._steps.append(ctx, Escalated(cause=cause, reason="translator_failed"))
                 await self._steps.notify_owner(
                     record, self._messages.owner_notice("translator_failed")
@@ -816,6 +849,12 @@ class SessionFlow:
                 conversation = replace(
                     conversation, active_offer=reference if reference.values else None
                 )
+        if pending is not None:
+            if isinstance(intent, (AcceptIntent, OffTopic)):
+                return
+            if isinstance(intent, Propose) and intent.offer == pending.offer:
+                return
+        calendar_ready = True
         if (
             isinstance(intent, (Propose, OutsideOptions))
             or conversation.active_offer is not None
@@ -829,7 +868,10 @@ class SessionFlow:
                 else conversation.active_offer
             ),
         ):
-            return
+            if pending is None or _closed(ctx):
+                return
+            # A calendar outage must not keep approval of outdated terms alive.
+            calendar_ready = False
         if parsed is None:
             candidate = (
                 intent.offer
@@ -837,7 +879,8 @@ class SessionFlow:
                 else (conversation.active_offer if isinstance(intent, AcceptIntent) else None)
             )
             if (
-                title is None
+                calendar_ready
+                and title is None
                 and ctx.view.title is None
                 and ctx.compiled.template == "meeting"
                 and candidate is not None
@@ -865,7 +908,9 @@ class SessionFlow:
                     else None
                 ),
             )
-            await self._steps.append(ctx, parsed)
+            await self._record_reply(ctx, parsed)
+        if not calendar_ready:
+            return
         logger.info("negotiation_intent_validated", intent=type(parsed.intent).__name__)
         decided = ctx.find(Decided, cause)
         action = (

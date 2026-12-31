@@ -195,7 +195,10 @@ class WidgetOwnerView:
     ) -> None:
         ref = await self._store.get_escalation(session, card.cause)
         if ref is not None:
-            if ref.version == TEXT_VERSION or card.revision <= ref.revision:
+            if ref.version == TEXT_VERSION:
+                await self._text.escalation(target, session, card)
+                return
+            if card.revision <= ref.revision:
                 return
             if await self._edit(ref, escalation_state(card, self._clock.now())):
                 await self._store.put_escalation(

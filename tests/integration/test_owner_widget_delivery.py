@@ -245,3 +245,22 @@ async def test_decision_explanation_is_visible_only_to_owner() -> None:
     assert explanation in escalation.caption
     assert all(explanation not in text for text in harness.to_counterpart())
     assert all("порог полезности" not in text for text in harness.to_counterpart())
+
+
+async def test_text_fallback_retires_old_approval_after_rescheduling() -> None:
+    harness = await widget_started(CONFIRMING)
+    harness.transport.widgets_available = False
+    await propose_preferred_meeting(harness)
+    original = (await harness.view()).pending
+    await harness.counterpart("на час позже")
+    current = (await harness.view()).pending
+    assert current.cause != original.cause
+    approvals = [
+        button.data
+        for item in harness.transport.sent
+        if item.reply_markup
+        for row in item.reply_markup.buttons
+        for button in row
+        if button.data and button.data.startswith("approve:")
+    ]
+    assert approvals == [f"approve:{current.cause}"]

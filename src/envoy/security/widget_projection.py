@@ -10,7 +10,7 @@ from envoy.domain.offer import Offer
 from envoy.domain.session import SessionState, SessionView
 from envoy.security.projection import OfferProjection
 
-type CardOutcome = Literal["pending", "approved", "declined", "timeout"]
+type CardOutcome = Literal["pending", "approved", "declined", "timeout", "superseded"]
 type DealStatus = Literal["counterpart", "owner", "agreed", "fulfilled", "rejected", "expired"]
 
 CLOSED_STATUS: Mapping[Outcome, DealStatus] = {

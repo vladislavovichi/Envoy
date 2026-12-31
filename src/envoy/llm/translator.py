@@ -242,6 +242,10 @@ _WEEKDAYS = {
     "воскресенье": 6,
 }
 _HOUR_MINUTE = r"(?:[01]?\d|2[0-3]):[0-5]\d"
+_INTERVAL = re.compile(
+    rf"(?:(?:во?\s+)?(?P<day>{'|'.join(_RELATIVE_DAYS | _WEEKDAYS)})\s+)?"
+    rf"(?:с\s+)?(?P<start>{_HOUR_MINUTE})\s*(?:до|[-–—])\s*(?P<end>{_HOUR_MINUTE})[.!]?"
+)
 _TIME_ONLY = re.compile(
     rf"(?:(?:могу встретиться|могу|давайте встретимся)\s+)?"
     rf"(?:во?\s+)?(?P<day>{'|'.join(_RELATIVE_DAYS | _WEEKDAYS)})\s+(?:в\s+)?"
@@ -502,10 +506,47 @@ class LlmTranslator:
             )
         normalized = " ".join(text.lower().strip().rstrip(".!").split())
         normalized = re.sub(r"^(позже|раньше) на (.+)$", r"на \2 \1", normalized)
+        interval = (
+            _INTERVAL.fullmatch(normalized)
+            if "end" in issue_ids and time_issues == ["time"]
+            else None
+        )
         shift = re.fullmatch(r"на (.+) (позже|раньше)", normalized)
         shift_minutes = meeting_minutes(shift[1], bare_minutes=False) if shift else None
         source = "local"
-        if shift is not None and shift_minutes is not None and time_issues == ["time"]:
+        if (
+            normalized
+            in {
+                "встреча не нужна",
+                "встреча больше не нужна",
+                "отменяем встречу",
+                "не хочу встречаться",
+            }
+            and "time" in issue_ids
+            and "place" in issue_ids
+        ):
+            wire = IntentWire(kind="reject")
+        elif active_offer is not None and normalized in {
+            "другое время",
+            "другое место",
+            "другой вариант",
+        }:
+            refused = {"другое время": ["time"], "другое место": ["place"]}
+            wire = IntentWire(kind="decline_offer", declined=refused.get(normalized, []))
+        elif interval is not None:
+            start = interval["start"].zfill(5)
+            if interval["day"]:
+                day = _meeting_day(interval["day"], now, ZoneInfo(timezone))
+                start = f"{day.isoformat()}T{start}"
+            wire = IntentWire(
+                kind="propose",
+                base="active_offer" if active_offer else None,
+                values=[
+                    WireValue(issue="time", value=start),
+                    WireValue(issue="end", value=interval["end"]),
+                ],
+            )
+        elif shift is not None and shift_minutes is not None and time_issues == ["time"]:
             direction = 1 if shift[2] == "позже" else -1
             if active_offer is None or not isinstance(active_offer.values.get("time"), datetime):
                 return TranslatedReply(
@@ -601,7 +642,7 @@ class LlmTranslator:
             "intent_translated", message=text, extracted=wire.model_dump(mode="json"), source=source
         )
         intent = self._intent(wire, issues, timezone, previous or {}, active_offer)
-        duration = wire.duration_minutes
+        duration = wire.duration_minutes if wire.kind in ("propose", "unclear") else None
         if isinstance(intent, Unclear) and "end" in intent.missing:
             duration = None
         return TranslatedReply(intent, meeting_title(wire.meeting_title or ""), duration)
@@ -674,13 +715,25 @@ class LlmTranslator:
         known = {issue.id: issue.kind for issue in issues}
         match wire.kind:
             case "accept":
-                changes = set(wire.missing) | {
-                    item.issue for item in wire.values if item.value.strip()
-                }
-                missing = tuple(issue for issue in known if issue in changes)
+                flagged = (
+                    set(wire.missing) | set(wire.declined) | {item.issue for item in wire.values}
+                )
+                if not flagged and wire.duration_minutes is None:
+                    return AcceptIntent()
+                missing = tuple(issue for issue in known if issue in flagged)
                 if wire.duration_minutes is not None and "end" in known:
                     missing += ("duration",)
-                return Unclear(missing=missing) if missing else AcceptIntent()
+                preserved = {}
+                if active_offer is not None and missing:
+                    omitted = set(missing)
+                    if "time" in omitted or "duration" in omitted:
+                        omitted.add("end")
+                    preserved = {
+                        key: str(value)
+                        for key, value in active_offer.model_dump(mode="json")["values"].items()
+                        if key in known and key not in omitted
+                    }
+                return Unclear(missing=missing, partial=preserved)
             case "reject":
                 return RejectIntent()
             case "decline_offer":
@@ -710,6 +763,15 @@ class LlmTranslator:
                 issue: str(value)
                 for issue, value in active_offer.model_dump(mode="json")["values"].items()
             }
+        # A day supplied after an undated range completes both endpoints.
+        if (
+            "end" in known
+            and "end" not in updated
+            and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", updated.get("time", ""))
+            and re.fullmatch(_HOUR_MINUTE, previous.get("time", ""))
+            and re.fullmatch(_HOUR_MINUTE, previous.get("end", ""))
+        ):
+            updated["end"] = previous["end"]
         partial: dict[str, str] = {}
         for issue, kind in known.items():
             if (
@@ -726,7 +788,7 @@ class LlmTranslator:
             try:
                 if kind == "datetime":
                     reference = previous.get(issue, "")
-                    if issue == "end" and not reference:
+                    if issue == "end" and (not reference or "time" in updated):
                         reference = partial.get("time", "")
                     raw, instant = _merge_datetime(raw, reference, timezone)
                     if instant is not None:
@@ -776,7 +838,9 @@ class LlmTranslator:
         missing = tuple(
             issue
             for issue in known
-            if issue in ambiguous or issue not in values and (issue != "end" or issue in updated)
+            if issue in ambiguous
+            or issue not in values
+            and (issue != "end" or issue in updated and "time" in values)
         )
         if wire.kind == "unclear" and not missing and wire.duration_minutes is None:
             return Unclear(
