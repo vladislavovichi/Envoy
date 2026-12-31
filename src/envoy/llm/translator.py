@@ -139,6 +139,7 @@ class NegotiationContext:
     last_question: str | None
     active_offer: Offer | None
     expects_duration: bool = False
+    expects_end: bool = False
 
 
 class WireValue(BaseModel):
@@ -222,6 +223,13 @@ _DATETIME = TypeAdapter(datetime)
 _TIMEDELTA = TypeAdapter(timedelta)
 _RELATIVE_DAYS = {"сегодня": 0, "завтра": 1, "послезавтра": 2}
 _WEEKDAYS = {
+    "пн": 0,
+    "вт": 1,
+    "ср": 2,
+    "чт": 3,
+    "пт": 4,
+    "сб": 5,
+    "вс": 6,
     "понедельник": 0,
     "вторник": 1,
     "среда": 2,
@@ -236,27 +244,39 @@ _WEEKDAYS = {
 _HOUR_MINUTE = r"(?:[01]?\d|2[0-3]):[0-5]\d"
 _TIME_ONLY = re.compile(
     rf"(?:(?:могу встретиться|могу|давайте встретимся)\s+)?"
-    rf"(?P<day>{'|'.join(_RELATIVE_DAYS)})\s+(?:в\s+)?"
+    rf"(?:во?\s+)?(?P<day>{'|'.join(_RELATIVE_DAYS | _WEEKDAYS)})\s+(?:в\s+)?"
     rf"(?P<times>{_HOUR_MINUTE}(?:\s*(?:,|или)\s*(?:в\s+)?{_HOUR_MINUTE})*)[.!]?",
     re.IGNORECASE,
 )
 
 
+def _meeting_day(name: str, now: datetime, zone: ZoneInfo) -> date:
+    today = now.astimezone(zone).date()
+    offset = _RELATIVE_DAYS.get(name)
+    if offset is None:
+        offset = (_WEEKDAYS[name] - today.weekday()) % 7
+    return today + timedelta(days=offset)
+
+
 def _standalone_datetime_part(text: str, now: datetime, timezone: str) -> str | None:
     part = " ".join(text.strip().lower().rstrip(".!?").split())
-    part = part.removeprefix("в ").removesuffix(" хочу")
-    if part in _RELATIVE_DAYS:
-        today = now.astimezone(ZoneInfo(timezone)).date()
-        return (today + timedelta(days=_RELATIVE_DAYS[part])).isoformat()
-    weekday = _WEEKDAYS.get(part)
-    if weekday is not None:
-        today = now.astimezone(ZoneInfo(timezone)).date()
-        return (today + timedelta(days=(weekday - today.weekday()) % 7)).isoformat()
+    part = part.removeprefix("в ").removeprefix("во ").removesuffix(" хочу")
+    if part in _RELATIVE_DAYS or part in _WEEKDAYS:
+        return _meeting_day(part, now, ZoneInfo(timezone)).isoformat()
+    if part in ("полдень", "полночь"):
+        return "12:00" if part == "полдень" else "00:00"
+    part = re.sub(r"^([0-9]{1,2});([0-9]{2})$", r"\1:\2", part)
     if re.fullmatch(_HOUR_MINUTE, part):
         return part
-    daytime = re.fullmatch(r"(1[0-2]|[1-9]) дня", part)
+    daytime = re.fullmatch(r"(1[0-2]|[1-9]) (дня|утра|вечера|ночи)", part)
     if daytime is not None:
-        return f"{int(daytime[1]) % 12 + 12}:00"
+        hour = int(daytime[1])
+        if daytime[2] == "утра" and hour < 12:
+            return f"{hour:02}:00"
+        if daytime[2] == "ночи" and (hour == 12 or hour <= 5):
+            return f"{hour % 12:02}:00"
+        if daytime[2] == "дня" or (daytime[2] == "вечера" and hour < 12):
+            return f"{hour % 12 + 12}:00"
     return None
 
 
@@ -265,7 +285,7 @@ def _relative_time_slots(text: str, now: datetime, timezone: str) -> list[str]:
     if match is None:
         return []
     zone = ZoneInfo(timezone)
-    day = now.astimezone(zone).date() + timedelta(days=_RELATIVE_DAYS[match["day"].lower()])
+    day = _meeting_day(match["day"].lower(), now, zone)
     slots = []
     for value in re.findall(_HOUR_MINUTE, match["times"]):
         hour, minute = value.split(":")
@@ -458,13 +478,15 @@ class LlmTranslator:
             if "end" in issue_ids
             else None
         )
+        answering_end = context is not None and context.expects_end and "end" in issue_ids
+        clock_text = text.strip().lower().removeprefix("до ") if answering_end else text
         part = (
-            _standalone_datetime_part(text, now, timezone)
-            if len(time_issues) == 1 and active_offer is None
+            _standalone_datetime_part(clock_text, now, timezone)
+            if len(time_issues) == 1 and not (active_offer is not None and "?" in text)
             else None
         )
         try:
-            slots = _relative_time_slots(text, now, timezone) if len(time_issues) == 1 else []
+            slots = _relative_time_slots(clock_text, now, timezone) if len(time_issues) == 1 else []
         except ValueError:
             return TranslatedReply(
                 Unclear(
@@ -479,6 +501,7 @@ class LlmTranslator:
                 None,
             )
         normalized = " ".join(text.lower().strip().rstrip(".!").split())
+        normalized = re.sub(r"^(позже|раньше) на (.+)$", r"на \2 \1", normalized)
         shift = re.fullmatch(r"на (.+) (позже|раньше)", normalized)
         shift_minutes = meeting_minutes(shift[1], bare_minutes=False) if shift else None
         source = "local"
@@ -520,9 +543,16 @@ class LlmTranslator:
             and normalized in {"согласен", "согласна", "принимаю предложение", "i accept"}
         ):
             wire = IntentWire(kind="accept")
-        elif len(slots) == 1 and active_offer is None:
+        elif len(slots) == 1 or (part is not None and minutes is None):
             wire = IntentWire(
-                kind="propose", values=[WireValue(issue=time_issues[0], value=slots[0])]
+                kind="propose",
+                base="active_offer" if active_offer is not None else None,
+                values=[
+                    WireValue(
+                        issue="end" if answering_end else time_issues[0],
+                        value=slots[0] if slots else str(part),
+                    )
+                ],
             )
         elif minutes is not None:
             wire = IntentWire(
@@ -530,8 +560,6 @@ class LlmTranslator:
                 duration_minutes=minutes,
                 base="active_offer" if active_offer is not None else None,
             )
-        elif part is not None:
-            wire = IntentWire(kind="propose", values=[WireValue(issue=time_issues[0], value=part)])
         else:
             source = "model"
             data: dict[str, object] = {
@@ -708,6 +736,27 @@ class LlmTranslator:
                 partial[issue] = raw
             except ValidationError, ValueError, ArithmeticError, KeyError:
                 continue
+        if (
+            from_offer
+            and active_offer is not None
+            and "time" in updated
+            and "end" in known
+            and "end" not in updated
+            and wire.duration_minutes is None
+        ):
+            start = values.get("time")
+            old_start = active_offer.values.get("time")
+            old_end = active_offer.values.get("end")
+            if (
+                isinstance(start, datetime)
+                and isinstance(old_start, datetime)
+                and isinstance(old_end, datetime)
+            ):
+                duration = old_end.astimezone(UTC) - old_start.astimezone(UTC)
+                try:
+                    values["end"] = start.astimezone(UTC) + duration
+                except OverflowError:
+                    conflicts.add("time")
         ambiguous = (
             {issue for issue in wire.missing if issue in known} if wire.kind == "unclear" else set()
         )

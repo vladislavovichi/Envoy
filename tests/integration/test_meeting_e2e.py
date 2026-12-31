@@ -1126,6 +1126,12 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
             )
             assert "Укажите длительность" in driver.transport.sent[-1].message.text
             await driver.feed(
+                MessageUpdate(driver.next_id(), COUNTERPART, COUNTERPART, text="3 часа")
+            )
+            assert "Подтверждения сохранены" in driver.transport.sent[-1].message.text
+            assert card(OWNER).message.text.startswith("Ждём собеседника")
+            assert "Срок согласования" in card(OWNER).message.text
+            await driver.feed(
                 MessageUpdate(
                     driver.next_id(),
                     COUNTERPART,
@@ -1195,7 +1201,7 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
                 assert place_change not in card(COUNTERPART).message.text
             assert card(OWNER).message.text.startswith("Выберите новое время")
             assert all(f"Вариант {index}" in card(OWNER).message.text for index in (1, 2, 3))
-            assert "03.12.2026 14:00" in card(OWNER).message.text
+            assert "03.12.2026 14:00 — 03.12.2026 14:30 · 30 мин" in card(OWNER).message.text
             assert "Выберите новое время" not in card(COUNTERPART).message.text
             await card_click(OWNER, "Выбрать вариант 1")
             difference = "Начало · 03.12.2026 10:00 → 03.12.2026 14:00."

@@ -924,6 +924,11 @@ class SharedMeetingFlow:
     ) -> bool:
         steps = self._steps
         minutes = meeting_minutes(argument) if command == "duration" else agreement.duration_minutes
+        if command == "duration" and minutes is not None and minutes == agreement.duration_minutes:
+            await steps.sender.send_message(
+                owner, tr("shared_meeting.duration_unchanged", minutes=minutes)
+            )
+            return False
         if command == "duration" and minutes is None:
             await steps.sender.send_message(owner, tr("shared_meeting.require_duration"))
             return False
@@ -953,7 +958,7 @@ class SharedMeetingFlow:
             if command == "time" and minutes is not None:
                 options = await self._time_options(search, mandates, now, minutes)
             else:
-                options = await self._select(search, *mandates, now, minutes, preserve)
+                options = await self._select(search, *mandates, now, minutes, preserve, fresh=True)
         except CalendarUnavailable:
             await steps.sender.send_message(owner, tr("shared_meeting.calendar_error"))
             return False
