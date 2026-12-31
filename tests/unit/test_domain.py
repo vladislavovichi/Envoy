@@ -54,3 +54,9 @@ def test_offer_supports_all_issue_values() -> None:
 def test_offer_rejects_naive_datetime_before_hashing() -> None:
     with pytest.raises(ValidationError):
         Offer(values={"time": datetime(2026, 1, 1)})
+
+
+@pytest.mark.parametrize("values", [None, [], "price", 42])
+def test_malformed_offer_values_raise_validation_error(values: object) -> None:
+    with pytest.raises(ValidationError):
+        Offer.model_validate({"values": values})
