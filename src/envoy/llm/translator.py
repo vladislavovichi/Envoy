@@ -345,7 +345,10 @@ def coerce(kind: str, raw: str, timezone: str) -> IssueValue:
         case "datetime":
             return parse_datetime(raw, timezone)
         case "money":
-            return Decimal(raw.replace(" ", "").replace(",", "."))
+            amount = Decimal(raw.replace(" ", "").replace(",", "."))
+            if not amount.is_finite():
+                raise ValueError("Money must be finite")
+            return amount
         case "integer":
             return int(raw)
         case "duration":

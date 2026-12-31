@@ -229,6 +229,14 @@ def test_meeting_draft_deduplicates_places_and_respects_exclusions() -> None:
     assert compiled.constraints.is_feasible(Offer(values={"time": SLOTS[0], "place": "Кафе"}))
 
 
+@pytest.mark.parametrize("price", ["NaN", "sNaN", "Infinity", "-Infinity"])
+async def test_invalid_price_preserves_other_terms_for_clarification(price: str) -> None:
+    model = ScriptedLanguageModel([(lambda data: True, propose(("price", price), ("qty", "2")))])
+    issues = (IssueDescriptor("price", "money"), IssueDescriptor("qty", "integer"))
+    result = await LlmTranslator(model).parse_intent("цена", issues, NOW, "UTC")
+    assert result == Unclear(missing=("price",), partial={"qty": "2"})
+
+
 def test_coerce_handles_money_integer_duration() -> None:
     from decimal import Decimal
 
