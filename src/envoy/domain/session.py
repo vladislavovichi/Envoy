@@ -63,6 +63,7 @@ TRANSITIONS: Mapping[SessionState, frozenset[JournalEntryType]] = MappingProxyTy
             {
                 JournalEntryType.deposit_changed,
                 JournalEntryType.peer_message,
+                JournalEntryType.intent_parsed,
                 JournalEntryType.owner_resolved,
                 JournalEntryType.escalated,
                 JournalEntryType.delivered,
@@ -165,6 +166,10 @@ def apply(view: SessionView, event: SessionEvent) -> SessionView:
             intent = event.intent
             if isinstance(intent, OffTopic):
                 return view
+            if view.pending is not None:
+                # A new negotiating turn supersedes the pending decision without
+                # recording a decision the owner never made.
+                view = replace(view, state=SessionState.NEGOTIATING, pending=None)
             view = replace(
                 view,
                 title=(view.opened.title if view.opened else None) or event.title or view.title,

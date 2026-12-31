@@ -174,3 +174,13 @@ def test_transition_table_snapshot(snapshot) -> None:
         state.value: sorted(kind.value for kind in kinds) for state, kinds in TRANSITIONS.items()
     }
     assert table == snapshot
+
+
+def test_replaying_a_correction_retires_the_pending_owner_decision() -> None:
+    events = [*happy_path()[:8], IntentParsed(cause=3, intent=Propose(offer=OFFER))]
+    corrected = fold(events)
+    assert corrected.state is SessionState.NEGOTIATING
+    assert corrected.pending is None
+    assert corrected.last_incoming == OFFER
+    with pytest.raises(IllegalTransition):
+        apply(corrected, OwnerResolved(cause=2, resolution="approved"))

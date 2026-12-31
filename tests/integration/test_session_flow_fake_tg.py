@@ -983,3 +983,95 @@ async def test_decline_cannot_target_an_offer_delivered_while_processing_reply(
     parsed = [event for event in await harness.events() if isinstance(event, IntentParsed)][-1]
     assert parsed.declined_offer == Offer(values={})
     assert (await harness.view()).last_decision.kind == "ask_clarification"
+
+
+async def test_correction_while_owner_is_deciding_requires_new_consent() -> None:
+    harness = await started(CONFIRMING)
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
+    original = (await harness.view()).pending
+    harness.clock.advance(timedelta(minutes=10))
+    await harness.counterpart("на час позже")
+    changed = (await harness.view()).pending
+    assert changed.cause != original.cause
+    assert changed.offer.values == {
+        "time": SLOTS[1],
+        "end": SLOTS[1] + MEETING_DURATION,
+        "place": "office",
+    }
+    await harness.callback(f"approve:{original.cause}")
+    assert harness.transport.callback_answers[-1][1] == "Решение уже не требуется"
+    harness.clock.advance(timedelta(minutes=51))
+    await harness.run_due_jobs()
+    assert (await harness.view()).pending == changed
+    await harness.callback(f"approve:{changed.cause}")
+    assert (await harness.view()).agreed == changed.offer
+
+
+async def test_unrelated_reply_and_repeat_do_not_renew_owner_confirmation() -> None:
+    harness = await started(CONFIRMING)
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
+    original = (await harness.view()).pending
+    for text, wire in [
+        ("спасибо", IntentWire(kind="off_topic")),
+        ("согласен", None),
+        ("в 9:00", None),
+    ]:
+        await harness.counterpart(text, wire)
+        assert (await harness.view()).pending == original
+
+
+async def test_pending_time_refusal_keeps_place_and_retires_text_buttons() -> None:
+    harness = await started(CONFIRMING)
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
+    await harness.counterpart("Другое время")
+    view = await harness.view()
+    assert view.pending is None
+    assert view.last_outgoing.values["time"] != SLOTS[0]
+    assert view.last_outgoing.values["place"] == "office"
+    card = next(
+        record for record in harness.transport.sent if "предложение устарело" in record.message.text
+    )
+    assert card.reply_markup is None
+
+
+async def test_calendar_outage_during_correction_retires_old_approval(mocker) -> None:
+    from envoy.app.personal_calendar import CalendarUnavailable
+
+    calendar = mocker.AsyncMock()
+    calendar.busy.return_value = set()
+    links = mocker.AsyncMock()
+    links.get.return_value = calendar
+    harness = build_harness(calendar_links=links)
+    await harness.connect()
+    await harness.activate(CONFIRMING)
+    await harness.counterpart("привет", IntentWire(kind="unclear"))
+    await harness.owner_in_chat("/envoy")
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
+    original = (await harness.view()).pending
+    calendar.busy.side_effect = CalendarUnavailable
+    await harness.counterpart("на час позже")
+    calendar.busy.side_effect = None
+    await harness.callback(f"approve:{original.cause}")
+    assert (await harness.view()).pending is None
+    assert (await harness.view()).agreed is None
+    assert harness.transport.callback_answers[-1][1] == "Решение уже не требуется"
+
+
+async def test_unreadable_reply_prevents_stale_approval() -> None:
+    harness = await started(CONFIRMING)
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
+    original = (await harness.view()).pending
+    await harness.counterpart("не уверен, перенесём?")
+    await harness.callback(f"approve:{original.cause}")
+    assert (await harness.view()).state is SessionState.NEGOTIATING
+    assert (await harness.view()).agreed is None
+    assert any("не удалось разобрать" in text for text in harness.to_owner())
+
+
+async def test_explicit_cancellation_does_not_depend_on_language_model() -> None:
+    harness = await started(CONFIRMING)
+    await harness.counterpart("в офисе в девять", propose(SLOTS[0].isoformat(), "office"))
+    before = len(harness.llm.requests)
+    await harness.counterpart("Встреча больше не нужна.")
+    assert len(harness.llm.requests) == before
+    assert (await harness.view()).outcome is Outcome.rejected

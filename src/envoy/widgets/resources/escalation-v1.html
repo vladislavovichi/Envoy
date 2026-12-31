@@ -21,12 +21,12 @@ button:disabled{opacity:var(--tg-button-disabled-opacity,.5)}
 <h1>{{html:widget_escalation.title}}</h1>
 <div id="issues"></div>
 <div class="t" id="timer"></div>
-<div class="b"><button id="a" type="button">{{html:widget_escalation.confirm}}</button><button id="d" class="no" type="button">{{html:widget_escalation.decline}}</button></div>
+<div class="b" id="actions"><button id="a" type="button">{{html:widget_escalation.confirm}}</button><button id="d" class="no" type="button">{{html:widget_escalation.decline}}</button></div>
 <div class="m" id="msg"></div>
 <script>
 (function(){
 var W=window.TelegramWidget,R=-1,D=null,busy=false,ticks=0,unlock=0;
-var O={approved:{{js:widget_escalation.approved}},declined:{{js:widget_escalation.declined}},timeout:{{js:widget_escalation.timeout}}};
+var O={superseded:{{js:widget_escalation.superseded}},approved:{{js:widget_escalation.approved}},declined:{{js:widget_escalation.declined}},timeout:{{js:widget_escalation.timeout}}};
 var A={ok:{{js:widget_escalation.decided}},stale:{{js:widget_escalation.stale}},expired:{{js:widget_escalation.timeout}},no:{{js:widget_escalation.action_unavailable}},wait:{{js:widget_escalation.processing}},error:{{js:widget_escalation.save_error}}};
 var E={BUSY:{{js:widget_escalation.busy}},TIMEOUT:{{js:widget_escalation.response_timeout}},RATE_LIMITED:{{js:widget_escalation.rate_limited}},NOT_ALLOWED:{{js:widget_escalation.not_allowed}}};
 function $(i){return document.getElementById(i)}
@@ -38,6 +38,7 @@ return Math.max(0,(D.remaining|0)-ticks)}
 function msg(x){$("msg").textContent=x||""}
 function sync(){
 var s=left(),open=!!D&&D.outcome==="pending"&&s>0;
+$("actions").style.display=D&&D.outcome==="superseded"?"none":"";
 $("a").disabled=$("d").disabled=busy||!open;
 var t=$("timer");
 if(!D)t.textContent="";

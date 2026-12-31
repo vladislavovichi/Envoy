@@ -256,3 +256,17 @@ async def test_query_expired_answer_is_logged_and_decision_kept() -> None:
         "approved"
     ]
     assert isinstance((await harness.events())[-1], OwnerResolved) is False
+
+
+async def test_withdrawn_proposal_cannot_be_approved_by_widget() -> None:
+    from envoy.llm.translator import IntentWire
+    from tests.support.widgets import state_of
+
+    harness = await escalated()
+    cause, message_id = await pending(harness)
+    await harness.counterpart("Отменяем, встреча не нужна", IntentWire(kind="reject"))
+    assert (await harness.view()).state is SessionState.CLOSED
+    assert state_of(harness, message_id)["outcome"] == "superseded"
+    await harness.widget_query(f"a:{cause}", message_id)
+    assert harness.widget_answers()[-1] == "stale"
+    assert not accepts(harness)

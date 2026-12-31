@@ -38,6 +38,7 @@ def legal_events(view: SessionView, cause: int) -> list:
             candidates.append(Escalated(cause=view.last_decision.cause, reason="confirm_action"))
     if state is SessionState.PENDING_OWNER and view.pending is not None:
         candidates.append(OwnerResolved(cause=view.pending.cause, resolution="approved"))
+        candidates.append(IntentParsed(cause=cause, intent=Propose(offer=OFFER)))
     if state is SessionState.AGREED:
         candidates.append(ChecklistOpened(items=("a", "b")))
     if state is SessionState.EXECUTING:
