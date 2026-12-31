@@ -118,6 +118,8 @@ def _payment(
     for key, refunded in (("successful_payment", False), ("refunded_payment", True)):
         payment = message.get(key)
         if isinstance(payment, dict):
+            if payment.get("currency") != "XTR":
+                raise ValueError("Expected Telegram Stars")
             chat_id = int(message["chat"]["id"])
             return PaymentUpdate(
                 update_id=update_id,
