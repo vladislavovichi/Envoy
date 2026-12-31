@@ -500,10 +500,13 @@ async def test_active_offer_correction_requires_unambiguous_local_time(day: str)
 
 
 @pytest.mark.parametrize("text", ["завтра с 09:00 до 10:30", "во вторник 09:00–10:30"])
-async def test_parse_local_time_range_with_previous_place(text: str) -> None:
+@pytest.mark.parametrize("end_first", [False, True])
+async def test_parse_local_time_range_with_previous_place(text: str, end_first: bool) -> None:
     model = ScriptedLanguageModel()
     translator = LlmTranslator(model)
     issues = (*ISSUES, IssueDescriptor("end", "datetime"))
+    if end_first:
+        issues = tuple(reversed(issues))
     result = await translator.parse_intent(text, issues, NOW, "UTC", previous={"place": "cafe"})
     start = NOW + timedelta(days=1)
     assert result == Propose(
