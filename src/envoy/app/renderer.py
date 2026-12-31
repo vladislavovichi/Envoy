@@ -93,7 +93,8 @@ class TemplateRenderer:
             return value.astimezone(self._zone).strftime("%d.%m.%Y %H:%M")
         if isinstance(value, str):
             try:
-                return self._value(datetime.fromisoformat(value))
+                moment = datetime.fromisoformat(value)
+                return self._value(moment) if moment.tzinfo is not None else value
             except ValueError:
                 return value
         return str(value)
