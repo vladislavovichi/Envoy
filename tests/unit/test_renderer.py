@@ -71,3 +71,10 @@ def test_clarifications_and_closure_explain_the_next_step() -> None:
     assert "длительность" in RENDERER.clarification(["place", "duration"])
     assert "другими условиями" in RENDERER.rejection("no_new_offer")
     assert "отменяю подбор" in RENDERER.rejection("counterpart_rejected")
+
+
+def test_date_like_venue_survives_offer_and_confirmation() -> None:
+    offer = Offer(values={"time": SLOTS[0], "place": "20261201"})
+    for text in (RENDERER.offer(offer), RENDERER.accept(offer), RENDERER.deal_summary(offer)):
+        assert "20261201" in text
+        assert "01.12.2026 12:00" in text
