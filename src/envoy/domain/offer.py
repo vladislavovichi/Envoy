@@ -19,6 +19,8 @@ class Offer(BaseModel):
     @field_validator("values", mode="before")
     @classmethod
     def reject_floats(cls, values: Mapping[str, IssueValue]) -> Mapping[str, IssueValue]:
+        if not isinstance(values, Mapping):
+            raise ValueError("Offer values must be a mapping")
         if any(isinstance(value, (float, bool)) for value in values.values()):
             raise ValueError("Offer values cannot be floats or booleans")
         return values
