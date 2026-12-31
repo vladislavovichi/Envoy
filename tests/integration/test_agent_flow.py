@@ -325,22 +325,19 @@ def test_agent_flow_has_no_direct_language_model_dependency() -> None:
 
 
 async def test_bootstrap_routes_bot_messages_commands_and_publishes_fingerprint() -> None:
-    from datetime import UTC, datetime
-
     from envoy.domain.telegram import BotMessageUpdate, MessageUpdate
     from envoy.ports.clock import FixedClock
     from tests.integration.test_meeting_e2e import OWNER, build
     from tests.support.federation import Router
+    from tests.support.sessions import T0
 
-    driver = build("fake", agent_protocol=True, agent_bot_id=501)
+    driver = build("fake", start=T0, agent_protocol=True, agent_bot_id=501)
     try:
         flow = driver.app.pipeline.agent_flow
         assert flow is not None
         assert flow.bot_id == 501
-        peer = ManualPeer(Router(FixedClock(datetime.now(UTC))))
-        await driver.feed(
-            BotMessageUpdate(501, 1, peer.bot_id, peer.bot_id, peer.hello(), datetime.now(UTC))
-        )
+        peer = ManualPeer(Router(FixedClock(T0)))
+        await driver.feed(BotMessageUpdate(501, 1, peer.bot_id, peer.bot_id, peer.hello(), T0))
         rejects = [
             record.message.text
             for record in driver.transport.sent
