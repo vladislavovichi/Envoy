@@ -534,10 +534,10 @@ class UpdateProcessor:
         message_id: int | None = None,
     ) -> None:
         try:
-            if len(parts) < 4:
+            if len(parts) not in (4, 5) or len(parts[1]) > 16 or len(parts[2]) > 20:
                 raise ValueError
             peer, revision = int(parts[1]), int(parts[2])
-            if peer <= 0 or peer == owner:
+            if peer <= 0 or peer == owner or str(peer) != parts[1] or str(revision) != parts[2]:
                 raise ValueError
         except ValueError:
             if callback_id is not None:

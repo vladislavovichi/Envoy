@@ -1084,6 +1084,8 @@ async def shared_business_meeting(driver: Driver, scenario: str, *, commit=None)
             assert "Длительность — 180 мин" in driver.transport.sent[-1].message.text
             revision = command.update_id
             sent_count = len(driver.transport.sent)
+            await driver.callback(f"meeting:{COUNTERPART}:{revision}:cancel:bad:extra")
+            await driver.callback(f"meeting:{COUNTERPART}:+{revision}:cancel")
             await driver.callback(f"meeting:{COUNTERPART}:{revision}:name")
             assert driver.transport.callback_answers[-1][1] == "Введите название встречи."
             assert len(driver.transport.sent) == sent_count
