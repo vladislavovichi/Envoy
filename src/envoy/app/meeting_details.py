@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, timedelta
 from itertools import islice
 
@@ -14,7 +15,11 @@ def suggested_meeting_title(offer: Offer) -> str:
     place = offer.values.get("place")
     if not isinstance(place, str) or not place.strip():
         return tr("meeting.title")
-    if "://" in place or place.lower().startswith(("www.", "онлайн", "online")):
+    if (
+        "://" in place
+        or place.lstrip().lower().startswith(("www.", "онлайн", "online"))
+        or re.search(r"\b[\w.-]+\.[a-z]{2,}/", place, re.IGNORECASE)
+    ):
         return tr("meeting.online_title")
     return meeting_title(tr("meeting.title_with_place", place=place)) or tr("meeting.title")
 
