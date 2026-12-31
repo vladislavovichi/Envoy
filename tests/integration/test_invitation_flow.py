@@ -238,3 +238,13 @@ async def test_silent_agent_switches_back_to_human_before_readiness() -> None:
     peer.seq = 1
     await deliver(harness, peer, peer.capabilities(ack=2))
     assert (await repo.get(record.id)).closed
+
+
+@pytest.mark.parametrize("raw", ["²", "0", "9" * 24])
+async def test_invalid_authorization_does_not_grant_access(raw: str) -> None:
+    harness, _ = await started()
+    await private(harness, COUNTERPART, f"/authorize {raw}")
+    invitations = harness.pipeline.stores.invitations
+    assert not await invitations.authorized(COUNTERPART, int(raw) if raw.isascii() else 2)
+    await private(harness, COUNTERPART, f"/authorize {PEER_BOT}")
+    assert await invitations.authorized(COUNTERPART, PEER_BOT)
