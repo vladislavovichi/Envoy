@@ -134,8 +134,7 @@ def _payment(
     return None
 
 
-def _map(raw: dict[str, Any], received_at: datetime) -> Update:
-    update_id = int(raw["update_id"])
+def _map(raw: dict[str, Any], received_at: datetime, update_id: int) -> Update:
     checkout = raw.get("pre_checkout_query")
     if isinstance(checkout, dict):
         return PreCheckoutUpdate(
@@ -260,7 +259,9 @@ def map_business_connection(connection: dict[str, Any]) -> BusinessConnection:
 
 
 def map_update(raw: dict[str, Any], received_at: datetime | None = None) -> Update:
+    update_id = 0
     try:
-        return _map(raw, received_at or datetime.now(UTC))
-    except KeyError, TypeError, ValueError, AttributeError:
-        return UnsupportedUpdate(int(raw.get("update_id", 0)))
+        update_id = int(raw["update_id"])
+        return _map(raw, received_at or datetime.now(UTC), update_id)
+    except KeyError, TypeError, ValueError, AttributeError, OverflowError:
+        return UnsupportedUpdate(update_id)
