@@ -187,7 +187,7 @@ class DisputeFlow:
             case = await self._repo.get(sid)
             if case is None or case.expected is None or case.peer_report is not None:
                 return
-            if index >= case.expected.total or index in case.parts:
+            if not 0 <= index < case.expected.total or index in case.parts:
                 return
             case = replace(case, parts={**case.parts, index: data})
             if len(case.parts) == case.total:
@@ -221,6 +221,8 @@ class DisputeFlow:
         return report
 
     async def decide(self, data: str, user_id: int) -> str:
+        if not data.startswith(ARBITER_PREFIX):
+            return tr("common.unknown_command")
         parts = data.removeprefix(ARBITER_PREFIX).split(":")
         if len(parts) != 2 or parts[0] not in CHOICES:
             return tr("common.unknown_command")
@@ -275,10 +277,13 @@ class DisputeFlow:
             record = await self._deposits.get(case.sid, case.owner_user)
             if record is None:
                 return tr("dispute.no_deposit")
+            if record.deposit.intent != "forfeit":
+                return tr("dispute.claim_unavailable")
             if case.claimed_by is None:
                 case = await self._repo.save(replace(case, claimed_by=user_id))
         record = await self._deposits.claim(case.sid, case.owner_user, user_id)
-        assert record is not None
+        if record is None:
+            return tr("dispute.no_deposit")
         compensation = record.deposit.compensation
         return CLAIM_PENDING if compensation is None else CLAIM_REPLIES.get(compensation, "")
 

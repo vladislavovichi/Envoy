@@ -162,6 +162,7 @@ async def test_arbiter_silence_returns_both_deposits() -> None:
     assert await deposit_state(world, world.a) is DepositState.REFUNDED
     assert await deposit_state(world, world.b) is DepositState.REFUNDED
     assert await world.decide(world.b, "c") == "Срок решения истёк"
+    assert await world.press(world.a, "x") == "Срок решения истёк"
 
 
 async def test_a_restart_during_the_transfer_still_delivers_the_bundle() -> None:
@@ -241,3 +242,62 @@ async def test_reputation_never_reaches_the_protocol() -> None:
         body = str(decode_message(text).envelope.body)
         assert "репутац" not in body.lower()
         assert "оценка" not in body
+
+
+async def test_disputed_rejects_f_and_x_as_already_open() -> None:
+    world = await disputed()
+    cards = list(world.admin_cards(world.a))
+
+    assert await world.press(world.a, "f") == "Спор уже открыт"
+    assert await world.press(world.a, "x") == "Спор уже открыт"
+    assert world.admin_cards(world.a) == cards
+
+
+async def test_decided_rejects_f_and_x_as_already_decided() -> None:
+    world = await disputed()
+    await world.decide(world.a, "o")
+
+    assert await world.press(world.a, "f") == "Решение уже принято"
+    assert await world.press(world.a, "x") == "Решение уже принято"
+
+
+async def test_each_owner_receives_the_local_review_deadline() -> None:
+    world = await disputed()
+    for operator in (world.a, world.b):
+        case = await world.case(operator)
+        notices = [
+            text
+            for text, _ in world.router.owner_messages[operator.owner_user]
+            if "Срок решения" in text
+        ]
+        assert len(notices) == 1
+        assert case.terms in notices[0]
+        assert f"{case.deadline:%d.%m.%Y %H:%M} UTC" in notices[0]
+
+
+async def test_invalid_buttons_cannot_open_or_resolve_a_dispute() -> None:
+    world = await executed()
+    for data in (f"x:{world.sid.hex}:0", f"ag:x:{world.sid.hex}:1", f"ag:a:{world.sid.hex}:²"):
+        assert (
+            await world.a.flow.on_owner_decision(data, world.a.owner_user) == "Неизвестная команда"
+        )
+    assert await world.case(world.a) is None
+    await world.press(world.a, "x")
+    bot = world.a.bot_id
+    assert (
+        await world.disputes[bot].decide(f"o:{world.sid.hex}", ADMINS[bot]) == "Неизвестная команда"
+    )
+    assert (await world.case(world.a)).outcome is None
+
+
+async def test_refunded_deposit_cannot_offer_a_pending_gift() -> None:
+    world = await executed()
+    await world.confirm_counterpart(world.a)
+    await world.settle()
+    assert await world.press(world.a, "f") == "Вы уже подтвердили выполнение"
+    assert await deposit_state(world, world.b) is DepositState.REFUNDED
+    await world.press(world.b, "x")
+    await world.settle()
+    await world.decide(world.b, "c")
+    await world.settle()
+    assert not world.claim_links(world.a)
