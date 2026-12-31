@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import islice
 
 from envoy.app.meeting_bookings import MeetingBookings
@@ -22,7 +22,9 @@ def suggested_meeting_title(offer: Offer) -> str:
 def offer_minutes(offer: Offer) -> int | None:
     start, end = offer.values.get("time"), offer.values.get("end")
     if isinstance(start, datetime) and isinstance(end, datetime):
-        minutes, remainder = divmod((end - start).total_seconds(), 60)
+        minutes, remainder = divmod(
+            (end.astimezone(UTC) - start.astimezone(UTC)).total_seconds(), 60
+        )
         if not remainder and 1 <= minutes <= MAX_MEETING_MINUTES:
             return int(minutes)
     return None
@@ -32,7 +34,7 @@ def with_offer_duration(offer: Offer, minutes: int) -> Offer:
     start = offer.values.get("time")
     if "end" in offer.values or not isinstance(start, datetime):
         return offer
-    return Offer(values={**offer.values, "end": start + timedelta(minutes=minutes)})
+    return Offer(values={**offer.values, "end": start.astimezone(UTC) + timedelta(minutes=minutes)})
 
 
 async def meeting_starts(
@@ -79,7 +81,10 @@ def with_meeting_duration(
                     while window is not None and window[0] <= start:
                         latest_end = max(latest_end, window[1]) if latest_end else window[1]
                         window = next(windows, None)
-                    if latest_end is not None and latest_end - start >= duration:
+                    if (
+                        latest_end is not None
+                        and latest_end.astimezone(UTC) - start.astimezone(UTC) >= duration
+                    ):
                         if start not in ends:
                             extra[start] = latest_end
                         elif (end := ends[start]) is not None:
@@ -88,12 +93,12 @@ def with_meeting_duration(
             excluded = [
                 start.isoformat()
                 for start, end in ends.items()
-                if end is not None and end - start < duration
+                if end is not None and end.astimezone(UTC) - start.astimezone(UTC) < duration
             ]
             time = issue.model_copy(
                 update={
                     "choices": tuple(ends),
-                    "ends": tuple(start + duration for start in ends),
+                    "ends": tuple(start.astimezone(UTC) + duration for start in ends),
                 }
             )
             constraints = mandate.hard_constraints
